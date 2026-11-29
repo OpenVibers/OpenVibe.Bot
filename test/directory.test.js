@@ -19,6 +19,14 @@ const { loadProfiles } = require('../server/profiles');
     const profiles = [...loadProfiles().values()];
     const { robot } = await t.robot(alex, { name: 'Garage rover', profile_id: 'adeept.adr036', access_policy: 'queue' });
 
+    await check('openvibe.bot/pair with no robot goes to Add a robot (the Link\'s first boot sends people there)', async () => {
+        for (const p of ['/pair', '/pair/']) {
+            const r = await get(p, alex);
+            assert.strictEqual(r.status, 302, p);
+            assert.strictEqual(new URL(r.headers.get('location'), t.base).pathname, '/robots/new', p);
+        }
+    });
+
     await check('GET /robots signed out: the models and the way in, no one\'s robots, inside the Frame', async () => {
         const r = await get('/robots');
         assert.strictEqual(r.status, 200);
