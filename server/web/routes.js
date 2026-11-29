@@ -443,6 +443,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         res.type('html').send(renderAddRobot({ config, models, values, error: extra.error || null }));
     }
     r.get('/robots/new', page(async (req, res) => { requireUser(req); return addPage(req, res); }));
+    // openvibe.bot/pair with no robot (11-29: the Link's first boot says "get a code on openvibe.bot", and /pair answered
+    // 404 through a /pair/ redirect): pairing starts by adding the robot, which then shows its pair code.
+    r.get(['/pair', '/pair/'], (req, res) => res.redirect(302, '/robots/new'));
 
     // ── Community robots (server/submissions.js): submit a profile, see where it stands; admins review. ──
     const submitLimit = limits ? [(req, res, next) => { if (req.viewer && !req.principal) req.principal = req.viewer; next(); }, limits('bot.profile.submit', { minute: 20, hour: 60 })] : [];
