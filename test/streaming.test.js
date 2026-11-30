@@ -62,8 +62,24 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual((await getStreaming(robot)).json.media.on, false);
     });
 
+    // One robot for these two checks: Network's limit is 30 robot setups a minute for each caller.
+    let shared = null;
+    await check('Live refusing the link is said (409 bot.live_refused with its reason), and live stays off', async () => {
+        shared = await pairedRobot();
+        const { robot, streamId } = shared;
+        t.openre.noLive.add(alex.subject);
+        try {
+            // The domain call the route and the owner's form both make (a route call here would pass Network's per-caller
+            // limit of 30 a minute for this file).
+            await assert.rejects(t.domain.streaming.set(robot.id, { subject: alex.subject, kind: 'user' }, { to: 'live', on: true }),
+                (e) => e.status === 409 && e.code === 'bot.live_refused' && /Sign in to openvibe\.live once/.test(e.detail || e.message));
+            assert.strictEqual(t.openre.streams.get(streamId).mirror_to_live, false);
+            assert.deepStrictEqual(await auditOf(robot, 'streaming.live'), [], 'nothing was switched, nothing audited');
+        } finally { t.openre.noLive.delete(alex.subject); }
+    });
+
     await check('the owner turns live on and off: OpenRestream is PATCHed mirror_to_live', async () => {
-        const { robot, streamId } = await pairedRobot();
+        const { robot, streamId } = shared || await pairedRobot();
         const on = await postStreaming(robot, { to: 'live', on: true });
         assert.strictEqual(on.status, 200, on.text);
         assert.strictEqual(on.json.live.on, true);

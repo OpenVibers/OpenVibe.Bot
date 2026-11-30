@@ -708,8 +708,21 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         if (!current) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
         const already = to === 'media' ? current.recording_mode === 'vod' : !!current.mirror_to_live;
         if (already === on) return streamingState(robot, current);
-        const fields = to === 'media' ? { recording_mode: on ? 'vod' : 'none' } : { mirror_to_live: on };
-        const updated = await openre.update(robot.openre_stream_id, fields, robot.owner_subject);
+        let updated;
+        if (to === 'live' && on) {
+            // OpenRestream links a slot on the owner's Live channel first and leaves mirror_to_live off when Live refuses
+            // (no Live account, every slot taken): that refusal is said, not dropped (2026-11-30: the owner's switch
+            // stayed off with no word while their three Live slots were full).
+            const shown = await openre.showOnLive(robot.openre_stream_id, robot.owner_subject);
+            if (!shown) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
+            if (shown.live && shown.live.linked === false) {
+                fail(409, 'bot.live_refused', String(shown.live.reason || 'OpenVibe Live did not take the stream').slice(0, 300));
+            }
+            updated = shown.stream;
+        } else {
+            const fields = to === 'media' ? { recording_mode: on ? 'vod' : 'none' } : { mirror_to_live: on };
+            updated = await openre.update(robot.openre_stream_id, fields, robot.owner_subject);
+        }
         if (!updated) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
         await auditCommand({
             robotId, subject: actor && actor.subject, operatorKind: actor && actor.kind, role: 'owner',
