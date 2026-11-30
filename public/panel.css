@@ -1105,6 +1105,12 @@ html[data-ov-motion="off"] .seg-radio span { transition: none; }
 .look-pad .stick-cross { inset: 14%; }
 .look-pad .look-dot, #panel:not(.bot-surface) .look-pad .look-dot { width: 28%; }
 .look-pad.held { cursor: grabbing; }
+/* Where the head is going while it glides there: a thin ring the dot follows. */
+.look-goal { position: absolute; left: 42%; top: 42%; width: 16%; aspect-ratio: 1; border-radius: 50%; pointer-events: none;
+  border: 2px solid color-mix(in srgb, var(--accent) 80%, #fff); opacity: 0; transition: opacity 0.15s ease; }
+.look-pad.gliding .look-goal { opacity: 0.9; }
+.look-pad .look-dot { transition: none; }
+@media (prefers-reduced-motion: reduce) { .look-goal { transition: none; } }
 .controls > .look-pad { margin: 0 auto 0.75rem; }
 
 /* Over the stream: the look pad takes the slider's place at the bottom right, the stick's size; the Turn/Slide button
