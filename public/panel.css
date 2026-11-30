@@ -1080,3 +1080,55 @@ html.embed-page[data-bot-view="panel"] .seg button { min-height: 38px; font-size
 .seg-radio input:checked + span { background: var(--fill-accent); color: var(--on-fill-accent); }
 .seg-radio input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 html[data-ov-motion="off"] .seg-radio span { transition: none; }
+
+/* ── Turn or slide, and the look pad (the owner, 2026-11-30, on the Adeept: the stick could not turn the robot, and the
+   one slider over the stream panned the head with nothing to tilt it) ───────────────────────────────────────────────
+   The Turn/Slide button: which one the stick's left and right do on a robot that both turns and strafes. */
+.stick-mode {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 14px;
+  border-radius: 999px; font-size: 13px; font-weight: 600; line-height: 1; color: var(--text);
+  background: color-mix(in srgb, var(--raised, #1b222c) 88%, transparent); border: 1px solid var(--line); cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.stick-mode:active { transform: scale(0.96); }
+.stick-mode svg { width: 18px; height: 18px; flex: none; }
+.stick-mode > span { display: inline-flex; align-items: center; gap: 6px; }
+.stick-mode .stick-mode-slide, .stick-mode[data-stick-mode="slide"] .stick-mode-turn { display: none; }
+.stick-mode[data-stick-mode="slide"] .stick-mode-slide { display: inline-flex; }
+.stick-mode[data-stick-mode="slide"] { border-color: color-mix(in srgb, var(--accent) 65%, var(--line)); background: color-mix(in srgb, var(--accent) 22%, var(--raised, #1b222c)); }
+.stick-mode:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) { .stick-mode { transition: none; } .stick-mode:active { transform: none; } }
+
+/* The look pad: the head's whole reach as a rounded square, the dot where it points. */
+.look-pad.stick { width: min(11rem, 56vw); border-radius: 22%; cursor: crosshair; }
+.look-pad .stick-ring { inset: 14%; border-radius: 18%; }
+.look-pad .stick-cross { inset: 14%; }
+.look-pad .look-dot, #panel:not(.bot-surface) .look-pad .look-dot { width: 28%; }
+.look-pad.held { cursor: grabbing; }
+.controls > .look-pad { margin: 0 auto 0.75rem; }
+
+/* Over the stream: the look pad takes the slider's place at the bottom right, the stick's size; the Turn/Slide button
+   sits beside the stick. */
+.bot-slider.bot-look { width: var(--bot-sz, 132px); height: var(--bot-sz, 132px); padding: 0; border-radius: 24px; }
+.bot-look .look-pad.stick { width: 100%; height: 100%; background: transparent; border: 0; box-shadow: none; border-radius: 24px; }
+.bot-look .stick-ring { inset: 14%; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; }
+.bot-look .stick-cross { inset: 14%; opacity: 0.5; background:
+  linear-gradient(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35)) center / 1px 100% no-repeat,
+  linear-gradient(rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0.35)) center / 100% 1px no-repeat; }
+.bot-look .look-dot { background: radial-gradient(circle at 38% 32%, #ffffff, rgba(214, 222, 236, 0.86) 62%, rgba(170, 182, 204, 0.82));
+  border: 1px solid rgba(255, 255, 255, 0.85); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
+.bot-look .look-pad.active .look-dot, .bot-look .look-pad.held .look-dot { background: radial-gradient(circle at 38% 32%, #dce8ff, var(--accent) 72%);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 28%, transparent), 0 6px 16px rgba(0, 0, 0, 0.5); }
+.bot-look .look-pad[aria-disabled="true"] { opacity: 0.55; }
+.bot-stick .stick-mode {
+  position: absolute; left: calc(100% + 8px); bottom: 0; color: #fff;
+  background: rgba(8, 12, 22, 0.42); border-color: rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.bot-stick .stick-mode[data-stick-mode="slide"] { background: color-mix(in srgb, var(--accent) 55%, rgba(8, 12, 22, 0.42)); }
+.bot-compact .bot-slider.bot-look { width: 96px; height: 96px; border-radius: 18px; }
+/* Over the stream the button is a 44 px circle with its icon (the word stays for screen readers), so it never reaches
+   the look pad on a 360 px phone; the narrow card has no room for it (Q and E slide there). */
+.bot-stick .stick-mode { width: 44px; padding: 0; }
+.bot-stick .stick-mode > span > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.bot-compact .bot-stick .stick-mode { display: none; }

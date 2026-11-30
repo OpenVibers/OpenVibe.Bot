@@ -84,7 +84,8 @@ const allowedFor = (profile, role) => [...(DEFAULT_ALLOW[role] || []).filter((k)
             for (const w of p.widgets.filter((x) => x.type === 'drive')) {
                 const html = renderWidget(w, { profile: p, allowed_commands: allowedFor(p, 'owner') });
                 const axes = p.commands[w.command.kind].axes;
-                const stick = Object.values(attr(html, 'data-joystick'));
+                const joystick = attr(html, 'data-joystick');
+                const stick = [joystick.x, joystick.y].filter(Boolean);
                 assert.ok(stick.length >= 1 && stick.every((a) => axes[a]), p.id);
                 assert.deepStrictEqual(attr(html, 'data-axes'), axes, p.id);
                 for (const a of Object.keys(axes)) assert.strictEqual(html.includes(`data-axis="${a}"`), !stick.includes(a), `${p.id}: ${a}`);
@@ -94,7 +95,16 @@ const allowedFor = (profile, role) => [...(DEFAULT_ALLOW[role] || []).filter((k)
         }
         const mecanum = profiles.find((x) => x.id === 'adeept.adr036.mecanum');
         const html = renderWidget(mecanum.widgets.find((w) => w.type === 'drive'), { profile: mecanum, allowed_commands: ['drive'] });
-        assert.ok(html.includes('data-axis="rotation"') && !html.includes('data-axis="x"') && !html.includes('data-axis="y"'));
+        // The owner, 2026-11-30: x is forward (up on the stick), left and right turn on the spot, and sliding sideways is
+        // the Turn/Slide button's other choice and the Slide buttons (y + is left: its left button sends the high end).
+        assert.deepStrictEqual(attr(html, 'data-joystick'), { x: 'rotation', y: 'x', flip: ['rotation', 'y'], slide: 'y' });
+        assert.ok(html.includes('data-axis="y"') && !html.includes('data-axis="x"') && !html.includes('data-axis="rotation"'));
+        assert.ok(html.includes('data-stick-mode="turn"'), 'the Turn/Slide button');
+        assert.deepStrictEqual(attr(html, 'data-drive-map'), { fwd: 'x', turn: 'rotation', turnRight: -1, slide: 'y', slideRight: -1 });
+        const slideRow = html.slice(html.indexOf('data-axis="y"'));
+        assert.ok(slideRow.indexOf('data-hold="{&quot;y&quot;:1}"') < slideRow.indexOf('data-hold="{&quot;y&quot;:-1}"'), 'the left button (y +) comes first');
+        const diff = profiles.find((x) => x.id === 'adeept.adr036');
+        assert.deepStrictEqual(attr(renderWidget(diff.widgets.find((w) => w.type === 'drive'), { profile: diff, allowed_commands: ['drive'] }), 'data-joystick'), { x: 'steer', y: 'throttle' });
         const latency = renderWidget({ type: 'latency' }, { profile: mecanum });
         for (const slot of ['data-latency', 'data-telemetry-age', 'data-link']) assert.ok(latency.includes(slot), slot);
     });

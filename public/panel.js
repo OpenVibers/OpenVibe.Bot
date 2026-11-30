@@ -12,9 +12,10 @@
  * defence, never the way a panel stops a robot. Losing the socket, the window or the page releases everything.
  *
  *   joystick  pointer events with pointer capture, a deadzone; pointerup/cancel → a zero drive at once
- *   keyboard  arrows/WASD drive, Space stops; Q/E tilt the head where the robot has one (else they rotate)
+ *   keyboard  arrows/WASD drive (up forward, left and right turn), Space stops; Q/E tilt the head where the robot has one,
+ *             else slide sideways on a robot that strafes, else turn; I/J/K/L move a pan-tilt head (the look pad)
  *   gamepad   polled on requestAnimationFrame only while a pad is connected and the page has focus: left stick
- *             (and d-pad) drive, right stick rotates when the drive has a rotation axis, A = the first tone,
+ *             (and d-pad) drive (on a robot that strafes: forward and sideways, the right stick turns), A = the first tone,
  *             B = Stop; gamepaddisconnected releases it all
  *   latency   round trip from a command's id to its result on /control (rolling median) + telemetry age
  *   camera    each tile the server marked with a live OpenRestream session's signaling URL plays it: the
@@ -497,6 +498,11 @@
     const driveAxes = drivePad ? JSON.parse(drivePad.dataset.axes) : {};
     const stickEl = driveSection && $('[data-joystick]', driveSection);
     const STICK = stickEl ? JSON.parse(stickEl.dataset.joystick) : {};
+    // What the axes mean (server/drive-axes.js): fwd, turn and the sign of a right turn, slide and the sign of a slide right.
+    const DRIVE_MAP = drivePad && drivePad.dataset.driveMap ? JSON.parse(drivePad.dataset.driveMap) : {};
+    const FLIP = new Set(STICK.flip || []);   // axes whose + is to the left: the stick's right sends their low end
+    // The stick's left and right: turning, or sliding sideways while the Turn/Slide button says Slide.
+    let stickX = STICK.x || null;
     /** A unit value on an axis → the axis's range (negative to its low end, positive to its high end). */
     const scale = (axis, u) => { const r = driveAxes[axis]; return r ? round(u >= 0 ? u * r[1] : -u * r[0]) : 0; };
     /** A stick position (x right, y up, both -1…1) past a radial deadzone → the drive value for the stick's axes. */
@@ -504,7 +510,7 @@
         const r = Math.hypot(x, y);
         const k = r <= deadzone ? 0 : Math.min(1, (r - deadzone) / (1 - deadzone)) / r;
         const v = {};
-        if (STICK.x) v[STICK.x] = scale(STICK.x, x * k);
+        if (stickX) v[stickX] = scale(stickX, (FLIP.has(stickX) ? -x : x) * k);
         if (STICK.y) v[STICK.y] = scale(STICK.y, y * k);
         return v;
     }
@@ -515,7 +521,7 @@
         if (kind !== DRIVE || !stickEl) return;
         const knob = $('[data-knob]', stickEl);
         const unit = (axis) => { const v = Number(value[axis]) || 0; const r = driveAxes[axis]; return !r ? 0 : v >= 0 ? (r[1] ? v / r[1] : 0) : (r[0] ? -v / r[0] : 0); };
-        const x = STICK.x ? unit(STICK.x) : 0;
+        const x = stickX ? unit(stickX) * (FLIP.has(stickX) ? -1 : 1) : 0;
         const y = STICK.y ? unit(STICK.y) : 0;
         const m = Math.hypot(x, y) > 1 ? Math.hypot(x, y) : 1;
         knob.style.transform = `translate(${(x / m) * 75}%, ${(-y / m) * 75}%)`;   // the knob is 40 % of the stick: 75 % of it reaches the rim
@@ -552,6 +558,25 @@
         stickEl.addEventListener('contextmenu', (e) => e.preventDefault());
         sticks.push({ release });
     }
+    // The Turn/Slide button beside the stick (a robot that both turns and strafes): which one left and right do. It is
+    // remembered for this robot on this device. Switching while the stick is held carries on with the new meaning.
+    const modeButtons = $$('[data-stick-mode]');
+    const MODE_KEY = `ov-bot-stick-mode:${ROBOT_ID}`;
+    function setStickMode(slide, remember = true) {
+        if (!STICK.slide || !STICK.x) return;
+        stickX = slide ? STICK.slide : STICK.x;
+        for (const b of modeButtons) {
+            b.dataset.stickMode = slide ? 'slide' : 'turn';
+            b.setAttribute('aria-pressed', String(slide));
+            b.title = slide ? 'Left and right slide sideways. Tap to turn instead.' : 'Left and right turn. Tap to slide sideways instead.';
+        }
+        if (stickEl) stickEl.setAttribute('aria-label', `Joystick: forward and back, and ${slide ? 'slide sideways' : 'turn'}. Drag and hold to drive.`);
+        if (remember) { try { localStorage.setItem(MODE_KEY, slide ? 'slide' : 'turn'); } catch { /* not kept */ } }
+        const held = holds.get(DRIVE);
+        if (held && held.src.has('stick')) holdRelease(DRIVE, 'stick');
+    }
+    for (const b of modeButtons) b.addEventListener('click', () => setStickMode(stickX === STICK.x));
+    try { if (localStorage.getItem(MODE_KEY) === 'slide') setStickMode(true, false); } catch { /* not kept */ }
 
     // ── A robot made of buttons drives too (Maticus, 2026-10-27: "WASD keyboard AND game controller … that cool virtual
     // joystick from the sim") ──────────────────────────────────────────────────────────────────────────────────
@@ -649,12 +674,9 @@
         }, () => holdRelease(kind, 'ptzstick'));
     }
 
-    // ── Keyboard: arrows (and WASD) drive; Q/E rotate; Space stops ────────────────────────────────────
-    const KEYS = {
-        ArrowUp: [['throttle', 'y'], 1], KeyW: [['throttle', 'y'], 1], ArrowDown: [['throttle', 'y'], 0], KeyS: [['throttle', 'y'], 0],
-        ArrowLeft: [['steer', 'x'], 0], KeyA: [['steer', 'x'], 0], ArrowRight: [['steer', 'x'], 1], KeyD: [['steer', 'x'], 1],
-        KeyQ: [['rotation'], 0], KeyE: [['rotation'], 1],
-    };
+    // ── Keyboard: arrows (and WASD) drive: up forward, left and right turn; Q/E slide (or turn); Space stops ──────────
+    // Which axis and which end a key moves comes from the drive map (server/drive-axes.js), never from the axis names.
+    const KEYS = { ArrowUp: 'forward', KeyW: 'forward', ArrowDown: 'back', KeyS: 'back', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', KeyQ: 'aside-left', KeyE: 'aside-right' };
     // Q and E tilt the head on a robot that has one (Maticus, 2026-11-10: on LOOI they were bound to a turn axis its
     // drive does not have, so they did nothing). Q is up, E is down. They go through the head slider's own command
     // (send('actuator', { name: 'head', value })): the same socket, identity, operator stamp, commissioned limits and
@@ -690,16 +712,143 @@
     function headRelease(code) { if (!head.down.delete(code)) return; headRun(); }
     function headReleaseAll() { head.down.clear(); headStop(); }
     window.addEventListener('ov-bot-release-all', headReleaseAll);
+
+    // ── The look pad: a pan-tilt head's position, drawn as a dot (render.js lookPad) ─────────────────────────────────
+    // The owner, 2026-11-30, on the Adeept: the one upright slider over the stream panned the head, and nothing tilted it.
+    // The pad is the head's whole reach: right is pan's high end, up is tilt's high end. Press or drag anywhere and the
+    // head is sent there (absolute targets, at most one per axis every LOOK_SEND_MS, the last one always sent); it stays
+    // where it is let go; a double tap centres it. The pan and tilt sliders of the full panel move with it and it with
+    // them. I/K tilt up/down and J/L pan left/right while held, a step every LOOK_SEND_MS.
+    const LOOK_SEND_MS = 80;
+    const LOOK_KEYS = { KeyI: ['y', 1], KeyK: ['y', -1], KeyJ: ['x', -1], KeyL: ['x', 1] };
+    const lookPads = [];
+    for (const el of $$('[data-look-stick]')) {
+        const cfg = JSON.parse(el.dataset.lookStick);
+        const section = el.closest('[data-command]');
+        const kind = section ? JSON.parse(section.dataset.command).kind : 'actuator';
+        const names = { x: cfg.x, y: cfg.y };
+        const ranges = cfg.ranges || {};
+        const at = { x: 0, y: 0 };            // the head's position in the pad: -1…1, right and up
+        const sentAt = { x: 0, y: 0 };
+        const lastSent = { x: null, y: null };
+        const pending = { x: null, y: null };
+        const dot = $('[data-knob]', el);
+        const toValue = (axis, u) => { const r = ranges[names[axis]] || [-1, 1]; return round(u >= 0 ? u * r[1] : -u * r[0]); };
+        const toUnit = (axis, v) => { const r = ranges[names[axis]] || [-1, 1]; v = Number(v) || 0; return v >= 0 ? (r[1] ? v / r[1] : 0) : (r[0] ? -v / r[0] : 0); };
+        const enabled = () => el.getAttribute('aria-disabled') !== 'true' && joined && allowed.includes(kind);
+        const words = (u, pos, neg) => (Math.abs(u) < 0.05 ? 'centre' : `${Math.round(Math.abs(u) * 100)} % ${u > 0 ? pos : neg}`);
+        function paint() {
+            // The dot is 28 % of the pad: 128 % of its own size takes its centre to the pad's edge.
+            if (dot) dot.style.transform = `translate(${at.x * 128}%, ${-at.y * 128}%)`;
+            el.classList.toggle('active', Math.abs(at.x) > 0.02 || Math.abs(at.y) > 0.02);
+            el.setAttribute('aria-valuetext', `${words(at.x, 'right', 'left')} across, ${words(at.y, 'up', 'down')}`);
+            for (const axis of ['x', 'y']) {
+                const value = toValue(axis, at[axis]);
+                for (const input of $$(`input[data-actuator="${names[axis]}"]`)) input.value = String(value);
+                for (const out of $$(`[data-value-of="${names[axis]}"]`)) out.textContent = String(value);
+            }
+        }
+        function flush(axis) {
+            pending[axis] = null;
+            const value = toValue(axis, at[axis]);
+            if (value === lastSent[axis] || !enabled()) return;
+            lastSent[axis] = value;
+            sentAt[axis] = performance.now();
+            send(kind, { name: names[axis], value });
+        }
+        function push(axis) {
+            const wait = LOOK_SEND_MS - (performance.now() - sentAt[axis]);
+            if (wait <= 0) return flush(axis);
+            if (pending[axis] == null) pending[axis] = setTimeout(() => flush(axis), wait);
+        }
+        function moveTo(x, y) {
+            at.x = Math.max(-1, Math.min(1, x));
+            at.y = Math.max(-1, Math.min(1, y));
+            paint();
+            push('x'); push('y');
+        }
+        // The pad is a square reach: each axis on its own, the dot's centre kept inside the pad.
+        const pointAt = (e) => {
+            const r = el.getBoundingClientRect();
+            const inset = 0.14;   // the dot's half size, as a share of the pad
+            const ux = ((e.clientX - r.left) / r.width - 0.5) / (0.5 - inset);
+            const uy = -((e.clientY - r.top) / r.height - 0.5) / (0.5 - inset);
+            return [ux, uy];
+        };
+        let pointer = null;
+        let lastTap = 0;
+        let lastTapAt = [0, 0];
+        let tracking = false;
+        el.addEventListener('pointerdown', (e) => {
+            if (!enabled() || pointer != null) return;
+            e.preventDefault();
+            pointer = e.pointerId;
+            try { el.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
+            el.classList.add('held');
+            const now = performance.now();
+            const [ux, uy] = pointAt(e);
+            // A double tap (two taps in one place, quickly) looks straight ahead.
+            if (now - lastTap < 320 && Math.hypot(ux - lastTapAt[0], uy - lastTapAt[1]) < 0.3) { lastTap = 0; tracking = false; moveTo(0, 0); return; }
+            lastTap = now;
+            lastTapAt = [ux, uy];
+            tracking = true;
+            moveTo(ux, uy);
+        });
+        el.addEventListener('pointermove', (e) => { if (e.pointerId === pointer && tracking) moveTo(...pointAt(e)); });
+        const end = (e) => { if (e.pointerId !== pointer) return; pointer = null; tracking = false; el.classList.remove('held'); };
+        for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, end);
+        el.addEventListener('contextmenu', (e) => e.preventDefault());
+        // The pad focused: the arrows move it a step, Home centres it.
+        el.addEventListener('keydown', (e) => {
+            const step = { ArrowLeft: [-0.1, 0], ArrowRight: [0.1, 0], ArrowUp: [0, 0.1], ArrowDown: [0, -0.1] }[e.key];
+            if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); if (enabled()) moveTo(0, 0); return; }
+            if (!step) return;
+            e.preventDefault(); e.stopPropagation();
+            if (enabled()) moveTo(at.x + step[0], at.y + step[1]);
+        });
+        // A slider of the full panel moved by hand: the dot follows it (the slider sends its own command).
+        for (const axis of ['x', 'y']) {
+            for (const input of $$(`input[data-actuator="${names[axis]}"]`)) {
+                input.addEventListener('input', () => { at[axis] = toUnit(axis, input.value); lastSent[axis] = toValue(axis, at[axis]); paint(); });
+            }
+        }
+        paint();
+        lookPads.push({ el, enabled, step: (axis, sign) => moveTo(at.x + (axis === 'x' ? sign * 0.08 : 0), at.y + (axis === 'y' ? sign * 0.08 : 0)) });
+    }
+    const look = { down: new Set(), timer: null };
+    function lookStop() { if (look.timer) { clearInterval(look.timer); look.timer = null; } }
+    function lookTick() {
+        const pad = lookPads.find((l) => l.enabled());
+        if (!pad || !look.down.size) { look.down.clear(); return lookStop(); }
+        for (const code of look.down) { const [axis, sign] = LOOK_KEYS[code]; pad.step(axis, sign); }
+    }
+    function lookPress(code) {
+        if (!lookPads.some((l) => l.enabled())) return false;
+        if (look.down.has(code)) return true;
+        look.down.add(code);
+        lookTick();
+        if (!look.timer) look.timer = setInterval(lookTick, LOOK_SEND_MS);
+        return true;
+    }
+    function lookRelease(code) { look.down.delete(code); if (!look.down.size) lookStop(); }
+    window.addEventListener('ov-bot-release-all', () => { look.down.clear(); lookStop(); });
     /** A field the person types into (chat, a name): keys there are words, never controls. A slider or a button is not. */
     const textEntry = (t) => !!t && (t.isContentEditable === true || /^(TEXTAREA|SELECT)$/.test(t.tagName || '')
         || (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|color)$/i.test(t.type || '')));
 
     /** A key → { axis: its end of the range } on the drive, or null when the drive has none of its axes. */
     function keyValue(code) {
-        const k = KEYS[code];
-        if (!k) return null;
-        const axis = k[0].find((a) => driveAxes[a]);
-        return axis ? { [axis]: driveAxes[axis][k[1]] } : null;
+        const move = KEYS[code];
+        const m = DRIVE_MAP;
+        if (!move) return null;
+        const end = (axis, sign) => (axis && driveAxes[axis] ? { [axis]: driveAxes[axis][sign > 0 ? 1 : 0] } : null);
+        if (move === 'forward') return end(m.fwd, 1);
+        if (move === 'back') return end(m.fwd, -1);
+        const right = move === 'right' || move === 'aside-right';
+        // A and D (and the arrows) turn; Q and E slide on a robot that strafes, else turn on one that turns in place.
+        if (move === 'left' || move === 'right') return m.turn ? end(m.turn, right ? m.turnRight : -m.turnRight) : end(m.slide, right ? m.slideRight : -m.slideRight);
+        if (m.slide && m.turn) return end(m.slide, right ? m.slideRight : -m.slideRight);
+        return m.turn === 'rotation' ? end(m.turn, right ? m.turnRight : -m.turnRight) : null;
     }
     const driveEnabled = () => joined && allowed.includes(DRIVE);
     function keyPress(code, source) {
@@ -721,6 +870,9 @@
     const profileKey = (e) => (e.remote || main.contains(document.activeElement)) &&
         $$('[data-button-key]').find((el) => !el.disabled && (el.dataset.buttonKey === e.code || el.dataset.buttonKey.toLowerCase() === e.key.toLowerCase()));
     function onKeyDown(e) {
+        if (LOOK_KEYS[e.code] && lookPads.length && !textEntry(e.target)) {
+            if (lookPress(e.code)) { e.preventDefault(); return; }
+        }
         if (HEAD_KEYS[e.code] && headSlider()) {
             if (textEntry(e.target)) return;
             e.preventDefault();
@@ -748,6 +900,7 @@
         if (button) { e.preventDefault(); if (!e.repeat) pressProfileButton(button, `key:${e.code}`); }
     }
     function onKeyUp(e) {
+        if (LOOK_KEYS[e.code]) lookRelease(e.code);
         if (HEAD_KEYS[e.code]) headRelease(e.code);
         for (const [el, h] of buttonHolds) if (h.sources.has(`key:${e.code}`)) releaseProfileButton(el, `key:${e.code}`);
         if (KEYS[e.code]) keyRelease(e.code, `key:${e.code}`);
@@ -767,7 +920,7 @@
     const PAD_DPAD = { 12: 'ArrowUp', 13: 'ArrowDown', 14: 'ArrowLeft', 15: 'ArrowRight' };
     /** A stick axis past its deadzone, rescaled to -1…1. */
     const dead = (v, dz) => (Math.abs(v) <= dz ? 0 : Math.sign(v) * Math.min(1, (Math.abs(v) - dz) / (1 - dz)));
-    const ROTATE = STICK.x !== 'rotation' && driveAxes.rotation ? 'rotation' : null;
+    const ROTATE = STICK.x !== 'rotation' && driveAxes.rotation ? 'rotation' : null;   // a stick that does not turn: the right stick does
     const pad = {
         loop: 0,
         down: new Set(),      // buttons held at the last poll
@@ -824,8 +977,17 @@
             pad.loop = requestAnimationFrame(padPoll);
             return;
         }
-        const v = stickValue(ax(0), -ax(1), PAD_DEADZONE);
-        if (ROTATE) v[ROTATE] = scale(ROTATE, dead(ax(2), PAD_DEADZONE));
+        let v;
+        if (DRIVE_MAP.slide && DRIVE_MAP.turn) {
+            // A robot that strafes: the left stick moves it (forward and sideways), the right stick turns it.
+            v = {};
+            if (DRIVE_MAP.fwd) v[DRIVE_MAP.fwd] = scale(DRIVE_MAP.fwd, -dead(ax(1), PAD_DEADZONE));
+            v[DRIVE_MAP.slide] = scale(DRIVE_MAP.slide, dead(ax(0), PAD_DEADZONE) * DRIVE_MAP.slideRight);
+            v[DRIVE_MAP.turn] = scale(DRIVE_MAP.turn, dead(ax(2), PAD_DEADZONE) * DRIVE_MAP.turnRight);
+        } else {
+            v = stickValue(ax(0), -ax(1), PAD_DEADZONE);
+            if (ROTATE) v[ROTATE] = scale(ROTATE, dead(ax(2), PAD_DEADZONE));
+        }
         const moving = Object.values(v).some((x) => x !== 0);
         if (!g.focused || document.hidden || !driveEnabled()) {
             if (!pad.latched) pad.reset();
@@ -1290,7 +1452,9 @@
     const CROWD_STYLE = { tug: 'tug-of-war', last: 'last input wins', mixed: 'mixed' };
     let crowdHide = 0;
     function crowdWords(pull) {
-        const fwd = Number(pull.throttle ?? pull.y ?? 0), turn = Number(pull.steer ?? pull.rotation ?? pull.x ?? 0);
+        // Right is a right turn: steer +, or rotation − (counter-clockwise is +); a sideways pull counts as a turn here.
+        const fwd = Number(pull.throttle ?? pull.x ?? 0);
+        const turn = pull.steer != null ? Number(pull.steer) : pull.rotation != null ? -Number(pull.rotation) : -Number(pull.y ?? 0);
         const parts = [];
         if (fwd > 0.15) parts.push('forward'); else if (fwd < -0.15) parts.push('back');
         if (turn > 0.15) parts.push('right'); else if (turn < -0.15) parts.push('left');
@@ -1461,7 +1625,7 @@
             // A custom action in the card (LOOI's headlights) has its own kind: never disable it from the actuator's
             // state. The join below enables it only when the panel may send headlights.
             for (const el of $$('button, input, select', section)) if (!el.closest('[data-headlight]')) el.disabled = !ok;
-            for (const el of $$('[data-joystick], [data-button-stick], [data-ptz-stick]', section)) { if (ok) el.removeAttribute('aria-disabled'); else el.setAttribute('aria-disabled', 'true'); }
+            for (const el of $$('[data-joystick], [data-button-stick], [data-ptz-stick], [data-look-stick]', section)) { if (ok) el.removeAttribute('aria-disabled'); else el.setAttribute('aria-disabled', 'true'); }
         }
         announceControls();
     }
@@ -1473,6 +1637,7 @@
         const keys = new Set();
         if (driveEnabled()) { for (const code of Object.keys(KEYS)) if (keyValue(code)) keys.add(code); keys.add('Space'); }
         if (headSlider() && headEnabled()) { keys.add('KeyQ'); keys.add('KeyE'); keys.add('Space'); }
+        if (lookPads.some((l) => l.enabled())) for (const code of Object.keys(LOOK_KEYS)) keys.add(code);
         if (buttonDrive && joined && allowed.includes('button')) for (const [code, dir] of Object.entries(KEY_DIR)) if (dirButton(dir)) keys.add(code);
         for (const el of $$('[data-button-key]')) if (!el.disabled) keys.add(el.dataset.buttonKey);
         return [...keys];

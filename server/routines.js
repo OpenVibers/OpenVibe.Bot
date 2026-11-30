@@ -21,6 +21,7 @@
  * drive ends it. A refused or failed command stops the routine there (the robot going offline, a cooldown
  * the owner set too long); the reason is kept in last_result. One routine runs per robot at a time.
  */
+const { driveMap } = require('./drive-axes');
 const { BotError, prefixedId, iso, text } = require('./util');
 
 const HOLD_MS = 150;
@@ -39,13 +40,12 @@ const num = (s, what, lo, hi) => {
     return n;
 };
 
-/** The drive axes for forward/back and left/right on this profile: [forward axis, turn axis]. */
+/** The drive axes for forward/back and a turn on this profile, and the sign of a right turn (server/drive-axes.js). */
 function driveAxes(profile) {
     const axes = (profile.commands && profile.commands.drive && profile.commands.drive.axes) || null;
     if (!axes) return null;
-    const fwd = ['throttle', 'y'].find((a) => axes[a]);
-    const turn = ['steer', 'rotation', 'x'].find((a) => axes[a]);
-    return { fwd, turn };
+    const m = driveMap(axes);
+    return { fwd: m.fwd, turn: m.turn, turnRight: m.turnRight };
 }
 
 function parseSteps(source, profile) {
@@ -68,7 +68,8 @@ function parseSteps(source, profile) {
                     const axis = turning ? d.turn : d.fwd;
                     if (!axis) fail(`${at}: this robot cannot ${turning ? 'turn' : 'drive forward'}`);
                     const speed = rest[1] == null ? (turning ? 0.7 : 0.6) : num(rest[1], `${at}: the speed`, 0.05, 1);
-                    const sign = w === 'back' || w === 'backward' || w === 'left' ? -1 : 1;
+                    // Back is the forward axis's low end; a turn's sign is the axis's own (rotation + is counter-clockwise).
+                    const sign = turning ? (w === 'right' ? d.turnRight : -d.turnRight) : (w === 'back' || w === 'backward' ? -1 : 1);
                     return { kind: 'drive', value: { [axis]: Math.round(sign * speed * 100) / 100 }, seconds: secs(rest[0], 1), hold: true };
                 }
                 if (w === 'stop') { if (!commands.drive) fail(`${at}: this robot does not drive`); return { kind: 'drive', value: {}, seconds: 0 }; }
