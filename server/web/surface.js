@@ -28,8 +28,7 @@ function deviceClass(req) {
 }
 
 const STICK_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'];
-const STICK_X = ['steer', 'x', 'rotation'];
-const STICK_Y = ['throttle', 'y'];
+const { stickOf } = require('../drive-axes');
 
 function basePart(id, name, kind, extra = {}) {
     return {
@@ -48,8 +47,9 @@ function driveParts(profile, widget) {
     const kind = widget && widget.command ? widget.command.kind : 'drive';
     const command = (profile.commands || {})[kind];
     const axes = (command && command.axes) || {};
-    const x = STICK_X.find((a) => axes[a]);
-    const y = STICK_Y.find((a) => axes[a]);
+    const stick = stickOf(axes);
+    const x = stick && stick.x;
+    const y = stick && stick.y;
     const rest = Object.keys(axes).filter((a) => a !== x && a !== y);
     const parts = [];
     if (x || y) parts.push([basePart('stick', 'Drive stick', 'stick', {

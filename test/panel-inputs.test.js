@@ -102,8 +102,11 @@ const buttonsOf = (profile, allowed = ['button']) => renderWidget(profile.widget
         const looi = loadProfiles().get('looi');
         const legend = renderWidget(looi.widgets.find((w) => w.type === 'drive'), { profile: looi, allowed_commands: ['drive', 'actuator'] });
         assert.ok(legend.includes('<kbd>W A S D</kbd> or arrows to drive · <kbd>Q</kbd> / <kbd>E</kbd> to tilt · <kbd>Space</kbd> to stop.'), 'the legend on LOOI');
-        const sim = [...loadProfiles().values()].find((p) => p.commands && p.commands.drive && p.commands.drive.axes && p.commands.drive.axes.rotation && !((p.commands.actuator || {}).names || {}).head);
-        if (sim) assert.ok(renderWidget(sim.widgets.find((w) => w.type === 'drive'), { profile: sim, allowed_commands: ['drive'] }).includes('/ <kbd>E</kbd> to turn'), 'a drive with a rotation axis keeps Q / E to turn');
+        // A robot that turns and strafes (the Adeept on mecanum wheels): A and D turn, Q and E slide; its pan-tilt head looks
+        // with I J K L.
+        const mecanum = loadProfiles().get('adeept.adr036.mecanum');
+        const mLegend = renderWidget(mecanum.widgets.find((w) => w.type === 'drive'), { profile: mecanum, allowed_commands: ['drive', 'actuator'] });
+        assert.ok(mLegend.includes('<kbd>Q</kbd> / <kbd>E</kbd> to slide · <kbd>I J K L</kbd> to look'), mLegend.slice(mLegend.indexOf('class="hint"'), mLegend.indexOf('class="hint"') + 200));
     });
 
     await check('panel.js: the page around the frame gets the controls state and may send keys and its gamepad, nothing else', () => {

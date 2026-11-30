@@ -24,15 +24,13 @@ const sharedServe = require('openvibe-shared/serve');
  */
 const { qrSvg } = require('./qr');
 const { stepHelp } = require('../routines');
+const { driveMap, stickOf } = require('../drive-axes');
 const social = require('openvibe-shared/social');
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ESC[c]);
 /** A data-* attribute's JSON, escaped for a double-quoted attribute. */
 const data = (v) => esc(JSON.stringify(v));
 
-/** The drive joystick's two axes, by preference: horizontal and vertical. The rest stay hold buttons. */
-const STICK_X = ['steer', 'x', 'rotation'];
-const STICK_Y = ['throttle', 'y'];
 const POLICIES = [['private', 'Only me and people I add'], ['invite', 'People I invite'], ['queue', 'Anyone, taking turns']];
 // Crowd control (plan §H2) is set through the API until a session on a real robot; the forms list it only for a robot
 // already set to it, so saving one of its other settings never switches it back to Private.
@@ -49,6 +47,7 @@ const PATHS = {
     right: '<path d="M19 12H5M12 5l7 7-7 7"/>',
     ccw: '<path d="M4 4v6h6"/><path d="M5.5 15a7.5 7.5 0 1 0 1.8-7.8L4 10"/>',
     cw: '<path d="M20 4v6h-6"/><path d="M18.5 15a7.5 7.5 0 1 1-1.8-7.8L20 10"/>',
+    slide: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     minus: '<path d="M5 12h14"/>',
     sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
@@ -76,8 +75,11 @@ const glyphIcon = (name, cls = 'icon') => {
     return d ? `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>` : icon(name, cls);
 };
 /** Hold-button icons by axis: [negative, positive]. */
-const AXIS_ICONS = { throttle: ['down', 'up'], y: ['down', 'up'], steer: ['left', 'right'], x: ['left', 'right'], rotation: ['ccw', 'cw'], pan: ['left', 'right'], tilt: ['down', 'up'], zoom: ['minus', 'plus'] };
-const AXIS_NAME = { throttle: 'Forward / back', y: 'Forward / back', steer: 'Steer', x: 'Sideways', rotation: 'Turn on the spot', pan: 'Pan', tilt: 'Tilt', zoom: 'Zoom' };
+// Each axis's [low end, high end] icon, by what the axis means (server/drive-axes.js): y + is left and rotation + is
+// counter-clockwise, so their high end is drawn first, on the left.
+const AXIS_ICONS = { throttle: ['down', 'up'], x: ['down', 'up'], y: ['right', 'left'], steer: ['left', 'right'], rotation: ['cw', 'ccw'], pan: ['left', 'right'], tilt: ['down', 'up'], zoom: ['minus', 'plus'] };
+const AXIS_NAME = { throttle: 'Forward / back', x: 'Forward / back', y: 'Slide', steer: 'Steer', rotation: 'Turn on the spot', pan: 'Pan', tilt: 'Tilt', zoom: 'Zoom' };
+const HIGH_FIRST = new Set(['y', 'rotation']);
 
 /*
  * The panel's own files by their content (2026-11-11: Bot #393 shipped new markup, and the edge kept serving the old
@@ -133,11 +135,9 @@ function axisButtons(axes, enabled) {
     return Object.entries(axes).map(([axis, [lo, hi]]) => {
         const [neg, pos] = AXIS_ICONS[axis] || ['minus', 'plus'];
         const name = AXIS_NAME[axis] || axis;
-        return `<div class="axis" data-axis="${esc(axis)}">`
-            + `<button type="button" class="hold" data-hold="${data({ [axis]: lo })}" aria-label="${esc(`${name} ${lo}`)}"${disabledUnless(enabled)}>${icon(neg)}</button>`
-            + `<span class="axis-name">${esc(name)}</span>`
-            + `<button type="button" class="hold" data-hold="${data({ [axis]: hi })}" aria-label="${esc(`${name} ${hi}`)}"${disabledUnless(enabled)}>${icon(pos)}</button>`
-            + '</div>';
+        const btn = (v, ic) => `<button type="button" class="hold" data-hold="${data({ [axis]: v })}" aria-label="${esc(`${name} ${v}`)}"${disabledUnless(enabled)}>${icon(ic)}</button>`;
+        const [first, second] = HIGH_FIRST.has(axis) ? [btn(hi, pos), btn(lo, neg)] : [btn(lo, neg), btn(hi, pos)];
+        return `<div class="axis" data-axis="${esc(axis)}">${first}<span class="axis-name">${esc(name)}</span>${second}</div>`;
     }).join('');
 }
 
@@ -155,21 +155,29 @@ const DIRECTION_BUTTONS = [
  * the section around them flattens (`display: contents`) so each is a cell of the panel's grid.
  * Stop is its own optional part, off by default, added from the Arrange palette.
  */
+/** The drive joystick: up is forward, right a right turn (or a slide right); server/drive-axes.js says which axes. */
+function driveStick(stick, enabled, attrs = '') {
+    const label = [stick.y && AXIS_NAME[stick.y], stick.x && (stick.x === 'rotation' ? 'turn' : AXIS_NAME[stick.x])].filter(Boolean).join(' and ');
+    return `<div class="stick" data-joystick="${data(stick)}" ${attrs} role="img" aria-label="${esc(`Joystick: ${label}. Drag and hold to drive.`)}"${enabled ? '' : ' aria-disabled="true"'}>`
+        + '<span class="stick-ring"></span><span class="stick-cross"></span><svg class="stick-dirs" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="M50 5l6 7H44zM95 50l-7 6V44zM50 95l-6-7h12zM5 50l7-6v12z"/></svg>'
+        + '<span class="stick-knob" data-knob></span></div>';
+}
+/**
+ * A robot that both turns and strafes: the stick's left and right turn it, and this button switches them to sliding
+ * sideways and back (the owner, 2026-11-30: the mecanum "doesn't have the ability to turn as is").
+ */
+function stickModeButton(stick, enabled) {
+    if (!stick || !stick.slide) return '';
+    return `<button type="button" class="stick-mode" data-stick-mode="turn" aria-pressed="false" title="Left and right turn. Tap to slide sideways instead."${disabledUnless(enabled)}>`
+        + `<span class="stick-mode-turn">${icon('ccw')}<span>Turn</span></span><span class="stick-mode-slide">${icon('slide')}<span>Slide</span></span></button>`;
+}
 function drivePad(axes, enabled, attrs = {}, flatten = false) {
-    const x = STICK_X.find((a) => axes[a]);
-    const y = STICK_Y.find((a) => axes[a]);
-    const stick = {};
-    if (x) stick.x = x;
-    if (y) stick.y = y;
-    const rest = Object.fromEntries(Object.entries(axes).filter(([a]) => a !== x && a !== y));
-    const label = [y && AXIS_NAME[y], x && AXIS_NAME[x]].filter(Boolean).join(' and ');
-    const joystick = x || y
-        ? `<div class="stick" data-joystick="${data(stick)}" data-ov-part="stick" ${attrs.stick || ''} role="img" aria-label="${esc(`Joystick: ${label}. Drag and hold to drive.`)}"${enabled ? '' : ' aria-disabled="true"'}>`
-            + '<span class="stick-ring"></span><span class="stick-cross"></span><svg class="stick-dirs" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="M50 5l6 7H44zM95 50l-7 6V44zM50 95l-6-7h12zM5 50l7-6v12z"/></svg>'
-            + `<span class="stick-knob" data-knob></span></div>`
-        : '';
+    const stick = stickOf(axes);
+    const onStick = new Set(stick ? [stick.x, stick.y] : []);
+    const rest = Object.fromEntries(Object.entries(axes).filter(([a]) => !onStick.has(a)));
+    const joystick = stick ? driveStick(stick, enabled, `data-ov-part="stick" ${attrs.stick || ''}`) : '';
     const pad = Object.keys(rest).length ? `<div class="pad" data-ov-part="pad" ${attrs.pad || ''}>${axisButtons(rest, enabled)}</div>` : '';
-    return `<div class="drive-pad" data-axes="${data(axes)}"${flatten ? ' data-ov-flatten="true"' : ''}>${joystick}${pad}</div>`;
+    return `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}"${flatten ? ' data-ov-flatten="true"' : ''}>${joystick}${stickModeButton(stick, enabled)}${pad}</div>`;
 }
 
 /** An actuator's name as a label: backpack_lights → Backpack lights. */
@@ -310,9 +318,11 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             // What Q and E do on this robot (public/panel.js): tilt the head where it has one, else turn where the
             // drive has a rotation axis, else nothing, and then the legend does not offer them.
             const headName = ((commands.actuator && commands.actuator.names) || {}).head;
-            const qe = headName ? ' · <kbd>Q</kbd> / <kbd>E</kbd> to tilt' : axes.rotation ? ' · <kbd>Q</kbd> / <kbd>E</kbd> to turn' : '';
+            const m = driveMap(axes);
+            const qe = headName ? ' · <kbd>Q</kbd> / <kbd>E</kbd> to tilt' : m.turn && m.slide ? ' · <kbd>Q</kbd> / <kbd>E</kbd> to slide' : axes.rotation ? ' · <kbd>Q</kbd> / <kbd>E</kbd> to turn' : '';
+            const look = lookOf(profile) ? ' · <kbd>I J K L</kbd> to look' : '';
             inner = drivePad(axes, enabled, partAttrs, flatten)
-                + `<p class="hint" data-ov-decor><kbd>W A S D</kbd> or arrows to drive${qe} · <kbd>Space</kbd> to stop. `
+                + `<p class="hint" data-ov-decor><kbd>W A S D</kbd> or arrows to drive${qe}${look} · <kbd>Space</kbd> to stop. `
                 + `<span class="pad-hint" data-pad-hint>${icon('gamepad')} A gamepad works too: left stick drives, A sounds, B stops.</span></p>`;
             break;
         }
@@ -336,6 +346,8 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             // once a Drive ticket joins it (Maticus, 2026-11-13: "headlights work but the controls don't show up anywhere
             // but in the main .bot panel"), so there it is drawn hidden and public/panel.js shows it when the socket's
             // `joined` frame allows it.
+            const look = w.type === 'pan-tilt' ? lookOf(profile, w) : null;
+            if (look) parts.unshift(lookPad(look, enabled));
             if (w.type === 'head' && headlightAction(profile) && allowed_commands.includes('headlight')) parts.push(headlightControl());
             else if (w.type === 'head' && headlightAction(profile) && embed) parts.push(headlightControl(true));
             inner = `<div class="controls">${parts.join('')}</div>`;
@@ -843,16 +855,10 @@ function overlayStickMarkup(profile, allowed) {
         const enabled = !!kind && allowed.includes(kind);
         if (w.type === 'drive') {
             const axes = (commands[kind] && commands[kind].axes) || {};
-            const x = STICK_X.find((a) => axes[a]);
-            const y = STICK_Y.find((a) => axes[a]);
-            if (!x && !y) continue;
-            const stick = {};
-            if (x) stick.x = x;
-            if (y) stick.y = y;
-            const label = [y && AXIS_NAME[y], x && AXIS_NAME[x]].filter(Boolean).join(' and ');
+            const stick = stickOf(axes);
+            if (!stick) continue;
             return `<section class="widget widget-drive bot-widget" data-widget="drive" data-command="${data(w.command)}">`
-                + `<div class="drive-pad" data-axes="${data(axes)}"><div class="stick" data-joystick="${data(stick)}" role="img" aria-label="${esc(`Joystick: ${label}. Drag and hold to drive.`)}"${enabled ? '' : ' aria-disabled="true"'}>`
-                + '<span class="stick-ring"></span><span class="stick-cross"></span><svg class="stick-dirs" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="M50 5l6 7H44zM95 50l-7 6V44zM50 95l-6-7h12zM5 50l7-6v12z"/></svg><span class="stick-knob" data-knob></span></div></div></section>';
+                + `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}">${driveStick(stick, enabled)}${stickModeButton(stick, enabled)}</div></section>`;
         }
         if (w.type === 'ptz') {
             const axes = (commands[kind] && commands[kind].axes) || {};
@@ -871,6 +877,30 @@ function overlayStickMarkup(profile, allowed) {
         }
     }
     return '';
+}
+
+/**
+ * A pan-tilt head (two number actuators, pan and tilt): { widget, pan, tilt } for its look pad, or null. The owner,
+ * 2026-11-30, on the Adeept: the one slider over the stream was the first actuator, pan, drawn upright, so "the up and
+ * down slider makes it look left and right … there is no way to look down/up".
+ */
+function lookOf(profile, widget = null) {
+    const names = ((profile.commands || {}).actuator || {}).names || {};
+    const isNum = (n) => names[n] && names[n].type === 'number' && Array.isArray(names[n].range);
+    for (const w of widget ? [widget] : (profile.widgets || [])) {
+        if (w.type !== 'pan-tilt' || !w.command) continue;
+        const list = w.command.names || [];
+        if (list.includes('pan') && list.includes('tilt') && isNum('pan') && isNum('tilt')) return { widget: w, pan: names.pan.range, tilt: names.tilt.range };
+    }
+    return null;
+}
+/**
+ * The look pad: the dot is where the head points (pan across, tilt up and down); drag or tap to move it there, it stays
+ * when you let go, and a double tap centres it (public/panel.js).
+ */
+function lookPad(look, enabled) {
+    return `<div class="look-pad stick stick--look" data-look-stick="${data({ x: 'pan', y: 'tilt', ranges: { pan: look.pan, tilt: look.tilt } })}" role="slider" tabindex="0" aria-label="Look: drag to point the camera, double tap to centre" aria-valuetext="centre"${enabled ? '' : ' aria-disabled="true"'}>`
+        + '<span class="stick-ring"></span><span class="stick-cross"></span><span class="look-dot stick-knob" data-knob></span></div>';
 }
 
 /** The first actuator slider (a number range) any widget drives, e.g. the LOOI's head. */
@@ -907,9 +937,13 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
     const canDrive = role === 'watcher' && !signedIn;
     const stop = botDrive(canDrive, attrs('drive'));
     const sliderLabel = slider ? esc(humanName(slider.name)) : '';
-    const sliderMarkup = slider
-        ? `<div class="bot-slider bot-control" data-bot-hit data-ov-part="slider" ${attrs('slider')}><section class="widget bot-widget" data-command="${data(slider.widget.command)}"><label class="control bot-range-label"><span class="sr-only">${sliderLabel}</span>${numberRange(slider.name, slider.actuator, slider.enabled, profile.id)}</label></section></div>`
-        : '';
+    const look = lookOf(profile);
+    const lookEnabled = !!look && allowed_commands.includes(look.widget.command.kind);
+    const sliderMarkup = look
+        ? `<div class="bot-slider bot-look bot-control" data-bot-hit data-ov-part="slider" ${attrs('slider')}><section class="widget bot-widget" data-command="${data(look.widget.command)}">${lookPad(look, lookEnabled)}</section></div>`
+        : slider
+            ? `<div class="bot-slider bot-control" data-bot-hit data-ov-part="slider" ${attrs('slider')}><section class="widget bot-widget" data-command="${data(slider.widget.command)}"><label class="control bot-range-label"><span class="sr-only">${sliderLabel}</span>${numberRange(slider.name, slider.actuator, slider.enabled, profile.id)}</label></section></div>`
+            : '';
     const stickMarkup = stick ? `<div class="bot-stick bot-control" data-bot-hit data-ov-part="stick" ${attrs('stick')}>${stick}</div>` : '';
     // The headlights over the stream: a round sun beside the controls, hidden until the socket allows them (owner and
     // Operators, after Drive). The same markup and behaviour as the full panel's (public/panel.js).
@@ -1378,4 +1412,4 @@ function renderFirstRunPage({ rows = [] }) {
     return page('First run', body, { description: 'The guided first run of OpenVibe Link, measured step by step.', canonical: '/admin/first-run' });
 }
 
-module.exports = { page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+module.exports = { lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };

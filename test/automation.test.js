@@ -20,6 +20,11 @@ const world = require('../public/sim-world');
         assert.deepStrictEqual(steps[1].value, { steer: 0.4 });
         assert.deepStrictEqual(steps[2].value, { name: 'headlights', value: { r: 255, g: 136, b: 0 } });
         assert.deepStrictEqual(steps[3].value, { name: 'horn', value: { note: 'C5' } });
+        // A mecanum robot: forward is x, and a right turn is rotation − (counter-clockwise is +). The routines drove it
+        // sideways on y and turned it the wrong way until 2026-11-30.
+        const mecanum = profiles.get('adeept.adr036.mecanum');
+        const m = parseSteps('forward 1\nright 0.5\nleft 0.5\nback 1', mecanum).steps;
+        assert.deepStrictEqual(m.map((s) => s.value), [{ x: 0.6 }, { rotation: -0.7 }, { rotation: 0.7 }, { x: -0.6 }]);
         const cozmo = profiles.get('cozmo');
         const c = parseSteps('say Hello there\nface happy\nhead 0.5', cozmo).steps;
         assert.deepStrictEqual(c.map((s) => s.kind), ['say', 'display', 'actuator']);

@@ -286,7 +286,7 @@ refused here (`bot.invalid_input`, `bot.unknown_actuator`) and never sent.
 
 | kind | profile declares | the device gets |
 |---|---|---|
-| `drive` | `axes: { throttle, steer }` (differential) or `{ x, y, rotation }` (mecanum) → `[min, max]` | every declared axis (an absent one is 0): `{ "throttle": 0.6, "steer": -0.25 }` or `{ "x": 0.5, "y": -0.4, "rotation": 0 }`; `max_speed` caps throttle/x/y, `max_turn` steer/rotation |
+| `drive` | `axes: { throttle, steer }` (differential) or `{ x, y, rotation }` (mecanum) → `[min, max]` | every declared axis (an absent one is 0): `{ "throttle": 0.6, "steer": -0.25 }` or `{ "x": 0.5, "y": -0.4, "rotation": 0 }`; `max_speed` caps throttle/x/y, `max_turn` steer/rotation. **Directions:** `throttle` + forward, `steer` + a right turn; `x` + forward, `y` + to the left, `rotation` + counter-clockwise (ROS REP 103). The panel's stick is up = forward, right = a right turn (or, with its Turn/Slide button on Slide, a slide right): `server/drive-axes.js` |
 | `ptz` | `axes: { pan, tilt, zoom }` → `[min, max]` | only the axes sent: `{ "pan": 0.2 }` |
 | `actuator` | `names: { <name>: { type, … } }` | `{ "name": "<name>", "value": … }` — `number` in its `range`; `rgb` `{r,g,b}` integers 0–255 (plus `index` < `count` when declared) or `null` (off); `tone` `{ "hz": 440 }` inside its `hz` range (an operator may send `{ "note": "A4" }`) or `null` (off); `bool` `true`/`false` |
 | `say` | `max_chars` | `{ "text": "…" }` |
