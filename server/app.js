@@ -232,6 +232,11 @@ function createApp(opts = {}) {
     app.use(/^\/api\/v1\/jobs$/, express.json({ limit: '1mb' }));
     app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims }));
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
+    // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the
+    // person's own or a delegated one naming Bot; never a cookie, so no page's session can be ridden here.
+    const crowdMcp = require('./crowd/mcp').createCrowdMcp({ domain, crowdManage: require('./crowd/manage').createCrowdManage({ domain, hub }), verify: (t) => userAuth.verifyForMcp(t) });
+    app.post('/mcp', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); crowdMcp.handler(req, res).catch(next); });
+    app.all('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json({ error: 'POST a JSON-RPC request.' }));
     // ── The legal pages: Terms, Privacy and DMCA on openvibe.bot itself (openvibe-shared/legal). ──
     // The document carries its own inline theme and OpenVibe Frame boot, which the strict site-wide CSP
     // refuses, so these three public pages get the front page's allowances (HOME_CSP). The `profile` is the
