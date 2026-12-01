@@ -590,7 +590,9 @@ function mixerFields(robot, v = {}, { submit = 'Save mixer' } = {}) {
 <button type="submit" class="primary">${esc(submit)}</button>`;
 }
 function agentLink(robot) {
-    const prompt = `Write a crowd mixer for my OpenVibe.Bot robot "${robot.name}" (${robot.id}). A mixer is JavaScript: function mix(inputs, config, state) returns { axes: { … }, why }, where inputs are each person's latest press ({ who, role, axes, at, count }), config.axes gives each axis's range, and state is kept between calls. Here is what I want it to do: `;
+    // The agent saves, replays and (asking me first) uses it itself, through OpenVibe Bot's tools in Connect (POST /mcp,
+    // OpenVibe Bot a first-party app: the person gives it read and write on the Apps page).
+    const prompt = `Write a crowd mixer for my OpenVibe.Bot robot "${robot.name}" (${robot.id}). A mixer is JavaScript: function mix(inputs, config, state) returns { axes: { … }, why }, where inputs are each person's latest press ({ who, role, axes, at, count }), config.axes gives each axis's range, and state is kept between calls. Save it with OpenVibe Bot's crowd_mixer_save, run crowd_mixer_replay and change it until the replay shows what I asked, then ask me before crowd_mixer_use (OpenVibe Bot's tools come through OpenVibe Connect: I give OpenVibe Bot read and write on https://openvibe.network/apps). Here is what I want it to do: `;
     return `https://openvibe.codes/?prompt=${encodeURIComponent(prompt)}`;
 }
 function crowdCard(robot, c) {
@@ -628,7 +630,7 @@ ${ready.map((m) => radio(`custom:${m.id}`, `Yours: ${m.name}`, m.description || 
 ${c.mixers.length ? `<ul class="people-list">${c.mixers.map(row).join('\n')}</ul>` : ''}
 <details${c.error && !c.editing ? ' open' : ''}><summary>Write a mixer</summary>
 <form class="routine-form" method="post" action="/robots/${esc(robot.id)}/mixers">${mixerFields(robot, c.editing ? {} : (c.values || {}))}</form>
-<p class="setting-note">Or <a href="${esc(agentLink(robot))}" target="_blank" rel="noopener">ask your agent on OpenVibe.Codes to write one</a>: say what you want and it writes, tries and saves it here.</p>
+<p class="setting-note">Or <a href="${esc(agentLink(robot))}" target="_blank" rel="noopener">ask your agent on OpenVibe.Codes to write one</a>: say what you want and it writes, replays and saves it here, and asks you before it drives. Give it OpenVibe Bot on your <a href="https://openvibe.network/apps" target="_blank" rel="noopener">Apps page</a> first.</p>
 </details>
 ${c.galleryUrl ? `<p class="setting-note">Or take one other people shared: <a href="https://openvibe.design/gallery?kind=mixer" target="_blank" rel="noopener">robot mixers on OpenVibe.Design</a>. Change it here and share it back: it credits them.</p>` : ''}</section>`;
 }
