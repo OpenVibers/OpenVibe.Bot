@@ -46,7 +46,7 @@ const { boot, check, done } = require('./helpers/app');
         const b = await op(bob); const c = await op(carol);
         const jb = await join(b, robot.id); await join(c, robot.id);
         assert.strictEqual(jb.role, 'crowd');
-        assert.deepStrictEqual(jb.allowed_commands, ['drive'], 'no halt for a crowd member');
+        assert.deepStrictEqual(jb.allowed_commands, ['drive', 'actuator'], 'no halt for a crowd member: it steers and looks (12-01)');
         cmd(b, { id: 'h1', kind: 'halt', value: {} });
         assert.strictEqual((await result(b, 'h1')).code, 'bot.crowd_drive_only');
         cmd(b, { id: 'b1', kind: 'drive', value: { throttle: 1, steer: 1 } });
@@ -202,7 +202,7 @@ const { boot, check, done } = require('./helpers/app');
         const g2 = await t.ws('/watch');
         g2.send({ type: 'join', robot_id: robot.id });
         const j2 = await g2.waitFor((m) => m.type === 'joined');
-        assert.deepStrictEqual(j2.allowed_commands, ['drive'], 'kept on: a guest steers');
+        assert.deepStrictEqual(j2.allowed_commands, ['drive', 'actuator'], 'kept on: a guest steers');
         g2.send({ type: 'command', id: 'k1', kind: 'drive', value: { throttle: 0.7 } });
         assert.strictEqual((await g2.waitFor((m) => m.type === 'command_result' && m.id === 'k1')).result, 'mixed');
         relink.close();
@@ -211,8 +211,32 @@ const { boot, check, done } = require('./helpers/app');
         await pause(300);
         g2.send({ type: 'join', robot_id: robot.id });
         const j3 = await g2.waitFor((m) => m.type === 'joined' && g2.messages.filter((x) => x.type === 'joined').length >= 2, 5000);
-        assert.deepStrictEqual(j3.allowed_commands, ['drive'], 'and after the robot reconnects');
+        assert.deepStrictEqual(j3.allowed_commands, ['drive', 'actuator'], 'and after the robot reconnects');
         g.close(); g2.close(); relink2.close();
+    });
+
+    await check('Everyone at once: a guest looks around too (pan, tilt), straight through; never the buzzer', async () => {
+        // 12-01, the owner: "its still not letting me pan the camera around when not logged in".
+        const { robot, pairing } = await t.robot(alex, { profile_id: 'adeept.adr036.mecanum', access_policy: 'crowd', limits: { crowd: { style: 'last', cap: 1 }, crowd_guests: true } });
+        await t.domain.robots.setEmbedPublic(robot.id, true);
+        const paired = await t.call('POST', '/api/v1/pair', { token: null, body: { robot: robot.id, code: pairing.code } });
+        const dev = await t.ws('/device', { headers: { Authorization: `Bearer ${paired.json.credential}` } });
+        await dev.waitFor((m) => m.type === 'hello');
+        const beat = setInterval(() => { try { dev.send({ type: 'heartbeat', t: Date.now() }); } catch { /* closing */ } }, 100);
+        try {
+            const g = await t.ws('/watch');
+            g.send({ type: 'join', robot_id: robot.id });
+            const j = await g.waitFor((m) => m.type === 'joined');
+            assert.deepStrictEqual(j.allowed_commands, ['drive', 'actuator'], 'a guest steers and looks');
+            g.send({ type: 'command', id: 'l1', kind: 'actuator', value: { name: 'pan', value: 0.5 } });
+            assert.strictEqual((await g.waitFor((m) => m.type === 'command_result' && m.id === 'l1')).result, 'sent');
+            const c = await dev.waitFor((x) => isCrowd(x) && x.kind === 'actuator' && x.value && x.value.name === 'pan', 3000);
+            assert.strictEqual(c.value.value, 0.5, 'the head goes where the guest pointed');
+            dev.send({ type: 'ack', id: c.id });
+            g.send({ type: 'command', id: 'l2', kind: 'actuator', value: { name: 'buzzer', value: { note: 'C5' } } });
+            assert.strictEqual((await g.waitFor((m) => m.type === 'command_result' && m.id === 'l2')).code, 'bot.crowd_drive_only', 'the buzzer stays the owner\'s');
+            g.close();
+        } finally { clearInterval(beat); dev.close(); }
     });
 
     await check('the gate: the crowd role exists only on a crowd robot; private, invite, queue and crowd are the policies', async () => {

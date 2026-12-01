@@ -310,11 +310,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         send: async (robotId, axes) => {
             const robot = domain && await domain.robots.get(robotId);
             if (!robot || robot.access_policy !== 'crowd') return;
-            let conn = crowdConns.get(robotId);
-            if (!conn || conn.subject !== robot.owner_subject) {
-                conn = { ws: { readyState: -1 }, seq: 0, robotId, role: 'crowd', subject: robot.owner_subject, principal: { kind: 'crowd', subject: robot.owner_subject } };
-                crowdConns.set(robotId, conn);
-            }
+            const conn = crowdConnFor(robot);
             const id = `crowd-${++crowdSeq}`;
             const key = `crowd|${robotId}|${id}`;
             inflight.set(key, null);
@@ -322,6 +318,44 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             finally { if (inflight.get(key) === null) inflight.delete(key); }
         },
     });
+    /** The crowd's own sender for a crowd robot (no socket): its one mixed drive, and the crowd's looks. */
+    function crowdConnFor(robot) {
+        let conn = crowdConns.get(robot.id);
+        if (!conn || conn.subject !== robot.owner_subject) {
+            conn = { ws: { readyState: -1 }, seq: 0, robotId: robot.id, role: 'crowd', subject: robot.owner_subject, principal: { kind: 'crowd', subject: robot.owner_subject } };
+            crowdConns.set(robot.id, conn);
+        }
+        return conn;
+    }
+    // A crowd's look (12-01, the owner: "its still not letting me pan the camera around when not logged in"): someone in
+    // the crowd, or a guest on an Everyone-at-once robot, points the head. A look is a position, not a speed, so it is not
+    // mixed: it goes straight through the same gate as the crowd's drive (the crowd principal), the newest winning, at
+    // most one per actuator every LOOK_GAP_MS for the whole robot. Only the head's actuators: pan, tilt or head.
+    const LOOK_NAMES = new Set(['pan', 'tilt', 'head']);
+    const LOOK_GAP_MS = 60;
+    const lookLast = new Map();   // `${robotId}|${name}` → when the crowd last sent it (ms)
+    async function crowdLook(robotId, msg) {
+        const cid = (msg.id != null ? String(msg.id) : prefixedId('op', now())).slice(0, 64);
+        const v = msg.value && typeof msg.value === 'object' ? msg.value : {};
+        const name = String(v.name || '');
+        if (!LOOK_NAMES.has(name) || typeof v.value !== 'number' || !Number.isFinite(v.value)) {
+            return { id: cid, result: 'refused', code: 'bot.crowd_drive_only', reason: 'in a crowd you steer and look around; the owner, Mods and Operators do the rest' };
+        }
+        const robot = domain && await domain.robots.get(robotId);
+        if (!robot || robot.access_policy !== 'crowd') return { id: cid, result: 'refused', code: 'bot.not_crowd', reason: 'this robot is not driven by its crowd' };
+        const k = `${robotId}|${name}`;
+        const at = now();
+        if (at - (lookLast.get(k) || 0) < LOOK_GAP_MS) return { id: cid, result: 'refused', code: 'bot.cooldown', reason: 'the head is already moving' };
+        lookLast.set(k, at);
+        if (lookLast.size > 2000) lookLast.delete(lookLast.keys().next().value);
+        const conn = crowdConnFor(robot);
+        const id = `crowd-look-${++crowdSeq}`;
+        const key = `crowd|${robotId}|${id}`;
+        inflight.set(key, null);
+        try { await sendOperatorCommand(conn, { kind: 'actuator', value: { name, value: v.value } }, id, key); }
+        finally { if (inflight.get(key) === null) inflight.delete(key); }
+        return { id: cid, result: 'sent' };
+    }
     const personLast = new Map();   // the same key → when a person last used that screen (ms), for desk turns
     const timers = [];
     let closed = false;
@@ -1078,7 +1112,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // Mod's or an Operator's.
         if (conn.role === 'crowd') {
             const cid = (msg.id != null ? String(msg.id) : prefixedId('op', now())).slice(0, 64);
-            if (msg.kind !== 'drive') return sendFrame(conn, 'command_result', { id: cid, result: 'refused', code: 'bot.crowd_drive_only', reason: 'in a crowd you steer; the owner, Mods and Operators do the rest' });
+            if (msg.kind === 'actuator') return sendFrame(conn, 'command_result', await crowdLook(conn.robotId, { ...msg, id: cid }));
+            if (msg.kind !== 'drive') return sendFrame(conn, 'command_result', { id: cid, result: 'refused', code: 'bot.crowd_drive_only', reason: 'in a crowd you steer and look around; the owner, Mods and Operators do the rest' });
             const r = crowd.input(conn.robotId, { who: conn.subject, axes: msg.value });
             return sendFrame(conn, 'command_result', r.accepted ? { id: cid, result: 'mixed', steering: r.steering } : { id: cid, result: 'refused', code: r.code, reason: r.reason });
         }
@@ -1449,6 +1484,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // A guest holding a place drives through the same gate as anyone (prepare: a queue robot whose owner lets guests
         // take turns, and only the turn's holder).
         if (msg.type === 'command' && conn.guestTurn) return onOperatorCommand(conn, msg);
+        // A guest on an Everyone-at-once robot looks around too (12-01).
+        if (msg.type === 'command' && msg.kind === 'actuator' && conn.robotId && conn.crowdGuest) return sendFrame(conn, 'command_result', await crowdLook(conn.robotId, msg));
         if (msg.type === 'command' && msg.kind === 'drive' && conn.robotId && conn.crowdGuest) {
             const cid = (msg.id != null ? String(msg.id) : prefixedId('op', now())).slice(0, 64);
             // A guest is a random id for this socket's life, never an address or anything that names them.
@@ -1479,7 +1516,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const guests = crowdGuestsOn(robot);
         conn.crowdGuest = guests;
         // guest_turns: this robot's line takes signed-out viewers (the panel offers "Take a turn").
-        return sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts) });
+        return sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive', 'actuator'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts) });
     }
 
     // ── "Your turn" (11-23): someone signed in whose turn starts hears it through Network's notifications (Bot pushes as
