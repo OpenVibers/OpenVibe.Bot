@@ -349,9 +349,11 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     // Where each robot's head points (the owner, 12-01: "this pan tilt doesnt sync properly for users so like one user
     // sees different than others and can make the motor move extremely fast too"): the last pan, tilt or head value its
     // device acknowledged. Every panel hears it when it joins and whenever it changes (a `look` frame, at most ten a
-    // second), so each look pad starts from where the camera is, not from the centre. A device that connects again has
-    // centred its head, so its robots start over at {}.
+    // second), so each look pad starts from where the camera is, not from the centre. A device that reports where its
+    // head points (telemetry sensors.look, Link's Adeept driver 0.3) puts it right within half a second, after a Bot
+    // restart too; an acknowledged command is newer than the telemetry of the second after it.
     const lookAt = new Map();          // robotId → { pan, tilt, head }
+    const lookAckAt = new Map();       // robotId → when an acknowledged command last moved it
     const lookSendTimers = new Map();  // robotId → the pending `look` frame
     function lookOf(robotId) { return lookAt.get(robotId) || {}; }
     function noteLook(robotId, kind, value) {
@@ -366,6 +368,13 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (!changed) return;
         lookAt.set(robotId, next);
         tellLook(robotId);
+    }
+    function lookFromTelemetry(conn, look) {
+        if (!conn.device || !look || typeof look !== 'object' || Array.isArray(look)) return;
+        for (const robotId of deviceRobotIds(conn.device)) {
+            if (now() - (lookAckAt.get(robotId) || 0) < 1000) continue;
+            noteLook(robotId, 'ptz', look);
+        }
     }
     function tellLook(robotId) {
         if (lookSendTimers.has(robotId)) return;
@@ -590,8 +599,6 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         conn.pending = false; conn.device = device; conn.online = true; conn.lastHeartbeat = now(); conn.attachedAt = now();
         deviceConns.set(device.id, conn);
         for (const robotId of deviceRobotIds(device)) setCrowdGuests(robotId, false);
-        // Its driver centres the head at setup: the pads go back to the centre too.
-        for (const robotId of deviceRobotIds(device)) if (lookAt.has(robotId)) { lookAt.delete(robotId); tellLook(robotId); }
         noteReadyAll(conn, true);   // back online: an offline hold lifts until the robot's report says otherwise
     }
 
@@ -984,6 +991,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             conn.lastTelemetry = now();
         }
         conn.telemetry = msg;
+        if (msg.sensors && typeof msg.sensors === 'object') lookFromTelemetry(conn, msg.sensors.look);
         if (urgent && !conn.sim) {
             // The guided first run's steps ride these events (OpenVibe Link's docs/install.md#first-run): store the
             // step times for the machines page and the admin funnel. Not awaited: the sensor broadcast below must
@@ -1059,7 +1067,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // no data back), so 4096 cached results never hold 4096 screens. A headlight's tiny answer is kept so a
         // repeated id still says accepted/refused.
         cacheResult(p.key, { result, reason: msg.fault_code || null, ...(p.kind === 'headlight' && data ? { data } : {}) });
-        if (result === 'ack' && (p.kind === 'actuator' || p.kind === 'ptz')) noteLook(p.robotId, p.kind, p.value);
+        if (result === 'ack' && (p.kind === 'actuator' || p.kind === 'ptz')) { lookAckAt.set(p.robotId, now()); noteLook(p.robotId, p.kind, p.value); }
         await recordAudit({ robotId: p.robotId, deviceId: p.deviceId, subject: p.subject, operatorKind: p.operatorKind, role: p.role, kind: p.kind, value: p.value, result, reason: msg.fault_code || null, latencyMs: latency });
         const message = (p.computer || p.kind === 'headlight' || p.kind === 'setting') && result === 'nack' && typeof msg.message === 'string' ? msg.message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300) : null;
         meterAiCommand(p, result, msg);
