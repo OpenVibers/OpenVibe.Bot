@@ -787,11 +787,22 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const robot = await domain.robots.get(req.params.id);
         if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
         if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner may choose who drives');
-        const policy = String((req.body && req.body.access_policy) || '');
+        const choice = String((req.body && req.body.access_policy) || '');
         // Crowd control is set through the API for now (render.js policiesFor): the form may keep it, never choose it.
-        const allowed = robot.access_policy === 'crowd' ? ['private', 'invite', 'queue', 'crowd'] : ['private', 'invite', 'queue'];
-        if (!allowed.includes(policy)) throw new BotError(422, 'bot.invalid_policy', 'choose who may drive');
-        await domain.robots.update(robot.id, { access_policy: policy });
+        // "everyone" (render.js DRIVE_CHOICES) is the open queue with guest turns on; "queue" is signed-in viewers only.
+        // "crowd-everyone" (11-30, the owner: "anyone can drive it. There's no like turns … even anonymous users") is crowd
+        // control with guests kept on and the newest input winning, and the public panel on (guests steer from it).
+        const allowed = robot.access_policy === 'crowd' ? ['private', 'invite', 'queue', 'everyone', 'crowd-everyone', 'crowd'] : ['private', 'invite', 'queue', 'everyone', 'crowd-everyone'];
+        if (!allowed.includes(choice)) throw new BotError(422, 'bot.invalid_policy', 'choose who can drive');
+        const policy = choice === 'everyone' ? 'queue' : choice === 'crowd-everyone' ? 'crowd' : choice;
+        const stored = typeof robot.limits === 'string' ? JSON.parse(robot.limits || '{}') : (robot.limits || {});
+        const change = { access_policy: policy, limits: { ...stored, crowd_guests: choice === 'crowd-everyone' } };
+        if (choice === 'everyone' || choice === 'queue') change.limits.guest_turns = choice === 'everyone';
+        if (choice === 'crowd-everyone') change.limits.crowd = { ...(stored.crowd || {}), style: (stored.crowd && stored.crowd.style) || 'last' };
+        if ((choice === 'everyone' || choice === 'crowd-everyone') && !robot.embed_public) await domain.robots.setEmbedPublic(robot.id, true);
+        await domain.robots.update(robot.id, change);
+        // Watchers hear what they may send now (a guest's stick comes alive, or goes quiet).
+        if (hub && hub.crowdGuests) hub.crowdGuests(robot.id, choice === 'crowd-everyone');
         if (hub) hub.broadcast(robot.id);
         res.redirect(303, `/panel/${robot.id}#on-stream`);
     }));

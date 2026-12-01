@@ -195,7 +195,24 @@ const { boot, check, done } = require('./helpers/app');
         const relink = await connect();
         j = await g.waitFor((m) => m.type === 'joined' && m.allowed_commands.length === 0 && g.messages.filter((x) => x.type === 'joined').length >= 3, 5000);
         assert.deepStrictEqual(j.allowed_commands, []);
-        g.close(); relink.close();
+
+        // The owner's kept choice (limits.crowd_guests, "Everyone at once"): guests steer, and still do after a reconnect.
+        const stored = await t.domain.robots.get(robot.id);
+        await t.domain.robots.update(robot.id, { limits: { ...(typeof stored.limits === 'string' ? JSON.parse(stored.limits) : stored.limits), crowd_guests: true } });
+        const g2 = await t.ws('/watch');
+        g2.send({ type: 'join', robot_id: robot.id });
+        const j2 = await g2.waitFor((m) => m.type === 'joined');
+        assert.deepStrictEqual(j2.allowed_commands, ['drive'], 'kept on: a guest steers');
+        g2.send({ type: 'command', id: 'k1', kind: 'drive', value: { throttle: 0.7 } });
+        assert.strictEqual((await g2.waitFor((m) => m.type === 'command_result' && m.id === 'k1')).result, 'mixed');
+        relink.close();
+        await pause(200);
+        const relink2 = await connect();
+        await pause(300);
+        g2.send({ type: 'join', robot_id: robot.id });
+        const j3 = await g2.waitFor((m) => m.type === 'joined' && g2.messages.filter((x) => x.type === 'joined').length >= 2, 5000);
+        assert.deepStrictEqual(j3.allowed_commands, ['drive'], 'and after the robot reconnects');
+        g.close(); g2.close(); relink2.close();
     });
 
     await check('the gate: the crowd role exists only on a crowd robot; private, invite, queue and crowd are the policies', async () => {

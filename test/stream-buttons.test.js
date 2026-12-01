@@ -25,7 +25,7 @@ const { renderPanel, renderEmbedRefused } = require('../server/web/render');
         method: 'POST', redirect: 'manual', body: new URLSearchParams(form).toString(),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...(user ? cookie(user) : {}), ...headers },
     });
-    const row = async (id) => t.db.maybe('SELECT embed_public, access_policy FROM robots WHERE id = $1', [id]);
+    const row = async (id) => t.db.maybe('SELECT embed_public, access_policy, limits FROM robots WHERE id = $1', [id]);
 
     const { robot } = await t.robot(alex, { name: 'Cozmo Hobo' });
     const { robot: open } = await t.robot(alex, { name: 'Queue rover', access_policy: 'queue' });
@@ -59,7 +59,25 @@ const { renderPanel, renderEmbedRefused } = require('../server/web/render');
         assert.strictEqual(r.status, 303);
         assert.strictEqual(r.headers.get('location'), `/panel/${robot.id}#on-stream`);
         assert.strictEqual((await row(robot.id)).access_policy, 'queue');
-        assert.strictEqual((await post(`/robots/${robot.id}/access`, alex, { access_policy: 'everyone' })).status, 422);
+        // "Everyone watching" (11-30): the open queue with guest turns, one choice instead of a second switch elsewhere.
+        assert.strictEqual((await post(`/robots/${robot.id}/access`, alex, { access_policy: 'everyone' })).status, 303);
+        const everyone = await row(robot.id);
+        const lim = (r) => (typeof r.limits === 'string' ? JSON.parse(r.limits) : r.limits) || {};
+        assert.strictEqual(everyone.access_policy, 'queue');
+        assert.strictEqual(lim(everyone).guest_turns, true, 'signed-out viewers may take turns');
+        assert.ok((await (await get(`/panel/${robot.id}`, alex)).text()).includes('<option value="everyone" selected>Everyone watching, taking turns (no sign-in needed)</option>'), 'the page shows the choice');
+        await post(`/robots/${robot.id}/access`, alex, { access_policy: 'queue' });
+        assert.strictEqual(lim(await row(robot.id)).guest_turns, false, 'signed-in only turns guests off');
+        assert.strictEqual((await post(`/robots/${robot.id}/access`, alex, { access_policy: 'anyone' })).status, 422);
+        // "Everyone at once" (11-30: "anyone can drive it. There's no like turns … even anonymous users"): crowd control,
+        // guests kept on, the newest input wins, the public panel on.
+        assert.strictEqual((await post(`/robots/${robot.id}/access`, alex, { access_policy: 'crowd-everyone' })).status, 303);
+        const crowd = await row(robot.id);
+        assert.strictEqual(crowd.access_policy, 'crowd');
+        assert.strictEqual(lim(crowd).crowd_guests, true);
+        assert.strictEqual(lim(crowd).crowd.style, 'last');
+        assert.strictEqual(crowd.embed_public, true);
+        assert.ok((await (await get(`/panel/${robot.id}`, alex)).text()).includes('<option value="crowd-everyone" selected>'), 'the page shows the choice');
         assert.strictEqual((await post(`/robots/${robot.id}/access`, bob, { access_policy: 'private' })).status, 403);
         await post(`/robots/${robot.id}/access`, alex, { access_policy: 'private' });
         assert.strictEqual((await row(robot.id)).access_policy, 'private');
