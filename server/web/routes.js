@@ -48,7 +48,7 @@ function linkApkUrl() {
     const v = String(process.env.LINK_ANDROID_APK_URL || '').trim();
     return /^https:\/\/(github\.com\/OpenVibers\/OpenVibe\.Link\/releases\/|openvibe\.link\/)[^\s"'<>]+$/.test(v) ? v : null;
 }
-const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, overlayStickMarkup, overlaySlider } = require('./render');
+const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, overlayStickMarkup, overlaySlider } = require('./render');
 const sharedServe = require('openvibe-shared/serve');
 const layoutStore = require('./layouts');
 const surface = require('./surface');
@@ -167,7 +167,7 @@ const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
 
-function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, releaseLastmod } = {}) {
+function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, releaseLastmod } = {}) {
     const r = express.Router();
     // The machines hub belongs to OpenVibe Link (owner, 11-09): every /machines path answers a 301 to Link's hub,
     // signed in or not, so nobody sees a sign-in bounce on the way. There is no page behind this path here any more.
@@ -750,6 +750,46 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         }
         return res.redirect(303, `/panel/${robot.id}#crowd`);
     }));
+    // Share on OpenVibe.Design's gallery: a mixer whose current code passed its replay, as its owner (their own token).
+    r.post('/robots/:id/mixers/:mid/share', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { robot } = await ownRobot(req);
+        const { store } = crowdManage.ready();
+        const m = await store.get(robot.id, req.params.mid);
+        if (!m) throw new BotError(404, 'bot.mixer_not_found', 'no such mixer on this robot');
+        if (!mixerGallery) throw new BotError(503, 'bot.unavailable', 'the gallery is not available here');
+        if (!(m.replay && m.replay.ok)) return crowdAgain(req, res, robot, 409, { error: 'Replay it first: only a mixer whose code passed a replay is shared.' });
+        if (m.gallery_listing_id) return res.redirect(303, `/panel/${robot.id}#mixer-${m.id}`);
+        const out = await mixerGallery.share({ token: req.cookies && req.cookies.ov_token, mixer: m });
+        if (!out.ok) return crowdAgain(req, res, robot, out.status >= 400 && out.status < 600 ? out.status : 502, { error: `Not shared: ${out.reason}` });
+        await store.shared(robot.id, m.id, m.source, out.listing.id);
+        return res.redirect(303, `/panel/${robot.id}#mixer-${m.id}`);
+    }));
+    // "Use on your robot" from a gallery listing: pick one of your crowd robots; it gets a copy to replay and pick.
+    const fromGallery = async (req, res, { status = 200, error = null } = {}) => {
+        const me = requireUser(req);
+        if (!mixerGallery) throw new BotError(503, 'bot.unavailable', 'the gallery is not available here');
+        const listing = await mixerGallery.listing(req.params.listing);
+        if (!listing) throw new BotError(404, 'bot.mixer_not_found', 'that mixer is not on the gallery (or OpenVibe.Design did not answer)');
+        const robots = (await domain.robots.list(me.subject)).filter((x) => x.access_policy === 'crowd');
+        res.status(status).type('html').send(renderMixerFromGallery({ listing, robots, listingUrl: mixerGallery.url(listing), error }));
+        return { me, listing, robots };
+    };
+    r.get('/mixers/from-design/:listing', page(async (req, res) => { await fromGallery(req, res); }));
+    r.post('/mixers/from-design/:listing', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const me = requireUser(req);
+        if (!mixerGallery) throw new BotError(503, 'bot.unavailable', 'the gallery is not available here');
+        const listing = await mixerGallery.listing(req.params.listing);
+        if (!listing) throw new BotError(404, 'bot.mixer_not_found', 'that mixer is not on the gallery (or OpenVibe.Design did not answer)');
+        const robot = await domain.robots.get(String((req.body || {}).robot || ''));
+        if (!robot || robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner adds a mixer to a robot');
+        if (robot.access_policy !== 'crowd') throw new BotError(409, 'bot.not_crowd', 'that robot is not driven by its crowd');
+        const { store, custom } = crowdManage.ready();
+        const doc = listing.document;
+        const checked = await custom.check(String(doc.source || ''));
+        if (!checked.ok) throw new BotError(422, 'bot.invalid_mixer', `that mixer does not run here: ${checked.error}`);
+        const made = await store.create(robot.id, me.subject, { name: String(doc.name || listing.name || 'From the gallery').slice(0, 60), description: String(doc.description || listing.summary || '').slice(0, 300), source: doc.source }, { remixOf: listing.id });
+        return res.redirect(303, `/panel/${robot.id}#mixer-${made.id}`);
+    }));
     r.post('/robots/:id/mixers/:mid/remove', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
         const { robot } = await ownRobot(req);
         const { store } = crowdManage.ready();
@@ -1113,7 +1153,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         let crowd = null;
         if (role === 'owner' && mode === 'page' && robot.access_policy === 'crowd' && domain.crowdMixers) {
             const { presentMixer } = require('../crowd/store');
-            crowd = { mixers: (await domain.crowdMixers.list(robot.id)).map(presentMixer), recorded: hub && hub.crowdRecording ? hub.crowdRecording(robot.id).length : 0, ...(profileForm.crowd || {}) };
+            crowd = { mixers: (await domain.crowdMixers.list(robot.id)).map(presentMixer), recorded: hub && hub.crowdRecording ? hub.crowdRecording(robot.id).length : 0,
+                galleryUrl: mixerGallery ? mixerGallery.urlOf : null, ...(profileForm.crowd || {}) };
         }
         const liveOrigin = (config.embed && config.embed.origins && config.embed.origins[0]) || null;
         // The person's arrangement for this surface and device class, read before the page is drawn (never a

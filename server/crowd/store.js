@@ -5,7 +5,8 @@
  * (POST /robots/:id/crowd-mixers/:mid/replay) and only by the owner's choice (…/use): limits.crowd.style = 'custom'
  * and limits.crowd.mixer = its id.
  *
- *   createMixerStore({ db, now }) → { list, get, create, update, remove, replayed }
+ *   createMixerStore({ db, now }) → { list, get, create, update, remove, replayed, shared }
+ * A mixer may name the gallery listing it was shared as (cleared when its code changes) and the one it was copied from.
  */
 const { BotError, prefixedId, iso, text } = require('../util');
 const { MAX_CODE } = require('./custom');
@@ -32,14 +33,15 @@ function createMixerStore({ db, now = () => Date.now() }) {
         return out;
     }
 
-    async function create(robotId, subject, body) {
+    async function create(robotId, subject, body, { remixOf = null } = {}) {
         const c = clean(body);
         const n = await db.maybe('SELECT count(*)::int AS n FROM crowd_mixers WHERE robot_id = $1', [robotId]);
         if (n && n.n >= MAX_PER_ROBOT) throw new BotError(409, 'bot.too_many_mixers', `a robot keeps at most ${MAX_PER_ROBOT} mixers`);
         const id = prefixedId('mix', now());
         const at = iso(now());
-        await db.query(`INSERT INTO crowd_mixers (id, robot_id, name, description, source, created_by, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`, [id, robotId, c.name, c.description, c.source, subject || null, at]);
+        const remix = typeof remixOf === 'string' && /^[A-Za-z0-9_-]{3,120}$/.test(remixOf) ? remixOf : null;
+        await db.query(`INSERT INTO crowd_mixers (id, robot_id, name, description, source, created_by, remix_of, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`, [id, robotId, c.name, c.description, c.source, subject || null, remix, at]);
         return get(robotId, id);
     }
 
@@ -53,7 +55,8 @@ function createMixerStore({ db, now = () => Date.now() }) {
         const changed = c.source !== undefined && c.source !== had.source;
         const source = changed ? c.source : had.source;
         await db.query(`UPDATE crowd_mixers SET name = $3, description = $4, source = $5, updated_at = $6,
-            replayed_at = CASE WHEN $7 THEN NULL ELSE replayed_at END, replay = CASE WHEN $7 THEN NULL ELSE replay END
+            replayed_at = CASE WHEN $7 THEN NULL ELSE replayed_at END, replay = CASE WHEN $7 THEN NULL ELSE replay END,
+            gallery_listing_id = CASE WHEN $7 THEN NULL ELSE gallery_listing_id END
             WHERE id = $1 AND robot_id = $2`, [id, robotId, name, description, source, iso(now()), changed]);
         return get(robotId, id);
     }
@@ -69,7 +72,13 @@ function createMixerStore({ db, now = () => Date.now() }) {
         return get(robotId, id);
     }
 
-    return { list, get, create, update, remove, replayed };
+    /** The gallery listing this very version of the code was shared as. */
+    async function shared(robotId, id, source, listingId) {
+        await db.query('UPDATE crowd_mixers SET gallery_listing_id = $4 WHERE id = $1 AND robot_id = $2 AND source = $3', [id, robotId, source, String(listingId).slice(0, 120)]);
+        return get(robotId, id);
+    }
+
+    return { list, get, create, update, remove, replayed, shared };
 }
 
 /** What the API shows: never the creator's subject. */
@@ -78,6 +87,7 @@ function presentMixer(m) {
     const replay = m.replay && typeof m.replay === 'object' ? m.replay : null;
     return { id: m.id, name: m.name, description: m.description || '', source: m.source,
         replayed_at: m.replayed_at ? iso(new Date(m.replayed_at).getTime()) : null, replay_ok: !!(replay && replay.ok), replay,
+        gallery_listing_id: m.gallery_listing_id || null, remix_of: m.remix_of || null,
         created_at: iso(new Date(m.created_at).getTime()), updated_at: iso(new Date(m.updated_at).getTime()) };
 }
 

@@ -602,9 +602,12 @@ function crowdCard(robot, c) {
     const radio = (value, title, note) => `<label class="toggle crowd-style"><input type="radio" name="style" value="${esc(value)}"${value === style ? ' checked' : ''}><span><b>${esc(title)}</b><small>${esc(note)}</small></span></label>`;
     const row = (m) => {
         const using = m.id === inUse;
-        return `<li class="person mixer-row" id="mixer-${esc(m.id)}"><span class="who"><b>${esc(m.name)}${using ? ' <span class="pill">In use</span>' : ''}</b><small>${m.description ? `${esc(m.description)} · ` : ''}${replayWords(m)}</small>${replaySpark(m)}</span>`
+        const from = m.remix_of && c.galleryUrl ? ` · <a href="${esc(c.galleryUrl(m.remix_of))}" target="_blank" rel="noopener">from the gallery</a>` : '';
+        return `<li class="person mixer-row" id="mixer-${esc(m.id)}"><span class="who"><b>${esc(m.name)}${using ? ' <span class="pill">In use</span>' : ''}</b><small>${m.description ? `${esc(m.description)} · ` : ''}${replayWords(m)}${from}</small>${replaySpark(m)}</span>`
             + `<span class="routine-actions"><form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/replay"><button type="submit">Replay</button></form>`
             + (m.replay_ok && !using ? `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/use"><button type="submit" class="primary">Use it</button></form>` : '')
+            + (c.galleryUrl && m.gallery_listing_id ? `<a class="button quiet" href="${esc(c.galleryUrl(m.gallery_listing_id))}" target="_blank" rel="noopener">On the gallery</a>`
+                : c.galleryUrl && m.replay_ok ? `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/share"><button type="submit" class="quiet">Share on the gallery</button></form>` : '')
             + `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/remove"><button type="submit" class="quiet">Remove</button></form></span>`
             + `<details class="mixer-edit"${c.editing === m.id ? ' open' : ''}><summary>Edit</summary><form class="routine-form" method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}">${mixerFields(robot, c.editing === m.id && c.values ? c.values : m, { submit: 'Save changes' })}</form></details></li>`;
     };
@@ -626,7 +629,33 @@ ${c.mixers.length ? `<ul class="people-list">${c.mixers.map(row).join('\n')}</ul
 <details${c.error && !c.editing ? ' open' : ''}><summary>Write a mixer</summary>
 <form class="routine-form" method="post" action="/robots/${esc(robot.id)}/mixers">${mixerFields(robot, c.editing ? {} : (c.values || {}))}</form>
 <p class="setting-note">Or <a href="${esc(agentLink(robot))}" target="_blank" rel="noopener">ask your agent on OpenVibe.Codes to write one</a>: say what you want and it writes, tries and saves it here.</p>
-</details></section>`;
+</details>
+${c.galleryUrl ? `<p class="setting-note">Or take one other people shared: <a href="https://openvibe.design/gallery?kind=mixer" target="_blank" rel="noopener">robot mixers on OpenVibe.Design</a>. Change it here and share it back: it credits them.</p>` : ''}</section>`;
+}
+
+/**
+ * "Use on your robot" from a gallery listing (plan §H2 stage 3): the mixer's name, line and code, and the person's crowd
+ * robots to add a copy to. The copy plays a replay before it can drive, like one written here.
+ */
+function renderMixerFromGallery({ listing, robots = [], listingUrl = null, error = null }) {
+    const doc = listing.document || {};
+    const by = listing.author && listing.author.name ? ` by ${listing.author.name}` : '';
+    const choose = robots.length
+        ? `<form method="post" class="routine-form" action="/mixers/from-design/${esc(encodeURIComponent(listing.id))}">
+<label class="field"><span class="field-label">Add it to</span><select name="robot">${robots.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+<button type="submit" class="primary">Add a copy</button>
+<p class="setting-note">It plays back a recorded crowd first; it drives only after it passes and you pick it under How the crowd steers.</p>
+</form>`
+        : '<p class="setting-note">None of your robots is steered by its crowd yet. A mixer decides how many people steer one robot together: set a robot to crowd control first, then come back.</p>';
+    const body = `${topbar('')}
+<main class="page">
+${kit.pageHead({ title: doc.name || listing.name || 'A crowd mixer', icon: 'gear', back: listingUrl ? { href: listingUrl, label: 'On the gallery' } : { href: '/robots', label: 'Robots' } })}
+<p>A robot crowd mixer${esc(by)}.${doc.description ? ` ${esc(doc.description)}` : ''}</p>
+${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+${choose}
+<details class="mixer-edit"><summary>The code</summary><pre class="mixer-code"><code>${esc(doc.source || '')}</code></pre></details>
+</main>`;
+    return page(`${doc.name || 'A crowd mixer'}: use it on your robot`, body, { robots: 'noindex, nofollow' });
 }
 
 /** The owner's embed switch: plain markup, works without JavaScript. On the panel it is a card; in the robots list, a compact row. */
@@ -1522,4 +1551,4 @@ function renderFirstRunPage({ rows = [] }) {
     return page('First run', body, { description: 'The guided first run of OpenVibe Link, measured step by step.', canonical: '/admin/first-run' });
 }
 
-module.exports = { lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+module.exports = { renderMixerFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };

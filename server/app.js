@@ -239,7 +239,9 @@ function createApp(opts = {}) {
     { const legal = require('openvibe-shared/legal');
       app.get(legal.PATHS, (req, res, next) => { res.setHeader('Content-Security-Policy', HOME_CSP); next(); }, legal.handler({ id: 'bot', service: 'bot', host: 'openvibe.bot', name: 'OpenVibe.Bot', profile: 'games' })); }
     app.use(viewerMiddleware(userAuth));
-    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
+    // Crowd mixers shared on OpenVibe.Design's gallery and copied from it (plan §H2 stage 3).
+    const mixerGallery = opts.mixerGallery || require('./crowd/gallery').createMixerGallery({ config, fetchImpl, log });
+    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json and the Markdown twins of the
     // public pages. Only the manifest and a twin request reach it — the layer renders every page signed out,
     // and the site's own routes answer every browser.

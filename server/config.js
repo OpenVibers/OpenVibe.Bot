@@ -136,6 +136,12 @@ function loadConfig(env = process.env) {
             issuer: trim(env.OV_NETWORK_ISSUER || networkUrl),
             publicKey: env.OV_NETWORK_PUBLIC_KEY ? env.OV_NETWORK_PUBLIC_KEY.replace(/\\n/g, '\n') : null,
         },
+        // OpenVibe.Design's gallery: a crowd mixer is shared there with its owner's own token, and copied from it
+        // (server/crowd/gallery.js). Tests never reach it (an unreachable address unless set).
+        design: {
+            url: trim(env.OV_DESIGN_INTERNAL_URL || (nodeEnv === 'test' ? 'http://127.0.0.1:9' : 'https://openvibe.design')),
+            publicUrl: trim(env.OV_DESIGN_URL || 'https://openvibe.design'),
+        },
         audience: env.BOT_AUDIENCE || 'openvibe.bot',
         // Bot's client in the Network (client `bot`): service tokens (Events) and the OAuth code flow
         // for browser sign-in on openvibe.bot.
