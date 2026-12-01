@@ -402,6 +402,15 @@ html[data-ov-motion="off"] .crowd-dot { transition: none; }
 .mixer-row .mixer-edit { flex-basis: 100%; min-width: 0; }
 .mixer-row .mixer-edit summary, .crowd-steer details > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; color: var(--accent); }
 .crowd-steer .routine-form textarea { tab-size: 2; min-height: 14rem; }
+.mixer-spark { margin: 0.45rem 0 0; min-width: 0; }
+.mixer-spark svg { display: block; width: 100%; max-width: 22rem; height: 3rem; overflow: visible; }
+.mixer-spark .spark-zero { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mixer-spark polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.mixer-spark .spark-yours { stroke: var(--accent); }
+.mixer-spark .spark-mixed { stroke: var(--muted); stroke-dasharray: 4 3; }
+.mixer-spark figcaption { color: var(--muted); font-size: 0.78rem; margin-top: 0.2rem; }
+.spark-key::before { content: ''; display: inline-block; width: 0.9rem; height: 0; margin-right: 0.3rem; vertical-align: middle; border-top: 2px solid var(--accent); }
+.spark-mixed-key::before { border-top: 2px dashed var(--muted); }
 .setting-card.on-stream .access-form { margin-top: 0.4rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
 .setting-ok { display: flex; gap: 0.45rem; align-items: center; margin: 0 0 0.7rem; padding: 0.5rem 0.7rem; border-radius: 10px; background: color-mix(in srgb, var(--ok) 14%, transparent); font-size: 0.9rem; }
 .setting-ok .icon { flex: none; width: 1.1rem; height: 1.1rem; color: var(--ok); }
