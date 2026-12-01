@@ -346,6 +346,35 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     // most one per actuator every LOOK_GAP_MS for the whole robot. Only the head's actuators: pan, tilt or head.
     const LOOK_NAMES = new Set(['pan', 'tilt', 'head']);
     const LOOK_GAP_MS = 60;
+    // Where each robot's head points (the owner, 12-01: "this pan tilt doesnt sync properly for users so like one user
+    // sees different than others and can make the motor move extremely fast too"): the last pan, tilt or head value its
+    // device acknowledged. Every panel hears it when it joins and whenever it changes (a `look` frame, at most ten a
+    // second), so each look pad starts from where the camera is, not from the centre. A device that connects again has
+    // centred its head, so its robots start over at {}.
+    const lookAt = new Map();          // robotId → { pan, tilt, head }
+    const lookSendTimers = new Map();  // robotId → the pending `look` frame
+    function lookOf(robotId) { return lookAt.get(robotId) || {}; }
+    function noteLook(robotId, kind, value) {
+        if (!robotId || !value || typeof value !== 'object') return;
+        const pairs = kind === 'ptz' ? Object.entries(value) : kind === 'actuator' ? [[value.name, value.value]] : [];
+        const next = { ...lookOf(robotId) };
+        let changed = false;
+        for (const [name, v] of pairs) {
+            if (!LOOK_NAMES.has(String(name)) || typeof v !== 'number' || !Number.isFinite(v)) continue;
+            if (next[name] !== v) { next[name] = v; changed = true; }
+        }
+        if (!changed) return;
+        lookAt.set(robotId, next);
+        tellLook(robotId);
+    }
+    function tellLook(robotId) {
+        if (lookSendTimers.has(robotId)) return;
+        lookSendTimers.set(robotId, setTimeout(() => {
+            lookSendTimers.delete(robotId);
+            const subs = subsByRobot.get(robotId);
+            if (subs) for (const sub of [...subs]) sendFrame(sub, 'look', { robot_id: robotId, look: lookOf(robotId) });
+        }, 100));
+    }
     const lookLast = new Map();   // `${robotId}|${name}` → when the crowd last sent it (ms)
     async function crowdLook(robotId, msg) {
         const cid = (msg.id != null ? String(msg.id) : prefixedId('op', now())).slice(0, 64);
@@ -561,6 +590,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         conn.pending = false; conn.device = device; conn.online = true; conn.lastHeartbeat = now(); conn.attachedAt = now();
         deviceConns.set(device.id, conn);
         for (const robotId of deviceRobotIds(device)) setCrowdGuests(robotId, false);
+        // Its driver centres the head at setup: the pads go back to the centre too.
+        for (const robotId of deviceRobotIds(device)) if (lookAt.has(robotId)) { lookAt.delete(robotId); tellLook(robotId); }
         noteReadyAll(conn, true);   // back online: an offline hold lifts until the robot's report says otherwise
     }
 
@@ -1028,6 +1059,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // no data back), so 4096 cached results never hold 4096 screens. A headlight's tiny answer is kept so a
         // repeated id still says accepted/refused.
         cacheResult(p.key, { result, reason: msg.fault_code || null, ...(p.kind === 'headlight' && data ? { data } : {}) });
+        if (result === 'ack' && (p.kind === 'actuator' || p.kind === 'ptz')) noteLook(p.robotId, p.kind, p.value);
         await recordAudit({ robotId: p.robotId, deviceId: p.deviceId, subject: p.subject, operatorKind: p.operatorKind, role: p.role, kind: p.kind, value: p.value, result, reason: msg.fault_code || null, latencyMs: latency });
         const message = (p.computer || p.kind === 'headlight' || p.kind === 'setting') && result === 'nack' && typeof msg.message === 'string' ? msg.message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300) : null;
         meterAiCommand(p, result, msg);
@@ -1115,6 +1147,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             allowed_commands: domain.control.allowedFor(robot, role, profile),
             state: await robotState(robotId, conn.subject),
             operators: await operatorsState(robotId),
+            look: lookOf(robotId),
             ...(next ? { ticket: next.ticket } : {}),
         });
     }
@@ -1529,7 +1562,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const guests = crowdGuestsOn(robot);
         conn.crowdGuest = guests;
         // guest_turns: this robot's line takes signed-out viewers (the panel offers "Take a turn").
-        return sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive', 'actuator'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts) });
+        return sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive', 'actuator'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts), look: lookOf(robotId) });
     }
 
     // ── "Your turn" (11-23): someone signed in whose turn starts hears it through Network's notifications (Bot pushes as
@@ -1607,7 +1640,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         }
         const profile = await profileFor(robot);
         const state = await robotState(robot.id, conn.guestId);
-        sendFrame(conn, 'joined', { role: 'queue', guest: true, guest_turns: true, guest_token: guestToken(robot.id, conn.guestId), profile,
+        sendFrame(conn, 'joined', { role: 'queue', guest: true, guest_turns: true, guest_token: guestToken(robot.id, conn.guestId), profile, look: lookOf(robot.id),
             allowed_commands: domain.control.allowedFor(robot, 'queue', profile),
             state: { ...publicState(state, conn.readouts), queue: state.queue } });
         broadcast(robot.id);
