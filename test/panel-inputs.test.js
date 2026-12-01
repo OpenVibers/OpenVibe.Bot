@@ -106,6 +106,8 @@ const buttonsOf = (profile, allowed = ['button']) => renderWidget(profile.widget
         // with I J K L.
         // The look pad glides toward the finger, a capped step per tick (the owner, 2026-11-30: the camera went "too fast").
         assert.ok(js.includes('function glideTick()') && /const LOOK_MAX_STEP = 0\.0\d+;/.test(js), 'the look pad glides at a capped speed');
+        // A signed-out viewer who may steer with the crowd (11-30): no Drive button, no "sign in" line, "Everyone drives".
+        assert.ok(js.includes("b.hidden = guestTurn || crowdGuest;") && js.includes("if (crowdGuest) { notice(''); return; }") && js.includes("crowdGuest ? 'Everyone drives'"), 'a crowd guest is not asked to sign in');
         const mecanum = loadProfiles().get('adeept.adr036.mecanum');
         const mLegend = renderWidget(mecanum.widgets.find((w) => w.type === 'drive'), { profile: mecanum, allowed_commands: ['drive', 'actuator'] });
         assert.ok(mLegend.includes('<kbd>Q</kbd> / <kbd>E</kbd> to slide · <kbd>I J K L</kbd> to look'), mLegend.slice(mLegend.indexOf('class="hint"'), mLegend.indexOf('class="hint"') + 200));

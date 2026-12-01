@@ -2054,17 +2054,22 @@
     const guestLeaveEl = $('[data-guest-leave]');
     if (guestLeaveEl) guestLeaveEl.addEventListener('click', () => { keepPlace(null); raw({ type: 'leave_turn' }); });
     let guestOffered = false;
+    // A signed-out viewer of a robot everyone drives at once (crowd control with guests, "Everyone at once"): /watch
+    // already lets them steer, so there is nothing to sign in for (the owner, 11-30: the panel still said "Sign in on
+    // OpenVibe.Live to drive the robot" beside a Drive button, so nobody knew they could).
+    let crowdGuest = false;
     const placeKey = `ovbot-guest-${ROBOT_ID}`;
     const keptPlace = () => { try { return sessionStorage.getItem(placeKey); } catch { return null; } };
     const keepPlace = (token) => { try { if (token) sessionStorage.setItem(placeKey, token); else sessionStorage.removeItem(placeKey); } catch { /* a place for this page only */ } };
     function paintGuest(m) {
         guestTurn = !!m.guest;
         guestOffered = !!m.guest_turns;
+        crowdGuest = watcher && !m.guest && m.role === 'watcher' && (m.allowed_commands || []).includes('drive');
         if (m.guest && m.guest_token) keepPlace(m.guest_token);
         // A reload (or a reconnect) of a guest who had a place: ask for that place again.
         if (!m.guest && m.guest_turns && watcher && keptPlace()) raw({ type: 'take_turn', token: keptPlace() });
         for (const b of $$('[data-drive]')) {
-            b.hidden = guestTurn;
+            b.hidden = guestTurn || crowdGuest;
             const words = b.querySelector('span');
             if (words) words.textContent = guestOffered ? 'Take a turn' : 'Drive';
         }
@@ -2080,7 +2085,7 @@
             if (m.ticket) ticket = m.ticket;
             const label = $('[data-role-label]');
             myRole = m.role || myRole;
-            if (label && m.role) label.textContent = { owner: 'Owner', mod: 'Mod', operator: 'Operator', viewer: 'Viewer', watcher: 'Watching', queue: 'In the queue', crowd: 'In the crowd' }[m.role] || m.role;
+            if (label && m.role) label.textContent = crowdGuest ? 'Everyone drives' : ({ owner: 'Owner', mod: 'Mod', operator: 'Operator', viewer: 'Viewer', watcher: 'Watching', queue: 'In the queue', crowd: 'In the crowd' }[m.role] || m.role);
             notice('');
             enableControls();
             paint(m.state);
@@ -2225,6 +2230,7 @@
         if (fromParent && d.type === 'ov-bot-ticket-none' && d.robot_id === ROBOT_ID) {
             clearTimeout(asked);
             if (guestOffered && !guestTurn) { notice(''); raw({ type: 'take_turn' }); return; }
+            if (crowdGuest) { notice(''); return; }   // signed out, and steering already: nothing to sign in for
             notice(typeof d.message === 'string' ? d.message.slice(0, 200) : 'You cannot drive this robot from here.');
             return;
         }
