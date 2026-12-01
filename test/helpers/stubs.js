@@ -57,6 +57,11 @@ async function startNetwork() {
         return jwt.sign({ sub: String(u.networkId || ++n), subject_id: u.subject, username: u.username, display_name: u.display_name || u.username, role: u.role || 'user', ...extra },
             privatePem, { algorithm: 'RS256', issuer, expiresIn: '1h' });
     }
+    // A delegated person token (SDK 0.187): what Network's Connect mints per call for an agent the person allowed.
+    function signDelegated(u, { svc = ['bot'], scope = 'write', act = 'ck_test', ttlSec = 600 } = {}) {
+        return jwt.sign({ sub: String(u.networkId || ++n), subject_id: u.subject, username: u.username, display_name: u.display_name || u.username, role: 'user',
+            typ: 'delegated', svc, act: { sub: act }, scope }, privatePem, { algorithm: 'RS256', issuer, expiresIn: ttlSec });
+    }
     // Link principals: the view Network's principalView answers (server/registry/node-principals.js).
     // `unscoped: true` answers a principal to any service, so Bot's own paired_for check is exercised too.
     const nodes = new Map();
@@ -222,7 +227,7 @@ async function startNetwork() {
         codes.set(code, { access_token: access_token || signUser({ subject: 'usr_test', username: 'someone' }), refresh_token });
         return code;
     }
-    return { url, publicPem, signService, signUser, newUser, addNode, signNode, signGrant, ledger, nodes, revokes, pairings, statuses, tokenCalls, issueCode, failPairings, users, failIdentity: (status) => { identityFailure = status; }, close: () => new Promise((r) => server.close(r)) };
+    return { url, publicPem, signService, signUser, signDelegated, newUser, addNode, signNode, signGrant, ledger, nodes, revokes, pairings, statuses, tokenCalls, issueCode, failPairings, users, failIdentity: (status) => { identityFailure = status; }, close: () => new Promise((r) => server.close(r)) };
 }
 
 async function startEvents() {

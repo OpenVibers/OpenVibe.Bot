@@ -39,7 +39,19 @@ function createUserAuth(config, keys) {
         if (claims.actor_type === 'link') return null;
         return claims;
     }
-    return { verify };
+    /**
+     * For POST /mcp only: the person's own user token, or a delegated person token naming Bot (SDK 0.187; Network mints one
+     * per call for an agent the person granted OpenVibe Bot on their Apps page). Every other route takes only verify().
+     */
+    async function verifyForMcp(token) {
+        if (!token) return null;
+        let claims;
+        try { claims = await verifyUserToken(String(token), { ...keys.verifyOptions, issuer: config.network.issuer, delegated: { service: 'bot' } }); } catch { return null; }
+        if (typeof claims.sub === 'string' && /^link:/.test(claims.sub)) return null;
+        if (claims.actor_type === 'link') return null;
+        return claims;
+    }
+    return { verify, verifyForMcp };
 }
 
 /**
