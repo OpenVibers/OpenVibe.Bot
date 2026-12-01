@@ -356,37 +356,13 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     // The owner's code turns the crowd's inputs into one proposal (server/crowd/custom.js, QuickJS); the shared rules
     // and the robot's safety sit after it. Saved code is checked on a sample crowd first; it goes live only after it
     // passed a replay of the robot's recorded crowd (or the sample crowd) and only when the owner picks it.
-    const mixerApi = () => {
-        if (!domain.crowdMixers || !hub || !hub.crowdCustom) fail(503, 'bot.mixers_unavailable', 'crowd mixers are not running here');
-        return { store: domain.crowdMixers, custom: hub.crowdCustom };
-    };
+    const crowdManage = require('../crowd/manage').createCrowdManage({ domain, hub });
+    const mixerApi = () => crowdManage.ready();
     const { presentMixer } = require('../crowd/store');
-    const { replay: replayCrowd } = require('../crowd/replay');
-    const crowdOf = (robot) => (json(robot.limits, {}).crowd || {});
-    async function crowdCfg(robot) {
-        const row = await getProfile(domain.db, robot.profile_id, robot.profile_version);
-        return domain.control.crowdConfig(robot, row ? row.profile : null);
-    }
-    async function runReplay(robot, code) {
-        const { custom } = mixerApi();
-        const key = `replay:${robot.id}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-        try {
-            const out = await replayCrowd({ inputs: hub.crowdRecording(robot.id), cfg: await crowdCfg(robot), custom, code, key });
-            return out;
-        } finally { custom.forget(key); }
-    }
-    const replaySummary = (r) => ({ ok: !!r.ok, sample: !!r.sample, ticks: r.ticks || 0, failed: r.failed || 0, error: r.error || null, custom: r.custom || null, styles: r.styles || {} });
-    async function setCrowdMixer(robot, mixerId) {
-        const stored = json(robot.limits, {});
-        const crowd = { ...(stored.crowd || {}) };
-        if (mixerId) { crowd.style = 'custom'; crowd.mixer = mixerId; } else { if (crowd.style === 'custom') crowd.style = 'mixed'; delete crowd.mixer; }
-        await domain.robots.update(robot.id, { limits: { ...stored, crowd } });
-        if (hub) hub.broadcast(robot.id);
-    }
     r.get('/robots/:id/crowd-mixers', wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
         const { store } = mixerApi();
-        const c = crowdOf(robot);
+        const c = crowdManage.crowdOf(robot);
         res.json({ mixers: (await store.list(robot.id)).map(presentMixer), in_use: c.style === 'custom' ? c.mixer || null : null,
             style: c.style || 'mixed', recorded_inputs: hub.crowdRecording(robot.id).length });
     }));
@@ -406,14 +382,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const source = String((req.body && req.body.source) || '');
         const checked = await custom.check(source);
         if (!checked.ok) fail(422, 'bot.mixer_failed', checked.error);
-        const out = await runReplay(robot, source);
-        res.json({ replay: { ...replaySummary(out), trace: out.trace || [] } });
+        const out = await crowdManage.replayCode(robot, source);
+        res.json({ replay: { ...crowdManage.summary(out), trace: out.trace || [] } });
     }));
     r.delete('/robots/:id/crowd-mixers/in-use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
-        const had = crowdOf(robot).mixer;
-        await setCrowdMixer(robot, null);
-        if (had) hub.crowdForgetMixer(robot.id, had);
+        await crowdManage.stopMixer(robot);
         res.json({ in_use: null, style: 'mixed' });
     }));
     r.put('/robots/:id/crowd-mixers/:mid', manage, wrap(async (req, res) => {
@@ -432,29 +406,19 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     r.delete('/robots/:id/crowd-mixers/:mid', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
         const { store } = mixerApi();
-        if (crowdOf(robot).mixer === req.params.mid) await setCrowdMixer(robot, null);
+        if (crowdManage.crowdOf(robot).mixer === req.params.mid) await crowdManage.stopMixer(robot);
         if (!(await store.remove(robot.id, req.params.mid))) fail(404, 'bot.mixer_not_found', 'no such mixer on this robot');
         hub.crowdForgetMixer(robot.id, req.params.mid);
         res.status(204).end();
     }));
     r.post('/robots/:id/crowd-mixers/:mid/replay', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
-        const { store } = mixerApi();
-        const m = await store.get(robot.id, req.params.mid);
-        if (!m) fail(404, 'bot.mixer_not_found', 'no such mixer on this robot');
-        const out = await runReplay(robot, m.source);
-        const kept = await store.replayed(robot.id, m.id, m.source, replaySummary(out));
-        res.json({ replay: { ...replaySummary(out), trace: out.trace || [] }, mixer: presentMixer(kept) });
+        const { replay, mixer } = await crowdManage.replayMixer(robot, req.params.mid);
+        res.json({ replay, mixer: presentMixer(mixer) });
     }));
     r.post('/robots/:id/crowd-mixers/:mid/use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
-        const { store } = mixerApi();
-        const m = await store.get(robot.id, req.params.mid);
-        if (!m) fail(404, 'bot.mixer_not_found', 'no such mixer on this robot');
-        if (!m.replayed_at || !(m.replay && m.replay.ok)) fail(409, 'bot.mixer_not_replayed', 'Replay it first: a mixer drives only after its current code passed a replay.');
-        const had = crowdOf(robot).mixer;
-        await setCrowdMixer(robot, m.id);
-        if (had && had !== m.id) hub.crowdForgetMixer(robot.id, had);
+        const m = await crowdManage.useMixer(robot, req.params.mid);
         res.json({ in_use: m.id, style: 'custom' });
     }));
 

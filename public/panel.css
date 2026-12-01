@@ -392,6 +392,16 @@ html[data-ov-motion="off"] .crowd-dot { transition: none; }
 /* "On your stream": the first owner card, so a streamer finds the one button that puts the panel under their stream. */
 .setting-card.on-stream { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .setting-card.on-stream form + .setting-note { margin-top: -0.2rem; }
+/* How the crowd steers (plan §H2 stage 3): the styles as rows, the owner's mixers with their replay and an editor each. */
+.crowd-styles { display: grid; gap: 0.45rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.crowd-styles legend { margin-bottom: 0.35rem; padding: 0; }
+.crowd-sub { margin: 1.1rem 0 0.4rem; font-size: 1rem; }
+.mixer-row { flex-wrap: wrap; }
+.mixer-row .who b .pill { margin-left: 0.35rem; min-height: 1.4rem; font-size: 0.75rem; vertical-align: middle; }
+.mixer-row .who small { white-space: normal; }
+.mixer-row .mixer-edit { flex-basis: 100%; min-width: 0; }
+.mixer-row .mixer-edit summary, .crowd-steer details > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; color: var(--accent); }
+.crowd-steer .routine-form textarea { tab-size: 2; min-height: 14rem; }
 .setting-card.on-stream .access-form { margin-top: 0.4rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
 .setting-ok { display: flex; gap: 0.45rem; align-items: center; margin: 0 0 0.7rem; padding: 0.5rem 0.7rem; border-radius: 10px; background: color-mix(in srgb, var(--ok) 14%, transparent); font-size: 0.9rem; }
 .setting-ok .icon { flex: none; width: 1.1rem; height: 1.1rem; color: var(--ok); }

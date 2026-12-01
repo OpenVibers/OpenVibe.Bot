@@ -532,12 +532,91 @@ ${state}${liveUrl ? `<form method="post" action="/robots/${esc(robot.id)}/on-str
 <p class="setting-note">Opens your channel on OpenVibe.Live, which asks you to confirm. To take it off, choose no robot there, or turn off the panel below.</p>` : ''}
 <form class="access-form" method="post" action="/robots/${esc(robot.id)}/access">
 <label class="field"><span class="field-label">Who can drive</span><select name="access_policy">${choices.map(([v, label]) => `<option value="${esc(v)}"${v === choice ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
-<p class="setting-note">${choice === 'crowd-everyone' ? 'Everyone on your stream drives at once, signed in or not: the newest input wins, at up to half speed (Crowd settings). You, your Mods and Operators drive over them.'
+<p class="setting-note">${choice === 'crowd-everyone' ? 'Everyone on your stream drives at once, signed in or not. How their presses become one drive, and how fast, is under <a href="#crowd">How the crowd steers</a>. You, your Mods and Operators drive over them.'
         : choice === 'everyone' ? 'Everyone on your stream sees <strong>Take a turn</strong>, signed in or not, and drives when their turn comes.'
         : choice === 'queue' ? 'Everyone signed in sees <strong>Take a turn</strong> and drives when their turn comes. Choose "Everyone watching" to let people who are not signed in take turns too.'
             : 'Only you and the people you add can drive; everyone else watches. Choose "Everyone watching" to let all your viewers take turns.'} How long a turn lasts is under Taking turns.</p>
 <button type="submit">Save</button>
 </form></section>`;
+}
+
+// How the crowd steers (plan §H2; stage 3: people's own mixers). Only on a crowd robot's page, for its owner; plain
+// forms, no JavaScript. A mixer of the owner's own is offered as a style only once its current code passed a replay.
+const CROWD_STYLE_CHOICES = [
+    ['tug', 'Tug-of-war', 'Everyone counts the same; opposite pulls cancel.'],
+    ['last', 'Last input wins', 'The newest press drives.'],
+    ['mixed', 'Mixed', 'Half the whole crowd, half the newest press.'],
+];
+const CROWD_SPEEDS = [[0.25, 'A quarter'], [0.5, 'Half'], [0.75, 'Three quarters'], [1, 'Full']];
+const MIXER_TEMPLATE = `// Turn what everyone presses into one drive.
+// inputs: [{ who, role, axes: { throttle: 0.5, steer: -1 }, at, count }], each person's latest press
+// config: { axes: { throttle: [-1, 1], … }, cap, windowMs }
+// state:  kept between calls (a counter, a vote, the last pick)
+function mix(inputs, config, state) {
+  // A majority vote: each axis goes the way most people push it.
+  const votes = {};
+  for (const i of inputs) for (const [axis, v] of Object.entries(i.axes)) votes[axis] = (votes[axis] || 0) + Math.sign(v);
+  const axes = {};
+  for (const axis of Object.keys(config.axes)) axes[axis] = Math.sign(votes[axis] || 0);
+  return { axes, why: 'majority' };
+}
+`;
+/** A replay in words: how often it moved, and its average push beside Mixed's on the same crowd. */
+function replayWords(m) {
+    const r = m.replay;
+    if (!m.replayed_at || !r) return 'Not replayed yet: replay it to use it.';
+    if (!r.ok) return `Failed its replay: ${r.error || 'it did not answer'}.`;
+    const own = (r.custom && r.custom.mean_abs) || {};
+    const mixed = (r.styles && r.styles.mixed && r.styles.mixed.mean_abs) || {};
+    const axis = Object.keys(own).find((a) => /throttle|forward|^x$/.test(a)) || Object.keys(own)[0];
+    const push = axis ? ` · average ${esc(axis)} ${Math.round((own[axis] || 0) * 100)}% (Mixed ${Math.round((mixed[axis] || 0) * 100)}%)` : '';
+    return `Passed a replay of ${r.sample ? 'a sample crowd' : 'your crowd'}: moved on ${(r.custom && r.custom.moving) || 0} of ${r.ticks} ticks${push}.`;
+}
+function mixerFields(robot, v = {}, { submit = 'Save mixer' } = {}) {
+    return `<label class="field"><span>Name</span><input name="name" maxlength="60" required value="${esc(v.name || '')}" placeholder="Majority vote"></label>
+<label class="field"><span>What it does (optional)</span><input name="description" maxlength="300" value="${esc(v.description || '')}" placeholder="Each way goes where most people push"></label>
+<label class="field"><span>Code</span><textarea name="source" rows="14" required spellcheck="false" autocapitalize="off" autocomplete="off">${esc(v.source != null ? v.source : MIXER_TEMPLATE)}</textarea></label>
+<p class="setting-note">It runs in a sandbox: no network, no files, 15 ms a tick. It only proposes: you, your Mods and Operators still drive over it, and the crowd speed and the robot's limits still hold it. Saving tries it on a sample crowd first.</p>
+<button type="submit" class="primary">${esc(submit)}</button>`;
+}
+function agentLink(robot) {
+    const prompt = `Write a crowd mixer for my OpenVibe.Bot robot "${robot.name}" (${robot.id}). A mixer is JavaScript: function mix(inputs, config, state) returns { axes: { … }, why }, where inputs are each person's latest press ({ who, role, axes, at, count }), config.axes gives each axis's range, and state is kept between calls. Here is what I want it to do: `;
+    return `https://openvibe.codes/?prompt=${encodeURIComponent(prompt)}`;
+}
+function crowdCard(robot, c) {
+    const crowd = limitsObj(robot).crowd || {};
+    const inUse = crowd.style === 'custom' ? crowd.mixer || null : null;
+    const style = inUse ? `custom:${inUse}` : (crowd.style || 'mixed');
+    const cap = crowd.cap != null ? Number(crowd.cap) : 0.5;
+    const ready = c.mixers.filter((m) => m.replay_ok);
+    const radio = (value, title, note) => `<label class="toggle crowd-style"><input type="radio" name="style" value="${esc(value)}"${value === style ? ' checked' : ''}><span><b>${esc(title)}</b><small>${esc(note)}</small></span></label>`;
+    const row = (m) => {
+        const using = m.id === inUse;
+        return `<li class="person mixer-row" id="mixer-${esc(m.id)}"><span class="who"><b>${esc(m.name)}${using ? ' <span class="pill">In use</span>' : ''}</b><small>${m.description ? `${esc(m.description)} · ` : ''}${replayWords(m)}</small></span>`
+            + `<span class="routine-actions"><form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/replay"><button type="submit">Replay</button></form>`
+            + (m.replay_ok && !using ? `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/use"><button type="submit" class="primary">Use it</button></form>` : '')
+            + `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/remove"><button type="submit" class="quiet">Remove</button></form></span>`
+            + `<details class="mixer-edit"${c.editing === m.id ? ' open' : ''}><summary>Edit</summary><form class="routine-form" method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}">${mixerFields(robot, c.editing === m.id && c.values ? c.values : m, { submit: 'Save changes' })}</form></details></li>`;
+    };
+    const recorded = c.recorded > 0 ? `${c.recorded} presses from your crowd in the last ten minutes: a replay plays those.` : 'Nothing recorded from your crowd yet: a replay plays a sample crowd of three people.';
+    return `<section class="setting-card crowd-steer" id="crowd" aria-labelledby="crowd-h"><h2 id="crowd-h">How the crowd steers</h2>
+<p class="setting-note">When many people steer at once, one drive comes out of what they press. You, your Mods and Operators always drive over the crowd.</p>
+${c.error ? `<p class="error" role="alert">${esc(c.error)}</p>` : ''}
+<form method="post" action="/robots/${esc(robot.id)}/crowd">
+<fieldset class="crowd-styles"><legend class="field-label">Style</legend>
+${CROWD_STYLE_CHOICES.map(([v, title, note]) => radio(v, title, note)).join('\n')}
+${ready.map((m) => radio(`custom:${m.id}`, `Yours: ${m.name}`, m.description || 'Your own mixer')).join('\n')}
+</fieldset>
+<label class="field"><span class="field-label">Crowd speed</span><select name="speed">${CROWD_SPEEDS.map(([v, label]) => `<option value="${v}"${Math.abs(v - cap) < 1e-9 ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+<button type="submit">Save</button>
+</form>
+<h3 class="crowd-sub">Your own mixers</h3>
+<p class="setting-note">Write the rule yourself: a small JavaScript function. ${esc(recorded)} A mixer drives only after its current code passed a replay.</p>
+${c.mixers.length ? `<ul class="people-list">${c.mixers.map(row).join('\n')}</ul>` : ''}
+<details${c.error && !c.editing ? ' open' : ''}><summary>Write a mixer</summary>
+<form class="routine-form" method="post" action="/robots/${esc(robot.id)}/mixers">${mixerFields(robot, c.editing ? {} : (c.values || {}))}</form>
+<p class="setting-note">Or <a href="${esc(agentLink(robot))}" target="_blank" rel="noopener">ask your agent on OpenVibe.Codes to write one</a>: say what you want and it writes, tries and saves it here.</p>
+</details></section>`;
 }
 
 /** The owner's embed switch: plain markup, works without JavaScript. On the panel it is a card; in the robots list, a compact row. */
@@ -979,7 +1058,7 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
     return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
 }
 
-function renderPanel({ robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null }) {
+function renderPanel({ robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null, crowd = null }) {
     const embed = mode === 'embed';
     const botView = embed ? botViewOf(view) : 'panel';
     if (embed && botView !== 'panel') {
@@ -1068,7 +1147,7 @@ ${tryIt ? tryIntro() : ''}
 <div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
 ${widgets.join('\n')}
 </div>
-${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${onStreamCard(robot, { liveUrl })}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
+${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
 </main>`;
     return page(tryIt ? 'Try the panel with a simulated rover' : robot.name, body, {
         scripts: panelScripts(profile, tryIt, embed), bodyClass: embed ? 'embed-page' : 'panel-page',

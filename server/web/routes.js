@@ -689,11 +689,75 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         if (!sameOrigin(req)) throw new BotError(403, 'bot.forbidden', 'cross-site form posts are refused');
         const robot = await domain.robots.get(req.params.id);
         if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
-        if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner manages routines and webhooks');
+        if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner manages this robot');
         if (!routines || !webhooks) throw new BotError(503, 'bot.unavailable', 'automation is not available');
         return { me, robot };
     }
     const many = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
+    // ── How the crowd steers, and the owner's own mixers (plan §H2 stage 3) ──
+    const crowdManage = require('../crowd/manage').createCrowdManage({ domain, hub });
+    const crowdAgain = async (req, res, robot, status, crowd) => {
+        res.status(status);
+        return sendPanel(req, res, await domain.robots.get(robot.id), await profileOf(robot), 'owner', 'page', true, { crowd });
+    };
+    const mixerBody = (b) => ({ name: b.name, description: b.description, source: typeof b.source === 'string' ? b.source.replace(/\r\n?/g, '\n') : b.source });
+    r.post('/robots/:id/crowd', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { robot } = await ownRobot(req);
+        const b = req.body || {};
+        try { await crowdManage.setCrowd(robot, { style: b.style, speed: b.speed }); } catch (e) {
+            if (e.status !== 422 && e.status !== 409 && e.status !== 404) throw e;
+            return crowdAgain(req, res, robot, e.status, { error: e.detail || e.message });
+        }
+        return res.redirect(303, `/panel/${robot.id}#crowd`);
+    }));
+    r.post('/robots/:id/mixers', ...manage, express.urlencoded({ extended: false, limit: '32kb' }), page(async (req, res) => {
+        const { me, robot } = await ownRobot(req);
+        const b = mixerBody(req.body || {});
+        const { store, custom } = crowdManage.ready();
+        const checked = await custom.check(String(b.source || ''));
+        if (!checked.ok) return crowdAgain(req, res, robot, 422, { error: `Not saved: ${checked.error}`, values: b });
+        try { await store.create(robot.id, me.subject, b); } catch (e) {
+            if (e.status !== 422 && e.status !== 409) throw e;
+            return crowdAgain(req, res, robot, e.status, { error: e.detail || e.message, values: b });
+        }
+        return res.redirect(303, `/panel/${robot.id}#crowd`);
+    }));
+    r.post('/robots/:id/mixers/:mid', ...manage, express.urlencoded({ extended: false, limit: '32kb' }), page(async (req, res) => {
+        const { robot } = await ownRobot(req);
+        const b = mixerBody(req.body || {});
+        const { store, custom } = crowdManage.ready();
+        const checked = await custom.check(String(b.source || ''));
+        if (!checked.ok) return crowdAgain(req, res, robot, 422, { error: `Not saved: ${checked.error}`, values: b, editing: req.params.mid });
+        let updated;
+        try { updated = await store.update(robot.id, req.params.mid, b); } catch (e) {
+            if (e.status !== 422) throw e;
+            return crowdAgain(req, res, robot, 422, { error: e.detail || e.message, values: b, editing: req.params.mid });
+        }
+        if (!updated) throw new BotError(404, 'bot.mixer_not_found', 'no such mixer on this robot');
+        hub.crowdForgetMixer(robot.id, updated.id);
+        return res.redirect(303, `/panel/${robot.id}#mixer-${updated.id}`);
+    }));
+    r.post('/robots/:id/mixers/:mid/replay', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { robot } = await ownRobot(req);
+        await crowdManage.replayMixer(robot, req.params.mid);
+        return res.redirect(303, `/panel/${robot.id}#mixer-${encodeURIComponent(req.params.mid)}`);
+    }));
+    r.post('/robots/:id/mixers/:mid/use', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { robot } = await ownRobot(req);
+        try { await crowdManage.useMixer(robot, req.params.mid); } catch (e) {
+            if (e.status !== 409) throw e;
+            return crowdAgain(req, res, robot, 409, { error: e.detail || e.message });
+        }
+        return res.redirect(303, `/panel/${robot.id}#crowd`);
+    }));
+    r.post('/robots/:id/mixers/:mid/remove', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { robot } = await ownRobot(req);
+        const { store } = crowdManage.ready();
+        if (crowdManage.crowdOf(robot).mixer === req.params.mid) await crowdManage.stopMixer(robot);
+        await store.remove(robot.id, req.params.mid);
+        hub.crowdForgetMixer(robot.id, req.params.mid);
+        return res.redirect(303, `/panel/${robot.id}#crowd`);
+    }));
     r.post('/robots/:id/routines', ...manage, express.urlencoded({ extended: false, limit: '16kb' }), page(async (req, res) => {
         const { me, robot } = await ownRobot(req);
         const b = req.body || {};
@@ -1045,6 +1109,12 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             for (const h of hooks) { const d = (await webhooks.recent(h.id))[0]; h.last = d ? `${d.state}${d.last_status ? ` (${d.last_status})` : ''}` : null; }
             automation = { routines: await routines.list(robot.id), hooks, events: webhooks.EVENTS, describe: (t) => routines.describeTrigger(typeof t === 'string' ? JSON.parse(t) : t), ...(profileForm.automation || {}) };
         }
+        // How the crowd steers, with the owner's own mixers (plan §H2 stage 3): only on a crowd robot's owner page.
+        let crowd = null;
+        if (role === 'owner' && mode === 'page' && robot.access_policy === 'crowd' && domain.crowdMixers) {
+            const { presentMixer } = require('../crowd/store');
+            crowd = { mixers: (await domain.crowdMixers.list(robot.id)).map(presentMixer), recorded: hub && hub.crowdRecording ? hub.crowdRecording(robot.id).length : 0, ...(profileForm.crowd || {}) };
+        }
         const liveOrigin = (config.embed && config.embed.origins && config.embed.origins[0]) || null;
         // The person's arrangement for this surface and device class, read before the page is drawn (never a
         // flash of the default for a signed-in person). A Network that does not answer leaves the default.
@@ -1097,7 +1167,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         res.type('html').send(renderPanel({
             robot: presentForPage(robot), profile, role, mode, view, signedIn, streaming, people, signaling_url,
             operators: roster, viewer: req.viewer ? { subject: req.viewer.subject, username: req.viewer.username || null, name: req.viewer.name || null } : null,
-            profileForm, automation, limitsInfo,
+            profileForm, automation, limitsInfo, crowd,
             // The page that frames the embed may hand it a Drive ticket (public/panel.js); the owner's page offers to put
             // the panel under their Live stream.
             parentOrigins: mode === 'embed' ? ((config.embed && config.embed.origins) || []) : [],
