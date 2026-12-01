@@ -312,7 +312,7 @@
         // /watch is read-only, except a guest's drive on a crowd robot whose owner let guests steer (joined allows it).
         // A guest in line (11-23) also takes and leaves a turn and sends the queue's commands.
         if (watcher && frame.type !== 'join' && frame.type !== 'take_turn' && frame.type !== 'leave_turn'
-            && !(frame.type === 'command' && (guestTurn ? allowed.includes(frame.kind) : frame.kind === 'drive' && allowed.includes('drive')))) return false;
+            && !(frame.type === 'command' && (guestTurn ? allowed.includes(frame.kind) : (frame.kind === 'drive' || frame.kind === 'actuator') && allowed.includes(frame.kind)))) return false;
         ws.send(JSON.stringify({ v: 1, ...frame }));
         return true;
     }

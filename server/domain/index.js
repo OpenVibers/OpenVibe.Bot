@@ -31,7 +31,9 @@ const DEFAULT_ALLOW = {
     // Crowd control (plan §H2): what the crowd's one mixed command may be. A crowd member never sends a command of
     // their own (realtime.js makes their drive an input for the mixer), and has no halt: stopping is the owner's,
     // a Mod's or an Operator's.
-    crowd: ['drive'],
+    // 12-01 (the owner: "its still not letting me pan the camera around when not logged in"): and the head's look
+    // (an actuator named pan, tilt or head; realtime.js crowdLook refuses any other), straight through, never mixed.
+    crowd: ['drive', 'actuator'],
 };
 const POLICIES = ['private', 'invite', 'queue', 'crowd'];
 const CROWD_STYLES = ['tug', 'last', 'mixed'];
