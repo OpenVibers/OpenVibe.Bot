@@ -572,6 +572,16 @@ function replayWords(m) {
     const push = axis ? ` · average ${esc(axis)} ${Math.round((own[axis] || 0) * 100)}% (Mixed ${Math.round((mixed[axis] || 0) * 100)}%)` : '';
     return `Passed a replay of ${r.sample ? 'a sample crowd' : 'your crowd'}: moved on ${(r.custom && r.custom.moving) || 0} of ${r.ticks} ticks${push}.`;
 }
+/** A replay as a picture: the mixer's push on the forward axis over the replay, beside Mixed's (an SVG, no script). */
+function replaySpark(m) {
+    const s = m.replay && m.replay.spark;
+    if (!m.replay_ok || !s || !Array.isArray(s.yours) || s.yours.length < 2) return '';
+    const W = 240, H = 48;
+    const line = (vals) => vals.map((v, i) => `${Math.round((i / (vals.length - 1)) * W * 10) / 10},${Math.round((H / 2 - (Math.max(-1, Math.min(1, Number(v) || 0)) * (H / 2 - 3))) * 10) / 10}`).join(' ');
+    const mixed = Array.isArray(s.mixed) && s.mixed.length > 1 ? `<polyline class="spark-mixed" points="${line(s.mixed)}"/>` : '';
+    return `<figure class="mixer-spark"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(`${m.name} against Mixed on ${s.axis}, over the replay`)}"><line class="spark-zero" x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}"/>${mixed}<polyline class="spark-yours" points="${line(s.yours)}"/></svg>`
+        + `<figcaption><span class="spark-key spark-yours-key">${esc(m.name)}</span> <span class="spark-key spark-mixed-key">Mixed</span> · ${esc(s.axis)}, forward up</figcaption></figure>`;
+}
 function mixerFields(robot, v = {}, { submit = 'Save mixer' } = {}) {
     return `<label class="field"><span>Name</span><input name="name" maxlength="60" required value="${esc(v.name || '')}" placeholder="Majority vote"></label>
 <label class="field"><span>What it does (optional)</span><input name="description" maxlength="300" value="${esc(v.description || '')}" placeholder="Each way goes where most people push"></label>
@@ -592,7 +602,7 @@ function crowdCard(robot, c) {
     const radio = (value, title, note) => `<label class="toggle crowd-style"><input type="radio" name="style" value="${esc(value)}"${value === style ? ' checked' : ''}><span><b>${esc(title)}</b><small>${esc(note)}</small></span></label>`;
     const row = (m) => {
         const using = m.id === inUse;
-        return `<li class="person mixer-row" id="mixer-${esc(m.id)}"><span class="who"><b>${esc(m.name)}${using ? ' <span class="pill">In use</span>' : ''}</b><small>${m.description ? `${esc(m.description)} · ` : ''}${replayWords(m)}</small></span>`
+        return `<li class="person mixer-row" id="mixer-${esc(m.id)}"><span class="who"><b>${esc(m.name)}${using ? ' <span class="pill">In use</span>' : ''}</b><small>${m.description ? `${esc(m.description)} · ` : ''}${replayWords(m)}</small>${replaySpark(m)}</span>`
             + `<span class="routine-actions"><form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/replay"><button type="submit">Replay</button></form>`
             + (m.replay_ok && !using ? `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/use"><button type="submit" class="primary">Use it</button></form>` : '')
             + `<form method="post" action="/robots/${esc(robot.id)}/mixers/${esc(m.id)}/remove"><button type="submit" class="quiet">Remove</button></form></span>`

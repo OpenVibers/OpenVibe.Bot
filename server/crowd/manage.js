@@ -34,7 +34,7 @@ function createCrowdManage({ domain, hub }) {
         } finally { custom.forget(key); }
     }
 
-    const summary = (r) => ({ ok: !!r.ok, sample: !!r.sample, ticks: r.ticks || 0, failed: r.failed || 0, error: r.error || null, custom: r.custom || null, styles: r.styles || {} });
+    const summary = (r) => ({ ok: !!r.ok, sample: !!r.sample, ticks: r.ticks || 0, failed: r.failed || 0, error: r.error || null, custom: r.custom || null, styles: r.styles || {}, spark: r.spark || null });
 
     /** Replay a saved mixer and keep the result on it (it may then be used) → { replay, mixer }. */
     async function replayMixer(robot, mixerId) {

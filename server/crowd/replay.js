@@ -16,6 +16,22 @@ const { mix, held, configOf, STYLES } = require('./mixers');
 const TICK_MS = 250;
 const MAX_TICKS = 2400;   // ten minutes
 const MAX_TRACE = 400;
+const SPARK_POINTS = 60;
+
+/** The forward axis when the robot has one (throttle, x, forward), else its first. */
+const mainAxis = (axes) => Object.keys(axes).find((a) => /throttle|forward|^x$/.test(a)) || Object.keys(axes)[0];
+
+/** A line of at most SPARK_POINTS values (each the mean of its stretch), two decimals: what the owner's card draws. */
+function downsample(values, n = SPARK_POINTS) {
+    if (values.length <= n) return values.map((v) => Math.round(v * 100) / 100);
+    const out = [];
+    for (let i = 0; i < n; i += 1) {
+        const a = Math.floor((i * values.length) / n), b = Math.max(a + 1, Math.floor(((i + 1) * values.length) / n));
+        const part = values.slice(a, b);
+        out.push(Math.round((part.reduce((s, v) => s + v, 0) / part.length) * 100) / 100);
+    }
+    return out;
+}
 
 /** A sample crowd for a robot with nothing recorded: three people for eight seconds, pulling different ways. */
 function sampleInputs(axes) {
@@ -81,6 +97,10 @@ async function replay({ inputs, cfg: rawCfg, custom = null, code = null, key = '
     const out = { ok: true, sample, ticks: runs.mixed.length, styles };
     if (custom && code) {
         out.custom = summaryOf(customSteps);
+        // Its push on the forward axis tick by tick beside Mixed's on the same crowd, for the owner's card.
+        const axis = mainAxis(cfg.axes);
+        const at = (s) => (s && s.axes && Number.isFinite(s.axes[axis]) ? s.axes[axis] : 0);
+        out.spark = { axis, yours: downsample(customSteps.map(at)), mixed: downsample(runs.mixed.map(at)) };
         out.failed = failed;
         out.ok = failed === 0;
         if (failed) out.error = `your mixer failed on ${failed} of ${customSteps.length} ticks${lastError ? `: ${lastError}` : ''}`;
@@ -89,4 +109,4 @@ async function replay({ inputs, cfg: rawCfg, custom = null, code = null, key = '
     return out;
 }
 
-module.exports = { replay, sampleInputs, TICK_MS };
+module.exports = { replay, sampleInputs, downsample, TICK_MS };
