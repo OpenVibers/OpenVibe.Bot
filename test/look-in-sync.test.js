@@ -2,7 +2,8 @@
 // Every viewer's look pad shows where the camera points (the owner, 12-01: "this pan tilt doesnt sync properly for
 // users so like one user sees different than others and can make the motor move extremely fast too"). Bot keeps the last
 // pan/tilt the device acknowledged: a panel that joins gets it in `joined.look`, every panel hears a `look` frame when it
-// changes, and a device that connects again (its driver centres the head) puts every pad back at the centre.
+// changes, and a device that reports where its head points (telemetry sensors.look) puts it right, after a Bot restart
+// too; an acknowledged command is newer than the telemetry of the second after it.
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/app');
 
@@ -11,7 +12,7 @@ const { boot, check, done } = require('./helpers/app');
     const alex = t.network.newUser('alex');
     const isCrowd = (x) => x.type === 'command' && /^crowd-/.test(String(x.ref));
 
-    await check('one guest looks; the others see it, a newcomer starts there, a reconnected robot starts at the centre', async () => {
+    await check('one guest looks; the others see it, a newcomer starts there, the robot\'s own report wins after a second', async () => {
         const { robot, pairing } = await t.robot(alex, { profile_id: 'adeept.adr036.mecanum', access_policy: 'crowd', limits: { crowd: { style: 'last', cap: 1 }, crowd_guests: true } });
         await t.domain.robots.setEmbedPublic(robot.id, true);
         const paired = await t.call('POST', '/api/v1/pair', { token: null, body: { robot: robot.id, code: pairing.code } });
@@ -49,10 +50,23 @@ const { boot, check, done } = require('./helpers/app');
             const [m, jm] = await watcher();
             assert.deepStrictEqual(jm.look, { pan: 0.5 }, 'a refused tilt is not where the head is');
             m.close();
-            // The robot connects again: its driver centred the head, and so do the pads.
+            // The robot's telemetry within a second of that ack is older than it; after that, its report is where the head is
+            // (Bot forgets on a restart; the driver does not).
+            dev.send({ type: 'telemetry', sensors: { look: { pan: -0.2, tilt: 0.1 } } });
+            await new Promise((r) => setTimeout(r, 300));
+            const [o, jo] = await watcher();
+            assert.deepStrictEqual(jo.look, { pan: 0.5 }, 'telemetry right after an ack does not undo it');
+            o.close();
+            await new Promise((r) => setTimeout(r, 1100));
+            dev.send({ type: 'telemetry', sensors: { look: { pan: -0.2, tilt: 0.1, buzzer: 3 } } });
+            const told = await b.waitFor((x) => x.type === 'look' && x.look.pan === -0.2, 3000);
+            assert.deepStrictEqual(told.look, { pan: -0.2, tilt: 0.1 }, 'the robot\'s report, look names only');
+            // A device that connects again keeps the last place until it says otherwise.
             dev.close();
             dev = await open();
-            await b.waitFor((x) => x.type === 'look' && Object.keys(x.look).length === 0, 3000);
+            const [q, jq] = await watcher();
+            assert.deepStrictEqual(jq.look, { pan: -0.2, tilt: 0.1 });
+            q.close();
         } finally { a.close(); b.close(); dev.close(); }
     });
 
