@@ -34,7 +34,7 @@ const TABLES = [
     { table: 'robot_operator_audit', subject: 'subject', file: null, erase: anonymize },
     { table: 'robot_operator_audit', subject: 'actor_subject', file: null, erase: anonymize },
     // People's own crowd mixers (plan §H2 stage 3): their code, exported; erased with the account.
-    { table: 'crowd_mixers', subject: 'created_by', file: 'crowd-mixers.json', columns: ['robot_id', 'name', 'description', 'source', 'created_at', 'updated_at'], order: 'created_at' },
+    { table: 'crowd_mixers', subject: 'created_by', file: 'crowd-mixers.json', columns: ['robot_id', 'name', 'description', 'source', 'gallery_listing_id', 'remix_of', 'created_at', 'updated_at'], order: 'created_at' },
     { table: 'live_conversions', subject: 'owner_subject', file: null },
     // A device's request to be added (server/claims.js): who approved or denied it. Short-lived; erased with the account.
     { table: 'device_claims', subject: 'owner_subject', file: null },

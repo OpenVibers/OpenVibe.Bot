@@ -402,6 +402,8 @@ html[data-ov-motion="off"] .crowd-dot { transition: none; }
 .mixer-row .mixer-edit { flex-basis: 100%; min-width: 0; }
 .mixer-row .mixer-edit summary, .crowd-steer details > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; color: var(--accent); }
 .crowd-steer .routine-form textarea { tab-size: 2; min-height: 14rem; }
+.mixer-code { margin: 0.5rem 0 0; padding: 0.75rem 0.9rem; max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--raised); font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
 .mixer-spark { margin: 0.45rem 0 0; min-width: 0; }
 .mixer-spark svg { display: block; width: 100%; max-width: 22rem; height: 3rem; overflow: visible; }
 .mixer-spark .spark-zero { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }

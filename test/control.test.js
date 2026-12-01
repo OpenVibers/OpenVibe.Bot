@@ -336,8 +336,13 @@ const plugins = require('./helpers/plugins');
         assert.ok(halt.turn_epoch > 0, 'the takeover halt carries its epoch');
         assert.strictEqual(cmds.find((m) => m.ref === 'o2').turn_epoch, halt.turn_epoch, 'the owner\'s command is of the new epoch');
         assert.ok(!(cmds.find((m) => m.ref === 'o1').turn_epoch >= halt.turn_epoch), 'carol\'s earlier command is of an older epoch');
-        await t.wait(30);
-        const row = (await t.domain.audit.list(robot.id, { limit: 6 })).find((x) => x.kind === 'halt');
+        // The audit row is written after the ack (PostgreSQL in CI took longer than 30 ms): wait for it, up to 2 s.
+        let row = null;
+        for (let i = 0; i < 100 && !row; i += 1) {
+            row = (await t.domain.audit.list(robot.id, { limit: 6 })).find((x) => x.kind === 'halt') || null;
+            if (!row) await t.wait(20);
+        }
+        assert.ok(row, 'the takeover halt is audited');
         assert.deepStrictEqual(row.value, { reason: 'owner_takeover', turn_of: carol.subject }, 'audited as an owner takeover of carol\'s turn');
         let q = await t.domain.queue.state(robot.id, carol.subject);
         assert.strictEqual(q.active, true);
