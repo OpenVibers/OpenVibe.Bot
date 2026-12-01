@@ -41,3 +41,10 @@ const cyclic = [...css.matchAll(/(--[a-z0-9-]+)\s*:\s*var\(\s*(--[a-z0-9-]+)/g)]
 assert.deepStrictEqual(cyclic, [], 'no custom property is defined from itself');
 
 console.log('overlay controls css: all checks passed');
+
+// Drive sits beside the ••• (12-01, Maticus: on a desktop-tall frame ••• covered it), at every frame height.
+{
+    const cssAll = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'panel.css'), 'utf8');
+    const rule = /\n\.bot-drive \{[^}]*\}/.exec(cssAll);
+    if (!rule || !/right: calc\(16px \+ 44px \+ 8px \+ env\(safe-area-inset-right\)\)/.test(rule[0])) throw new Error('Drive must sit left of the 44 px ••• at the top right');
+}
