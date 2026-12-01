@@ -1449,7 +1449,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // A guest holding a place drives through the same gate as anyone (prepare: a queue robot whose owner lets guests
         // take turns, and only the turn's holder).
         if (msg.type === 'command' && conn.guestTurn) return onOperatorCommand(conn, msg);
-        if (msg.type === 'command' && msg.kind === 'drive' && conn.robotId && crowdGuests.has(conn.robotId)) {
+        if (msg.type === 'command' && msg.kind === 'drive' && conn.robotId && conn.crowdGuest) {
             const cid = (msg.id != null ? String(msg.id) : prefixedId('op', now())).slice(0, 64);
             // A guest is a random id for this socket's life, never an address or anything that names them.
             if (!conn.guestId) conn.guestId = `guest:${prefixedId('g', now()).slice(-12)}`;
@@ -1476,7 +1476,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         conn.robotId = robotId;
         conn.readouts = readoutKeys(profile);
         subscribe(conn);
-        const guests = robot.access_policy === 'crowd' && crowdGuests.has(robotId);
+        const guests = crowdGuestsOn(robot);
+        conn.crowdGuest = guests;
         // guest_turns: this robot's line takes signed-out viewers (the panel offers "Take a turn").
         return sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts) });
     }
@@ -1517,6 +1518,9 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return a.length === b.length && crypto.timingSafeEqual(a, b) ? guestId : null;
     }
     const guestTurnsOn = (robot) => !!robot && robot.access_policy === 'queue' && json(robot.limits, {}).guest_turns === true;
+    // Guests steer a crowd robot: the panel's switch (until the robot reconnects), or the owner's kept choice
+    // "Everyone at once" (limits.crowd_guests, 11-30: "anyone can drive it … even anonymous users").
+    const crowdGuestsOn = (robot) => !!robot && robot.access_policy === 'crowd' && (crowdGuests.has(robot.id) || json(robot.limits, {}).crowd_guests === true);
     async function onGuestTake(conn, msg = {}) {
         if (!conn.robotId) return sendError(conn, 'bot.not_joined', 'join a robot first');
         const robot = await domain.robots.get(conn.robotId);

@@ -503,8 +503,26 @@ ${toggle('listed', robot.listed, 'List it in the robot directory', 'It gets a pu
  * puts this robot's panel under the owner's OpenVibe.Live stream (it shows the panel where it is embedded, then opens
  * their channel, which asks to bind it), and who may drive from there is chosen beside it. Plain forms, no JavaScript.
  */
+// Who can drive, in one choice (the owner, 2026-11-30: "its not clear how to make it so all viewers and users can control
+// my robot"): letting signed-out viewers in was a second switch on another card that only appeared after choosing the
+// open queue. "Everyone watching" is the open queue with guest turns on (POST /robots/:id/access).
+const DRIVE_CHOICES = [
+    ['private', 'Only me and people I add'],
+    ['invite', 'People I invite'],
+    ['queue', 'Anyone signed in, taking turns'],
+    ['everyone', 'Everyone watching, taking turns (no sign-in needed)'],
+    ['crowd-everyone', 'Everyone at once: no sign-in, no turns'],
+];
+const limitsObj = (robot) => { try { return typeof robot.limits === 'string' ? JSON.parse(robot.limits || '{}') : (robot.limits || {}); } catch { return {}; } };
+function driveChoiceOf(robot) {
+    const policy = robot.access_policy || 'private';
+    if (policy === 'crowd' && limitsObj(robot).crowd_guests === true) return 'crowd-everyone';
+    return policy === 'queue' && limitsObj(robot).guest_turns === true ? 'everyone' : policy;
+}
 function onStreamCard(robot, { liveUrl = null } = {}) {
     const policy = robot.access_policy || 'private';
+    const choice = driveChoiceOf(robot);
+    const choices = policy === 'crowd' ? [...DRIVE_CHOICES, CROWD_POLICY] : DRIVE_CHOICES;
     const state = robot.embed_public
         ? `<p class="setting-ok" role="status">${icon('check')}<span>Its panel shows wherever it is embedded. Bound to your channel, viewers see it under your stream.</span></p>`
         : '';
@@ -513,8 +531,11 @@ function onStreamCard(robot, { liveUrl = null } = {}) {
 ${state}${liveUrl ? `<form method="post" action="/robots/${esc(robot.id)}/on-stream"><button type="submit" class="button primary">${icon('gamepad')}<span>Put the buttons under my OpenVibe.Live stream</span></button></form>
 <p class="setting-note">Opens your channel on OpenVibe.Live, which asks you to confirm. To take it off, choose no robot there, or turn off the panel below.</p>` : ''}
 <form class="access-form" method="post" action="/robots/${esc(robot.id)}/access">
-<label class="field"><span class="field-label">Who may drive</span><select name="access_policy">${policiesFor(policy).map(([v, label]) => `<option value="${esc(v)}"${v === policy ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
-<p class="setting-note">"Anyone, taking turns" lets every signed-in viewer queue for a turn. With the other two, only you and the people you add can drive; everyone else watches.</p>
+<label class="field"><span class="field-label">Who can drive</span><select name="access_policy">${choices.map(([v, label]) => `<option value="${esc(v)}"${v === choice ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select></label>
+<p class="setting-note">${choice === 'crowd-everyone' ? 'Everyone on your stream drives at once, signed in or not: the newest input wins, at up to half speed (Crowd settings). You, your Mods and Operators drive over them.'
+        : choice === 'everyone' ? 'Everyone on your stream sees <strong>Take a turn</strong>, signed in or not, and drives when their turn comes.'
+        : choice === 'queue' ? 'Everyone signed in sees <strong>Take a turn</strong> and drives when their turn comes. Choose "Everyone watching" to let people who are not signed in take turns too.'
+            : 'Only you and the people you add can drive; everyone else watches. Choose "Everyone watching" to let all your viewers take turns.'} How long a turn lasts is under Taking turns.</p>
 <button type="submit">Save</button>
 </form></section>`;
 }
