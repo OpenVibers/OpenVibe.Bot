@@ -29,7 +29,9 @@
  * control path yet: stage 2 does that behind a robot setting, off by default, checked with Maticus on the robot.
  */
 
-const STYLES = Object.freeze(['tug', 'last', 'mixed']);
+// custom: the robot owner's own mixer (stage 3, server/crowd/custom.js). Here it is Mixed: the session asks the owner's
+// code for the crowd's proposal and holds it to the same rules (held below); when the code fails, Mixed drives.
+const STYLES = Object.freeze(['tug', 'last', 'mixed', 'custom']);
 const OVERRIDE_ROLES = Object.freeze(['mod', 'operator']);
 const DEFAULT_WINDOW_MS = 250;
 
@@ -37,6 +39,7 @@ const MANIFESTS = Object.freeze({
     tug: Object.freeze({ name: 'Tug-of-war', reads: 'every fresh input, one per person', settings: { windowMs: [50, 2000] } }),
     last: Object.freeze({ name: 'Last input wins', reads: 'the freshest input', settings: { windowMs: [50, 2000] } }),
     mixed: Object.freeze({ name: 'Mixed', reads: 'every fresh input and the freshest', settings: { windowMs: [50, 2000] } }),
+    custom: Object.freeze({ name: 'Your own', reads: 'your code: every fresh input, one per person', settings: { windowMs: [50, 2000] } }),
 });
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -44,7 +47,11 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 /** The config, checked: a known style, a window from 50 ms to 2 s, a cap from 0 to 1, ranges with min ≤ 0 ≤ max. */
 function configOf(config = {}) {
-    const style = STYLES.includes(config.style) ? config.style : 'mixed';
+    let style = STYLES.includes(config.style) ? config.style : 'mixed';
+    const m = config.mixer;
+    const mixer = style === 'custom' && m && typeof m === 'object' && typeof m.code === 'string' && m.code
+        ? { id: String(m.id || ''), key: String(m.key || m.id || ''), code: m.code } : null;
+    if (style === 'custom' && !mixer) style = 'mixed';
     const windowMs = clamp(num(config.windowMs) ?? DEFAULT_WINDOW_MS, 50, 2000);
     const cap = clamp(num(config.cap) ?? 1, 0, 1);
     const axes = {};
@@ -54,7 +61,15 @@ function configOf(config = {}) {
         if (lo == null || hi == null || lo > hi) continue;
         axes[axis] = [lo, hi];
     }
-    return { style, windowMs, cap, axes };
+    return { style, windowMs, cap, axes, mixer };
+}
+
+/** A proposal (the owner's own mixer's) held to the crowd's rules: each axis within the robot's range, then the viewer cap. */
+function held(proposal, cfg) {
+    const out = axesOf(proposal || {}, cfg);
+    const capped = {};
+    for (const [axis, [lo, hi]] of Object.entries(cfg.axes)) capped[axis] = clamp(out[axis], lo * cfg.cap, hi * cfg.cap);
+    return capped;
 }
 
 /** Each person's latest fresh input, with the count of fresh inputs they sent in the window. */
@@ -128,7 +143,8 @@ function mix(inputs, config, now = Date.now()) {
     // The viewer speed cap: the crowd's result is held to cap × each axis's range.
     const capped = {};
     for (const [axis, [lo, hi]] of Object.entries(cfg.axes)) capped[axis] = clamp(out[axis], lo * cfg.cap, hi * cfg.cap);
-    return { axes: capped, why: cfg.style, override: null, telemetry: telemetryOf(crowd, cfg, null) };
+    // crowd: the people the crowd's result came from, for an owner's own mixer to read instead (session.js).
+    return { axes: capped, why: cfg.style === 'custom' ? 'mixed' : cfg.style, override: null, telemetry: telemetryOf(crowd, cfg, null), crowd };
 }
 
-module.exports = { mix, configOf, latestPerPerson, STYLES, MANIFESTS, DEFAULT_WINDOW_MS };
+module.exports = { mix, held, configOf, latestPerPerson, STYLES, MANIFESTS, DEFAULT_WINDOW_MS };
