@@ -36,7 +36,8 @@ const DEFAULT_ALLOW = {
     crowd: ['drive', 'actuator'],
 };
 const POLICIES = ['private', 'invite', 'queue', 'crowd'];
-const CROWD_STYLES = ['tug', 'last', 'mixed'];
+// custom: the owner's own mixer (plan §H2 stage 3, server/crowd/custom.js), named by limits.crowd.mixer.
+const CROWD_STYLES = ['tug', 'last', 'mixed', 'custom'];
 const KINDS = new Set(['drive', 'actuator', 'ptz', 'say', 'display', 'button', 'point', 'headlight', 'setting', 'halt']);
 const MOTION = new Set(['drive', 'actuator', 'ptz']);
 const CONTROL_ROLES = new Set(['owner', 'mod', 'operator', 'queue']);
@@ -336,6 +337,8 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             if (CROWD_STYLES.includes(c.style)) o.style = c.style;
             const w = Number(c.window_ms); if (c.window_ms != null && Number.isFinite(w)) o.window_ms = Math.max(50, Math.min(2000, Math.round(w)));
             const cap = Number(c.cap); if (c.cap != null && Number.isFinite(cap)) o.cap = Math.max(0, Math.min(1, cap));
+            if (typeof c.mixer === 'string' && /^mix_[0-9A-Za-z_-]{6,64}$/.test(c.mixer)) o.mixer = c.mixer;
+            if (o.style === 'custom' && !o.mixer) o.style = 'mixed';
             out.crowd = o;
         }
         if (limits.allow && typeof limits.allow === 'object') {
@@ -1621,7 +1624,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     const crowdConfig = (robot, profile = null) => {
         const c = (json(robot.limits, {}).crowd) || {};
         const axes = (profile && profile.commands && profile.commands.drive && profile.commands.drive.axes) || {};
-        return { style: c.style || 'mixed', windowMs: c.window_ms || 250, cap: c.cap != null ? c.cap : 0.5, axes };
+        return { style: c.style || 'mixed', windowMs: c.window_ms || 250, cap: c.cap != null ? c.cap : 0.5, axes, ...(c.mixer ? { mixerId: c.mixer } : {}) };
     };
     const allowedFor = (robot, role, profile = null) => {
         const rl = json(robot.limits, {});

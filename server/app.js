@@ -87,6 +87,8 @@ function createApp(opts = {}) {
     const domain = createDomain({ db, config, outbox, link: hub, nodes, openre, now, log, webhooks, lanes,
         onEvent: (type, robotId) => { if (type === 'bot.robot.online' && routines) routines.onOnline(robotId).catch((e) => log.warn(`[Bot] online routines: ${e.message}`)); } });
     routines = createRoutines({ db, domain, hub, now, log, tickMs: config.automation.routineTickMs });
+    // People's own crowd mixers (plan §H2 stage 3): their saved code; the hub runs it (server/crowd/custom.js).
+    domain.crowdMixers = require('./crowd/store').createMixerStore({ db, now });
     const submissions = createSubmissions({ db, config, now, log });
     // Devices that ask to be added (the installer with no code, /link): the approval makes the robot; once its device
     // has paired, what the owner asked for is turned on (server/claims.js).

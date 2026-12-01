@@ -30,6 +30,7 @@
     "openvibe-shared": "https://git.openvibe.codes/api/v1/repos/openvibers/openvibe.shared/archive/v4.359.0.tar.gz",
     "pg": "^8.23.0",
     "qrcode-generator": "^2.0.4",
+    "quickjs-emscripten": "0.32.0",
     "ws": "^8.18.0"
   },
   "engines": {

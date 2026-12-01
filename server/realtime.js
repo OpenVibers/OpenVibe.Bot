@@ -25,6 +25,7 @@ const { WebSocketServer } = require('ws');
 const jwt = require('jsonwebtoken');
 const { createControlTickets, ticketFromProtocols, PROTOCOL: TICKET_PROTOCOL } = require('./control-tickets');
 const { createCrowd } = require('./crowd/session');
+const { createCustomMixers } = require('./crowd/custom');
 const { capabilities, ids, validate } = require('openvibe-contracts');
 const { json, iso, prefixedId } = require('./util');
 const crypto = require('crypto');
@@ -299,13 +300,25 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const frame = { robot_id: robotId, people: tick.people, pull, style: tick.style, override: tick.override, paused: !!tick.paused };
         for (const sub of subs) sendFrame(sub, 'crowd_tick', frame);
     }
+    // People's own mixers (plan §H2 stage 3): their code runs in QuickJS on one worker thread (server/crowd/custom.js).
+    const crowdCustom = createCustomMixers({ log });
+    const crowdLoaded = new Map();   // `${robotId}:${mixerId}` → the keys (one per saved version) the runner has seen
+    const crowdKeys = (robotId, mixerId) => { const k = `${robotId}:${mixerId}`; const s = crowdLoaded.get(k); crowdLoaded.delete(k); return s ? [...s] : []; };
     const crowd = createCrowd({
-        now, log, onTick: crowdTick,
+        now, log, onTick: crowdTick, custom: crowdCustom,
         configFor: async (robotId) => {
             const robot = domain && await domain.robots.get(robotId);
             if (!robot || robot.access_policy !== 'crowd') return { axes: {} };   // no axes: idle, nothing is sent
             const row = await getProfile(domain.db, robot.profile_id, robot.profile_version);
-            return domain.control.crowdConfig(robot, row ? row.profile : null);
+            const cfg = domain.control.crowdConfig(robot, row ? row.profile : null);
+            if (cfg.style !== 'custom') return cfg;
+            // Only a mixer whose code, as saved now, passed a replay drives; otherwise Mixed does.
+            const m = cfg.mixerId && domain.crowdMixers ? await domain.crowdMixers.get(robotId, cfg.mixerId) : null;
+            if (!m || !m.replayed_at || !(m.replay && m.replay.ok)) return { ...cfg, style: 'mixed' };
+            const key = `${robotId}:${m.id}:${new Date(m.updated_at).getTime()}`;
+            const seen = crowdLoaded.get(`${robotId}:${m.id}`) || new Set();
+            if (!seen.has(key)) { for (const old of seen) crowdCustom.forget(old); seen.clear(); seen.add(key); crowdLoaded.set(`${robotId}:${m.id}`, seen); }
+            return { ...cfg, mixer: { id: m.id, key, code: m.source } };
         },
         send: async (robotId, axes) => {
             const robot = domain && await domain.robots.get(robotId);
@@ -1924,6 +1937,11 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         crowdGuests(robotId, on) { if (on !== undefined) setCrowdGuests(robotId, !!on); return crowdGuests.has(robotId); },
         /** Crowd control: take someone out of the crowd for `minutes` (their drive goes now). → true when kicked */
         crowdKick(robotId, subject, minutes) { return crowd.kick(robotId, subject, Math.round(minutes * 60000)); },
+        /** People's own mixers (stage 3): the QuickJS runner (check, replay) and the robot's recorded crowd inputs. */
+        crowdCustom: crowdCustom,
+        crowdRecording(robotId) { return crowd.recording(robotId); },
+        /** A robot's mixer was saved, removed or is no longer used: drop its loaded code and state. */
+        crowdForgetMixer(robotId, mixerId) { for (const k of crowdKeys(robotId, mixerId)) crowdCustom.forget(k); },
         isOnline, deviceState, sendToDevice, drivingDeviceOf, sendToRobotDevices, broadcast, closeDevice, robotState, refreshConfig, closeWatchers, dropSubject, operatorCommand,
         operatorActivity: operatorActivityOf,
         machineCommand, machineScreen, computerOf, machineChanged,
@@ -1946,6 +1964,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         async close() {
             closed = true;
             for (const t of timers) clearInterval(t);
+            await crowdCustom.close().catch(() => {});
             // A command the device never acked settles as `expired` before the hub forgets it, so every HTTP
             // request waiting on operatorCommand gets exactly one answer instead of hanging until the process dies.
             for (const p of pendingCmds.values()) {

@@ -20,12 +20,15 @@
  * A ticker runs only while a robot holds a fresh input; an idle crowd sends nothing, so the device's own deadline and
  * Bot's movement lease stop the robot. Nothing here talks to a socket or the database: realtime.js passes `send`.
  */
-const { mix, configOf } = require('./mixers');
+const { mix, held: holdToRules, configOf } = require('./mixers');
 
 const TICK_MS = 250;
 const PAUSE_MS = 1000;
 const MAX_PEOPLE = 500;          // one robot's crowd: inputs past this are refused until a slot frees
 const MAX_AXES = 8;
+// The recorder (stage 3's replay simulator): each robot's crowd inputs of the last ten minutes, in memory only.
+const RECORD_MS = 10 * 60 * 1000;
+const RECORD_MAX = 6000;
 
 function cleanAxes(axes) {
     if (!axes || typeof axes !== 'object' || Array.isArray(axes)) return null;
@@ -39,13 +42,28 @@ function cleanAxes(axes) {
     return n ? out : null;
 }
 
-function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), setTimer = setInterval, clearTimer = clearInterval, intervalMs = TICK_MS, log = console } = {}) {
+function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), setTimer = setInterval, clearTimer = clearInterval, intervalMs = TICK_MS, log = console, custom = null } = {}) {
     if (typeof send !== 'function' || typeof configFor !== 'function') throw new TypeError('createCrowd needs send(robotId, axes, telemetry) and configFor(robotId)');
     const robots = new Map();   // robotId → { people: Map(who → input), timer, busy, telemetry }
     // robotId → { until, role }: when the crowd waits to, and for whom. Its own map: the owner may drive before anyone
     // in the crowd has steered.
     const pauses = new Map();
     const kicked = new Map();   // robotId → Map(who → until)
+    const records = new Map();  // robotId → [{ who, role, axes, at }] the last RECORD_MS, oldest first
+
+    function record(robotId, entry) {
+        let list = records.get(robotId);
+        if (!list) {
+            if (records.size >= 200) records.delete(records.keys().next().value);
+            list = [];
+            records.set(robotId, list);
+        }
+        list.push(entry);
+        const floor = entry.at - RECORD_MS;
+        let drop = 0;
+        while (drop < list.length && (list[drop].at < floor || list.length - drop > RECORD_MAX)) drop += 1;
+        if (drop) list.splice(0, drop);
+    }
 
     function isKicked(robotId, who, t = now()) {
         const m = kicked.get(robotId);
@@ -81,6 +99,12 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
             // An input counts for its window plus one tick: the tick that follows it always sees it, however the
             // timer and the database wait line up (a window equal to the tick would otherwise miss a single press).
             const out = mix([...r.people.values()], { ...cfg, windowMs: Math.min(2000, cfg.windowMs + intervalMs) }, t);
+            // The owner's own mixer (stage 3) proposes the crowd's part; overrides already won above, and a mixer that
+            // fails, runs late or is switched off leaves Mixed's result (out) in place.
+            if (cfg.style === 'custom' && cfg.mixer && custom && out.crowd && out.crowd.length && !out.override) {
+                const own = await custom.mix(cfg.mixer.key, cfg.mixer.code, out.crowd, cfg, t);
+                if (own) { out.axes = own.axes ? holdToRules(own.axes, cfg) : null; out.why = 'custom'; }
+            }
             r.telemetry = out.telemetry || null;
             if (onTick && r.telemetry) {
                 try { onTick(robotId, { people: r.telemetry.people, pull: r.telemetry.pull, style: r.telemetry.style, override: paused ? { role: held.role } : null, paused }); } catch { /* a listener never stops the crowd */ }
@@ -100,7 +124,9 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
         const r = slot(robotId);
         if (!r.people.has(who) && r.people.size >= MAX_PEOPLE) return { accepted: false, code: 'bot.crowd_full', reason: 'the crowd is full right now' };
         const had = r.people.get(who);
-        r.people.set(who, { who, role, axes: clean, at: now(), inputs: (had ? had.inputs || 0 : 0) + 1 });
+        const at = now();
+        r.people.set(who, { who, role, axes: clean, at, inputs: (had ? had.inputs || 0 : 0) + 1 });
+        record(robotId, { who, role, axes: clean, at });
         if (!r.timer) {
             // The first input of a quiet crowd moves the robot now, not a tick later; the ticker carries on from there.
             r.timer = setTimer(() => { tick(robotId); }, intervalMs);
@@ -125,7 +151,14 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
         pauses.delete(robotId);
     }
 
-    function stop() { for (const id of [...robots.keys()]) forget(id); kicked.clear(); }
+    function stop() { for (const id of [...robots.keys()]) forget(id); kicked.clear(); records.clear(); }
+
+    /** The robot's recorded inputs (the last ten minutes), for the replay simulator; people as the crowd knows them. */
+    function recording(robotId) {
+        const list = records.get(robotId) || [];
+        const floor = now() - RECORD_MS;
+        return list.filter((e) => e.at >= floor).map((e) => ({ ...e, axes: { ...e.axes } }));
+    }
 
     function people(robotId) {
         const r = robots.get(robotId);
@@ -144,7 +177,7 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
         return true;
     }
 
-    return { input, pause, forget, stop, tick, people, kick, isKicked, telemetry: (robotId) => (robots.get(robotId) || {}).telemetry || null, size: (robotId) => ((robots.get(robotId) || {}).people || new Map()).size };
+    return { input, pause, forget, stop, tick, people, kick, isKicked, recording, telemetry: (robotId) => (robots.get(robotId) || {}).telemetry || null, size: (robotId) => ((robots.get(robotId) || {}).people || new Map()).size };
 }
 
 module.exports = { createCrowd, cleanAxes, TICK_MS, PAUSE_MS, MAX_PEOPLE };
