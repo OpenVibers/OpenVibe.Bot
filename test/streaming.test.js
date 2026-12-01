@@ -31,6 +31,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.ok(streamId, 'pairing created the OpenRestream stream');
         const st = t.openre.streams.get(streamId);
         assert.strictEqual(st.recording_mode, 'none', 'created with recording off');
+        assert.strictEqual(st.recording_visibility, 'public', 'and its recordings, when on, public like its Live channel');
         assert.strictEqual(st.mirror_to_live, false, 'created without mirroring');
         const r = await getStreaming(robot);
         assert.strictEqual(r.status, 200, r.text);
@@ -48,7 +49,8 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual(on.json.media.on, true);
         const call = patches().at(-1);
         assert.strictEqual(call.path, `/api/v1/streams/${streamId}`);
-        assert.deepStrictEqual(call.body, { recording_mode: 'vod' });
+        // Recording on is public, like the Live channel the robot shows on (12-01: unlisted robot recordings showed nowhere).
+        assert.deepStrictEqual(call.body, { recording_mode: 'vod', recording_visibility: 'public' });
         assert.strictEqual(call.subject, alex.subject, 'OpenRestream is asked for the robot\'s owner');
         assert.strictEqual(t.openre.streams.get(streamId).recording_mode, 'vod');
         assert.strictEqual((await getStreaming(robot)).json.media.on, true);

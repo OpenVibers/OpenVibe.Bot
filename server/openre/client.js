@@ -112,11 +112,12 @@ function createOpenRe(config, { fetchImpl = globalThis.fetch } = {}) {
             return (out && out.stream) || null;
         },
         create: (body, owner) => call('POST', '/api/v1/streams', { owner, body }),
-        // Only the two streaming toggles this client owns are ever sent: a PATCH naming one leaves the other
-        // as it is on OpenRestream.
+        // Only the streaming fields this client owns are ever sent (the two toggles, and who may see a recording): a PATCH
+        // naming one leaves the others as they are on OpenRestream.
         async update(id, fields, owner) {
             const body = {};
             if (fields && fields.recording_mode !== undefined) body.recording_mode = fields.recording_mode;
+            if (fields && ['public', 'unlisted', 'private'].includes(fields.recording_visibility)) body.recording_visibility = fields.recording_visibility;
             if (fields && fields.mirror_to_live !== undefined) body.mirror_to_live = fields.mirror_to_live;
             const out = await call('PATCH', stream(id), { owner, body, named: true });
             return (out && out.stream) || null;

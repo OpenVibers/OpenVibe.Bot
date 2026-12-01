@@ -635,7 +635,8 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         }
         if (!out) {
             const created = await openre.create({
-                title: robot.name, protocols: ['webrtc'], recording_mode: 'none', recording_visibility: 'unlisted', playback_visibility: 'unlisted',
+                // Its recordings are public like the Live channel it shows on (12-01: unlisted robot recordings showed nowhere).
+                title: robot.name, protocols: ['webrtc'], recording_mode: 'none', recording_visibility: 'public', playback_visibility: 'unlisted',
                 external_refs: [{ service: 'bot', type: 'robot', id: robot.id, label: robot.name }],
             }, owner);
             out = created && created.stream && { streamId: created.stream.id, key: created.key };
@@ -727,7 +728,8 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             }
             updated = shown.stream;
         } else {
-            const fields = to === 'media' ? { recording_mode: on ? 'vod' : 'none' } : { mirror_to_live: on };
+            // Recording on: public, like the Live channel the robot shows on (a stream made before 12-01 said unlisted).
+            const fields = to === 'media' ? { recording_mode: on ? 'vod' : 'none', ...(on ? { recording_visibility: 'public' } : {}) } : { mirror_to_live: on };
             updated = await openre.update(robot.openre_stream_id, fields, robot.owner_subject);
         }
         if (!updated) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
