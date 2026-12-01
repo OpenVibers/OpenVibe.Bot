@@ -23,6 +23,11 @@
 const { mix, held: holdToRules, configOf } = require('./mixers');
 
 const TICK_MS = 250;
+// Between mixes the last drive is sent again (12-01, the owner: driving should "feel nicer and smoother"). A drive lives
+// 300 ms from when Bot sends it; a mix every 250 ms reached the robot over Wi-Fi with less than that left, and its wheels
+// braked between commands. A beat every 125 ms: a mix on every second one (still every 250 ms, as mixers and replays
+// expect), the last drive again on the one between.
+const HOLD_MS = 125;
 const PAUSE_MS = 1000;
 const MAX_PEOPLE = 500;          // one robot's crowd: inputs past this are refused until a slot frees
 const MAX_AXES = 8;
@@ -42,7 +47,7 @@ function cleanAxes(axes) {
     return n ? out : null;
 }
 
-function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), setTimer = setInterval, clearTimer = clearInterval, intervalMs = TICK_MS, log = console, custom = null } = {}) {
+function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), setTimer = setInterval, clearTimer = clearInterval, intervalMs = TICK_MS, holdMs = HOLD_MS, log = console, custom = null } = {}) {
     if (typeof send !== 'function' || typeof configFor !== 'function') throw new TypeError('createCrowd needs send(robotId, axes, telemetry) and configFor(robotId)');
     const robots = new Map();   // robotId → { people: Map(who → input), timer, busy, telemetry }
     // robotId → { until, role }: when the crowd waits to, and for whom. Its own map: the owner may drive before anyone
@@ -83,6 +88,19 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
 
     function stopTimer(r) { if (r.timer) { clearTimer(r.timer); r.timer = null; } }
 
+    /** One beat: a mix when one is due, else the last drive again (nothing when the crowd is idle or paused). */
+    async function beat(robotId) {
+        const r = robots.get(robotId);
+        if (!r || r.busy) return;
+        if (!holdMs || holdMs >= intervalMs || now() - (r.mixedAt || 0) >= intervalMs - holdMs / 2) { await tick(robotId); return; }
+        const held = pauses.get(robotId);
+        if (!r.last || (held && now() < held.until)) return;
+        r.busy = true;
+        try { await send(robotId, r.last, null); } catch (err) {
+            if (log && log.warn) log.warn(`[crowd] ${robotId}: ${err && err.message}`);
+        } finally { r.busy = false; }
+    }
+
     async function tick(robotId) {
         const r = robots.get(robotId);
         if (!r || r.busy) return;
@@ -90,6 +108,8 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
         try {
             const cfg = configOf(await configFor(robotId));
             const t = now();
+            r.mixedAt = t;
+            r.last = null;
             // Inputs past four windows are gone; with none left the ticker stops (and the robot with its deadline).
             for (const [who, input] of r.people) if (t - input.at > cfg.windowMs * 4) r.people.delete(who);
             if (!r.people.size) { stopTimer(r); robots.delete(robotId); return; }
@@ -109,7 +129,7 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
             if (onTick && r.telemetry) {
                 try { onTick(robotId, { people: r.telemetry.people, pull: r.telemetry.pull, style: r.telemetry.style, override: paused ? { role: held.role } : null, paused }); } catch { /* a listener never stops the crowd */ }
             }
-            if (!paused && out.axes) await send(robotId, out.axes, out.telemetry);
+            if (!paused && out.axes) { await send(robotId, out.axes, out.telemetry); r.last = out.axes; }
         } catch (err) {
             if (log && log.warn) log.warn(`[crowd] ${robotId}: ${err && err.message}`);
         } finally {
@@ -129,7 +149,7 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
         record(robotId, { who, role, axes: clean, at });
         if (!r.timer) {
             // The first input of a quiet crowd moves the robot now, not a tick later; the ticker carries on from there.
-            r.timer = setTimer(() => { tick(robotId); }, intervalMs);
+            r.timer = setTimer(() => { beat(robotId); }, holdMs && holdMs < intervalMs ? holdMs : intervalMs);
             if (r.timer && r.timer.unref) r.timer.unref();
             setImmediate(() => { tick(robotId); });
         }
@@ -180,4 +200,4 @@ function createCrowd({ send, configFor, onTick = null, now = () => Date.now(), s
     return { input, pause, forget, stop, tick, people, kick, isKicked, recording, telemetry: (robotId) => (robots.get(robotId) || {}).telemetry || null, size: (robotId) => ((robots.get(robotId) || {}).people || new Map()).size };
 }
 
-module.exports = { createCrowd, cleanAxes, TICK_MS, PAUSE_MS, MAX_PEOPLE };
+module.exports = { createCrowd, cleanAxes, TICK_MS, HOLD_MS, PAUSE_MS, MAX_PEOPLE };
