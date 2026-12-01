@@ -698,8 +698,10 @@ html.embed-page[data-bot-view="panel"] .hint { display: block; }
 .bot-slider input:disabled { opacity: 0.55; }
 
 /* A watcher's Drive: where it goes once they have the controls; and the page's answer under it. */
+/* Beside the way to the full panel (.bot-more, 44 px at the top right), never under it (12-01, Maticus: on a desktop-tall
+   frame the round ••• sat on top of Drive; only short frames moved it aside). */
 .bot-drive {
-  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + 44px + 8px + env(safe-area-inset-right));
   height: 44px; min-height: 44px; padding: 0 14px 0 12px; gap: 6px; border-radius: 22px; font-size: 13px; font-weight: 700;
   background: var(--fill-accent); border-color: color-mix(in srgb, var(--fill-accent) 70%, #fff); color: var(--on-fill-accent);
 }
