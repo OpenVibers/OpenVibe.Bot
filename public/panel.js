@@ -832,8 +832,21 @@
                 input.addEventListener('input', () => { at[axis] = goal[axis] = toUnit(axis, input.value); lastSent[axis] = toValue(axis, at[axis]); paint(); });
             }
         }
+        // Where the camera points, from Bot (`look` in joined and its own frame; the owner, 12-01: one viewer's pad showed
+        // the centre while the camera pointed elsewhere, and their first drag swung it across at full speed). The pad
+        // takes it whenever nobody is moving it here; while this pad is held or gliding, what it sends is the newest word.
+        // An axis Bot has no value for is at the centre (the driver centres the head when it connects).
+        const sync = (look) => {
+            if (!look || typeof look !== 'object' || pointer != null || glide) return;
+            for (const axis of ['x', 'y']) {
+                const v = Number(look[names[axis]]);
+                at[axis] = goal[axis] = Math.max(-1, Math.min(1, toUnit(axis, Number.isFinite(v) ? v : 0)));
+                lastSent[axis] = toValue(axis, at[axis]);
+            }
+            paint();
+        };
         paint();
-        lookPads.push({ el, enabled, step: (axis, sign) => moveTo(goal.x + (axis === 'x' ? sign * LOOK_MAX_STEP : 0), goal.y + (axis === 'y' ? sign * LOOK_MAX_STEP : 0)) });
+        lookPads.push({ el, enabled, sync, step: (axis, sign) => moveTo(goal.x + (axis === 'x' ? sign * LOOK_MAX_STEP : 0), goal.y + (axis === 'y' ? sign * LOOK_MAX_STEP : 0)) });
     }
     const look = { down: new Set(), timer: null };
     function lookStop() { if (look.timer) { clearInterval(look.timer); look.timer = null; } }
@@ -2089,11 +2102,14 @@
             notice('');
             enableControls();
             paint(m.state);
+            for (const pad of lookPads) pad.sync(m.look);
             if (m.operators) paintOperators(m.operators);
             paintTurn(m.state && m.state.queue);
         } else if (m.type === 'robot_state') {
             paint(m.state);
             paintTurn(m.state && m.state.queue);
+        } else if (m.type === 'look') {
+            for (const pad of lookPads) pad.sync(m.look);
         } else if (m.type === 'operators_state') {
             paintOperators(m.operators);
         } else if (m.type === 'operators_result') {
