@@ -1098,6 +1098,15 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
     return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
 }
 
+/**
+ * The channel owner's note when the robot their stream shows is offline (12-02: Maticus drove his new LOOI on
+ * openvibe.bot while his channel still showed "LOOI Android", offline since the day before, so every press under his
+ * stream was refused and nothing said why). panel.js shows it only to the robot's owner while the device is offline.
+ */
+function ownerOfflineNote(robot) {
+    return `<p class="notice owner-offline" data-owner-offline role="status" hidden>${esc(robot.name)} is offline. To show another of your robots here, open it on openvibe.bot and choose <b>Put the buttons under my OpenVibe.Live stream</b>. <a href="/robots" target="_blank" rel="noopener">Your robots</a></p>\n`;
+}
+
 function renderPanel({ noVideo = false, robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null, crowd = null }) {
     const embed = mode === 'embed';
     const botView = embed ? botViewOf(view) : 'panel';
@@ -1184,7 +1193,7 @@ ${embed && role === 'watcher' && !signedIn ? `<p class="embed-sign-in"><button t
 ${tryIt ? tryIntro() : ''}
 <p class="notice" data-device-fault role="status" hidden></p>
 <p class="notice" data-notice role="alert" hidden></p>
-<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
+${embed ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
 ${widgets.join('\n')}
 </div>
 ${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}

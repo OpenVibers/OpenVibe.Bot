@@ -29,7 +29,8 @@ const { renderPanel } = require('../server/web/render');
         const signedIn = renderPanel({ robot: robotRow, profile: SIM, role: 'watcher', allowed_commands: [], mode: 'embed', signedIn: true });
         assert.ok(!signedIn.includes('Open on openvibe.bot'));
         const owner = renderPanel({ robot: { ...robotRow, embed_public: true }, profile: SIM, role: 'owner', allowed_commands: ['drive', 'halt'], mode: 'embed' });
-        assert.ok(!owner.includes('data-estop') && !owner.includes('data-embed-form') && !owner.includes('<a '));
+        // The one link: the offline note's "Your robots", to a new tab (12-02).
+        assert.ok(!owner.includes('data-estop') && !owner.includes('data-embed-form') && !owner.replace(/<p class="notice owner-offline"[\s\S]*?<\/p>/, '').includes('<a '));
         const page = renderPanel({ robot: robotRow, profile: SIM, role: 'owner', allowed_commands: ['drive'] });
         assert.ok(page.includes('class="panel-page"') && page.includes('class="topbar"') && page.includes('data-embed-form'));
     });
@@ -44,6 +45,10 @@ const { renderPanel } = require('../server/web/render');
         assert.ok(page.includes('data-camera-screen'), 'openvibe.bot\'s own page keeps its camera');
         const overlay = renderPanel({ robot: robotRow, profile: mecanum, role: 'owner', allowed_commands: ['drive', 'actuator', 'halt'], mode: 'embed', view: 'overlay' });
         assert.ok(overlay.includes('data-axis="y"'), 'the two slide buttons over the video');
+        // 12-02: Maticus's channel still showed his old, offline robot; its owner is told which one, and how to switch.
+        assert.match(embedded, /data-owner-offline role="status" hidden>[^<]*is offline\. To show another of your robots here[\s\S]*Put the buttons under my OpenVibe\.Live stream[\s\S]*href="\/robots" target="_blank"/);
+        assert.ok(!page.includes('data-owner-offline'), 'only in a frame on someone\'s stream');
+        assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8'), /\[data-owner-offline\]'\)\) el\.hidden = !\(now === 'offline' && myRole === 'owner'\)/);
         assert.ok(overlay.includes('<div class="pad pad--slide" data-bot-hit>'), 'a hit area of their own: Live clips its frame to those (12-02)');
         assert.ok(!overlay.includes('data-stick-mode') && !embedded.includes('data-stick-mode'), 'no Turn/Slide toggle anywhere');
         const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8');
