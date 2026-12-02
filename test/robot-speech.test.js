@@ -60,6 +60,15 @@ const CLIP = Buffer.from('ID3\u0004\u0000a fake mp3 clip').toString('base64');
             assert.ok(!JSON.stringify(row).includes(CLIP), 'never the clip itself');
         });
 
+        await check('a Mod\'s skip in the channel\'s chat stops the clip on the robot', async () => {
+            const r = await t.call('POST', `/api/v1/robots/${robot.id}/speech`, { ...asLive(alex.subject), body: { skip: true } });
+            assert.strictEqual(r.status, 200, r.text);
+            const cmd = await dev.waitFor((m) => m.type === 'command' && m.kind === 'say' && m.value.skip === true);
+            assert.deepStrictEqual(cmd.value, { text: 'skip', skip: true });
+            dev.send({ type: 'ack', id: cmd.id });
+            assert.strictEqual((await t.call('POST', `/api/v1/robots/${robot.id}/speech`, { ...asLive(bob.subject), body: { skip: true } })).status, 403, 'not another channel');
+        });
+
         await check('only a service, for the robot\'s owner or a Mod', async () => {
             const body = { text: 'x', audio_b64: CLIP, mime: 'audio/mpeg' };
             assert.strictEqual((await t.call('POST', `/api/v1/robots/${robot.id}/speech`, { user: alex, body })).status, 403, 'a person\'s own token');

@@ -1305,20 +1305,21 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
      * owner's). It goes to the driving device as a `say` with the audio, only when that device declares a speaker
      * (OpenVibe Link's adeept_adr036 0.5.0: say.audio, the clip types it plays); the robot plays the clips in order.
      * Not motion and no one's turn: it is the channel's, like the handoff halt, and is audited with its size only.
+     * `skip` (a Mod's /skiptts or /cleartts in the channel's chat) stops the clip playing there and drops the rest.
      * → { result: 'sent' } or { result: 'refused', code, reason }
      */
-    function speak(robotId, subject, { id, text, audio_b64: audio, mime, from }) {
+    function speak(robotId, subject, { id, text, audio_b64: audio, mime, from, skip = false }) {
         const device = deviceForRobot(robotId);
         if (!device || !device.online) return { result: 'refused', code: 'bot.device_offline', reason: 'the robot is offline' };
         const say = speechOf(device.status && device.status.capabilities);
         if (!say) return { result: 'refused', code: 'bot.no_speaker', reason: 'the robot has no speaker' };
-        if (!say.audio.includes(mime)) return { result: 'refused', code: 'bot.invalid_input', reason: `the robot plays ${say.audio.join(', ')}` };
+        if (!skip && !say.audio.includes(mime)) return { result: 'refused', code: 'bot.invalid_input', reason: `the robot plays ${say.audio.join(', ')}` };
         const cmdId = prefixedId('cmd', now());
-        const value = { text, audio_b64: audio, mime };
+        const value = skip ? { text: 'skip', skip: true } : { text, audio_b64: audio, mime };
         if (!send(device.ws, { v: 1, type: 'command', seq: nextSeq(device), ts: now(), id: cmdId, ref: id, kind: 'say', value, deadline_ms: now() + SPEECH_DEADLINE_MS, operator: { subject: null, role: 'system' }, robot_id: robotId })) {
             return { result: 'refused', code: 'bot.device_offline', reason: 'the robot is offline' };
         }
-        const p = { id: cmdId, opId: cmdId, key: `system|${cmdId}`, deviceId: device.device.id, conn: SYSTEM_CONN, robotId, subject, operatorKind: 'system', role: null, kind: 'say', value: { speech: true, kb: Math.ceil(audio.length * 3 / 4 / 1024), ...(from ? { from } : {}) }, at: now(), timer: null };
+        const p = { id: cmdId, opId: cmdId, key: `system|${cmdId}`, deviceId: device.device.id, conn: SYSTEM_CONN, robotId, subject, operatorKind: 'system', role: null, kind: 'say', value: skip ? { speech: true, skip: true } : { speech: true, kb: Math.ceil(audio.length * 3 / 4 / 1024), ...(from ? { from } : {}) }, at: now(), timer: null };
         pendingCmds.set(cmdId, p);
         p.timer = setTimeout(() => expireCommand(cmdId), SPEECH_DEADLINE_MS + 1500);
         if (p.timer.unref) p.timer.unref();
