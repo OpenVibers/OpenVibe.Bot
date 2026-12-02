@@ -250,6 +250,47 @@ function speechOf(capabilities) {
     return null;
 }
 
+/**
+ * One robot action in a few words for the play-by-play (12-02, Maticus: "a little running play by play of robot actions
+ * at the top that the operator can see or the owner can see"): "forward", "turns left", "looks up", "lights off" …
+ */
+function describeAction(kind, value) {
+    const v = value && typeof value === 'object' ? value : {};
+    const n = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+    const dz = 0.15;
+    if (kind === 'drive') {
+        const fwd = n(v.throttle) || n(v.x);
+        const turn = n(v.steer) || -n(v.rotation);
+        const slide = n(v.y);
+        const parts = [];
+        if (fwd > dz) parts.push('forward'); else if (fwd < -dz) parts.push('back');
+        if (turn > dz) parts.push('turns right'); else if (turn < -dz) parts.push('turns left');
+        if (slide > dz) parts.push('slides left'); else if (slide < -dz) parts.push('slides right');
+        return parts.length ? parts.join(' + ') : 'stops';
+    }
+    if (kind === 'actuator' || kind === 'ptz') {
+        const name = String(v.name || '');
+        const val = v.value;
+        if (kind === 'ptz' || name === 'pan' || name === 'tilt' || name === 'head') {
+            const pan = kind === 'ptz' ? n(v.pan) : name === 'pan' ? n(val) : 0;
+            const tilt = kind === 'ptz' ? n(v.tilt) : name === 'tilt' || name === 'head' ? n(val) : 0;
+            if (Math.abs(pan) >= Math.abs(tilt)) return Math.abs(pan) < 0.05 ? 'looks ahead' : pan > 0 ? 'looks right' : 'looks left';
+            return tilt > 0 ? 'looks up' : 'looks down';
+        }
+        if (name === 'lights' || name === 'lift') return name === 'lights' ? (val ? 'lights on' : 'lights off') : (n(val) > 0 ? 'lift up' : 'lift down');
+        if (name === 'buzzer' || name === 'horn' || name === 'chime') return 'honks';
+        return name ? `moves ${name.slice(0, 24)}` : 'moves a part';
+    }
+    if (kind === 'headlight') return v.on ? 'headlight on' : 'headlight off';
+    if (kind === 'say') return v.skip ? 'skips the speech' : 'speaks';
+    if (kind === 'button') return `presses ${String(v.name || 'a button').slice(0, 24)}${v.state === 'up' ? ' (up)' : ''}`;
+    if (kind === 'setting') return `sets ${String(v.name || 'a setting').slice(0, 24)}`;
+    if (kind === 'display') return 'shows on the screen';
+    if (kind === 'point') return 'taps the picture';
+    if (kind === 'halt') return 'stops everything';
+    return String(kind || 'acts').slice(0, 24);
+}
+
 function wireOperator(profile, subject, role) {
     const map = profile && profile.mapping && profile.mapping.wire_roles;
     const to = map && Object.prototype.hasOwnProperty.call(map, role) ? map[role] : null;
@@ -1146,6 +1187,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'command': return onOperatorCommand(conn, msg);
             case 'operators': return onOperatorsAction(conn, msg);
             case 'give_back': return onGiveBack(conn);
+            case 'moderate': return onModerate(conn, msg);
             default: return sendError(conn, 'bot.unknown_message', `unknown type ${msg.type}`);
         }
     }
@@ -1178,6 +1220,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             look: lookOf(robotId),
             ...(next ? { ticket: next.ticket } : {}),
         });
+        if (PBP_ROLES.has(role)) sendFrame(conn, 'play_by_play', playByPlayFrame(robotId));
     }
 
     async function onOperatorCommand(conn, msg) {
@@ -1189,6 +1232,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             if (msg.kind === 'actuator') return sendFrame(conn, 'command_result', await crowdLook(conn.robotId, { ...msg, id: cid }));
             if (msg.kind !== 'drive') return sendFrame(conn, 'command_result', { id: cid, result: 'refused', code: 'bot.crowd_drive_only', reason: 'in a crowd you steer and look around; the owner, Mods and Operators do the rest' });
             const r = crowd.input(conn.robotId, { who: conn.subject, axes: msg.value });
+            if (r.accepted) noteAction(conn.robotId, { subject: conn.subject, name: nameOf(conn), role: 'crowd', kind: 'drive', value: msg.value });
             return sendFrame(conn, 'command_result', r.accepted ? { id: cid, result: 'mixed', steering: r.steering } : { id: cid, result: 'refused', code: r.code, reason: r.reason });
         }
         // The owner, a Mod or an Operator driving a crowd robot directly: the crowd waits a second (no-op elsewhere).
@@ -1252,6 +1296,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // The Operators card's activity is Bot's own stamp: the subject, the channel and when. A lights command is
         // non-motion and is shown as such. This is display truth; the gate above is what admitted the command.
         noteOperatorActivity(robotId, conn.subject, decision.kind);
+        noteAction(robotId, { subject: conn.subject, name: nameOf(conn), role: decision.role, kind: decision.kind, value: decision.value });
         queueOperatorsState(robotId);
         // A headlight is not motion: its short deadline must not renew a drive/head movement lease.
         if (decision.deadlineMs != null && decision.kind !== 'headlight') movementLeaseUntil.set(robotId, Math.max(movementLeaseUntil.get(robotId) || 0, decision.deadlineMs));
@@ -1316,6 +1361,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (!skip && !say.audio.includes(mime)) return { result: 'refused', code: 'bot.invalid_input', reason: `the robot plays ${say.audio.join(', ')}` };
         const cmdId = prefixedId('cmd', now());
         const value = skip ? { text: 'skip', skip: true } : { text, audio_b64: audio, mime };
+        noteAction(robotId, { subject: null, name: skip ? 'Chat' : from ? `${from} (chat TTS)` : 'Chat TTS', role: 'chat', kind: 'say', value });
         if (!send(device.ws, { v: 1, type: 'command', seq: nextSeq(device), ts: now(), id: cmdId, ref: id, kind: 'say', value, deadline_ms: now() + SPEECH_DEADLINE_MS, operator: { subject: null, role: 'system' }, robot_id: robotId })) {
             return { result: 'refused', code: 'bot.device_offline', reason: 'the robot is offline' };
         }
@@ -1593,6 +1639,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             // A guest is a random id for this socket's life, never an address or anything that names them.
             if (!conn.guestId) conn.guestId = `guest:${prefixedId('g', now()).slice(-12)}`;
             const r = crowd.input(conn.robotId, { who: conn.guestId, axes: msg.value });
+            if (r.accepted) noteAction(conn.robotId, { subject: conn.guestId, name: 'A guest', role: 'crowd', kind: 'drive', value: msg.value });
             return sendFrame(conn, 'command_result', r.accepted ? { id: cid, result: 'mixed', steering: r.steering } : { id: cid, result: 'refused', code: r.code, reason: r.reason });
         }
         return sendError(conn, 'bot.read_only', 'this socket only watches; sign in on openvibe.bot to control');
@@ -1876,6 +1923,69 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             for (const sub of [...subs]) if (!sub.watcher) sendFrame(sub, 'operators_state', { operators: state });
         }).catch((e) => log.warn(`[Bot] operators for ${robotId}: ${e.message}`));
     }
+    // ── The play-by-play (12-02, Maticus): who did what on the robot, newest first, for the owner, Mods and
+    // Operators at the top of the panel. A repeat of the same thing by the same person within 2.5 s is one line with a
+    // count (a held stick sends eight a second). In memory, the last 30 a robot; the audit keeps the record.
+    const PBP_MAX = 30;
+    const playByPlay = new Map();   // robot_id → [{ id, at, subject, name, role, what, count }]
+    const pbpTimer = new Map();
+    let pbpSeq = 0;
+    const PBP_ROLES = new Set(['owner', 'mod', 'operator']);
+    function nameOf(conn) {
+        const p = conn && conn.principal;
+        if (p && (p.name || p.username)) return String(p.name || p.username).slice(0, 40);
+        if (p && p.kind === 'guest') return 'A guest';
+        if (conn && conn.guestId) return 'A guest';
+        return null;
+    }
+    function noteAction(robotId, { subject, name, role, kind, value, what }) {
+        if (!robotId) return;
+        const words = what || describeAction(kind, value);
+        let list = playByPlay.get(robotId);
+        if (!list) { list = []; playByPlay.set(robotId, list); }
+        const t = now();
+        const last = list[0];
+        if (last && last.subject === subject && last.what === words && t - Date.parse(last.at) < 2500) {
+            last.at = iso(t); last.count += 1;
+        } else {
+            list.unshift({ id: ++pbpSeq, at: iso(t), subject: subject || null, name: name || null, role: role || null, what: words, count: 1 });
+            if (list.length > PBP_MAX) list.length = PBP_MAX;
+        }
+        queuePlayByPlay(robotId);
+    }
+    function playByPlayFrame(robotId) {
+        return { entries: playByPlay.get(robotId) || [], timeouts: domain.moderation ? domain.moderation.list(robotId) : {}, now: iso(now()) };
+    }
+    function sendPlayByPlay(robotId) {
+        pbpTimer.delete(robotId);
+        const subs = subsByRobot.get(robotId);
+        if (!subs || !subs.size) return;
+        const frame = playByPlayFrame(robotId);
+        for (const sub of [...subs]) if (!sub.watcher && PBP_ROLES.has(sub.role)) sendFrame(sub, 'play_by_play', frame);
+    }
+    /** At most four a second. */
+    function queuePlayByPlay(robotId) {
+        if (pbpTimer.has(robotId)) return;
+        const t = setTimeout(() => sendPlayByPlay(robotId), 250);
+        if (t.unref) t.unref();
+        pbpTimer.set(robotId, t);
+    }
+    /** `moderate`: the owner or a Mod times a person out (minutes 1, 10 or 60; 0 ends it) from the play-by-play. */
+    async function onModerate(conn, msg) {
+        if (!conn.robotId) return sendError(conn, 'bot.not_joined', 'join a robot first');
+        const reply = (ok, fields = {}) => sendFrame(conn, 'moderate_result', { id: msg.id != null ? String(msg.id).slice(0, 64) : null, ok, ...fields });
+        try {
+            const r = await domain.moderation.timeOut({ robotId: conn.robotId, actorSubject: conn.subject, subject: msg.subject, minutes: msg.minutes });
+            if (r.until && r.crowd) crowd.kick(conn.robotId, r.subject, r.minutes * 60000);
+            const target = [...(playByPlay.get(conn.robotId) || [])].find((e) => e.subject === r.subject);
+            noteAction(conn.robotId, { subject: conn.subject, name: nameOf(conn), role: conn.role, what: r.until ? `timed out ${target && target.name ? target.name : 'someone'} for ${r.minutes} min` : `ended the time-out of ${target && target.name ? target.name : 'someone'}` });
+            broadcast(conn.robotId);
+            return reply(true, r);
+        } catch (e) {
+            return reply(false, { code: e.code || 'bot.forbidden', reason: e.detail || e.message });
+        }
+    }
+
     /** Activity is broadcast at most twice a second; a real authority change forces one at once. */
     function queueOperatorsState(robotId, force = false) {
         if (force) {
@@ -2096,4 +2206,4 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     };
 }
 
-module.exports = { createRealtime, ACCESS_COOKIE };
+module.exports = { createRealtime, ACCESS_COOKIE, describeAction };
