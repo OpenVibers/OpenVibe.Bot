@@ -162,26 +162,13 @@ function driveStick(stick, enabled, attrs = '') {
         + '<span class="stick-ring"></span><span class="stick-cross"></span><svg class="stick-dirs" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><path d="M50 5l6 7H44zM95 50l-7 6V44zM50 95l-6-7h12zM5 50l7-6v12z"/></svg>'
         + '<span class="stick-knob" data-knob></span></div>';
 }
-/**
- * A robot that both turns and strafes: the stick's left and right turn it, and this button switches them to sliding
- * sideways and back (the owner, 2026-11-30: the mecanum "doesn't have the ability to turn as is").
- */
-function stickModeButton(stick, enabled) {
-    // 12-01, the owner: "I was toggling between turn … mode … clunky and confusing and needs to be better button
-    // oriented". The stick's left and right always turn; the robot slides with its own two buttons (slideButtons).
-    return '';
-    // eslint-disable-next-line no-unreachable
-    if (!stick || !stick.slide) return '';
-    return `<button type="button" class="stick-mode" data-stick-mode="turn" aria-pressed="false" title="Left and right turn. Tap to slide sideways instead."${disabledUnless(enabled)}>`
-        + `<span class="stick-mode-turn">${icon('ccw')}<span>Turn</span></span><span class="stick-mode-slide">${icon('slide')}<span>Slide</span></span></button>`;
-}
 function drivePad(axes, enabled, attrs = {}, flatten = false) {
     const stick = stickOf(axes);
     const onStick = new Set(stick ? [stick.x, stick.y] : []);
     const rest = Object.fromEntries(Object.entries(axes).filter(([a]) => !onStick.has(a)));
     const joystick = stick ? driveStick(stick, enabled, `data-ov-part="stick" ${attrs.stick || ''}`) : '';
     const pad = Object.keys(rest).length ? `<div class="pad" data-ov-part="pad" ${attrs.pad || ''}>${axisButtons(rest, enabled)}</div>` : '';
-    return `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}"${flatten ? ' data-ov-flatten="true"' : ''}>${joystick}${stickModeButton(stick, enabled)}${pad}</div>`;
+    return `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}"${flatten ? ' data-ov-flatten="true"' : ''}>${joystick}${pad}</div>`;
 }
 
 /** An actuator's name as a label: backpack_lights → Backpack lights. */
