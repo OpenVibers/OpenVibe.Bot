@@ -502,7 +502,7 @@
     const DRIVE_MAP = drivePad && drivePad.dataset.driveMap ? JSON.parse(drivePad.dataset.driveMap) : {};
     const FLIP = new Set(STICK.flip || []);   // axes whose + is to the left: the stick's right sends their low end
     // The stick's left and right: turning, or sliding sideways while the Turn/Slide button says Slide.
-    let stickX = STICK.x || null;
+    const stickX = STICK.x || null;
     /** A unit value on an axis → the axis's range (negative to its low end, positive to its high end). */
     const scale = (axis, u) => { const r = driveAxes[axis]; return r ? round(u >= 0 ? u * r[1] : -u * r[0]) : 0; };
     /** A stick position (x right, y up, both -1…1) past a radial deadzone → the drive value for the stick's axes. */
@@ -558,26 +558,8 @@
         stickEl.addEventListener('contextmenu', (e) => e.preventDefault());
         sticks.push({ release });
     }
-    // The Turn/Slide button beside the stick (a robot that both turns and strafes): which one left and right do. It is
-    // remembered for this robot on this device. Switching while the stick is held carries on with the new meaning.
-    const modeButtons = $$('[data-stick-mode]');
-    const MODE_KEY = `ov-bot-stick-mode:${ROBOT_ID}`;
-    function setStickMode(slide, remember = true) {
-        if (!STICK.slide || !STICK.x) return;
-        stickX = slide ? STICK.slide : STICK.x;
-        for (const b of modeButtons) {
-            b.dataset.stickMode = slide ? 'slide' : 'turn';
-            b.setAttribute('aria-pressed', String(slide));
-            b.title = slide ? 'Left and right slide sideways. Tap to turn instead.' : 'Left and right turn. Tap to slide sideways instead.';
-        }
-        if (stickEl) stickEl.setAttribute('aria-label', `Joystick: forward and back, and ${slide ? 'slide sideways' : 'turn'}. Drag and hold to drive.`);
-        if (remember) { try { localStorage.setItem(MODE_KEY, slide ? 'slide' : 'turn'); } catch { /* not kept */ } }
-        const held = holds.get(DRIVE);
-        if (held && held.src.has('stick')) holdRelease(DRIVE, 'stick');
-    }
-    for (const b of modeButtons) b.addEventListener('click', () => setStickMode(stickX === STICK.x));
     // 12-01: no Turn/Slide toggle any more (the stick turns, two buttons slide); a remembered "slide" is forgotten.
-    try { localStorage.removeItem(MODE_KEY); } catch { /* not kept */ }
+    try { localStorage.removeItem(`ov-bot-stick-mode:${ROBOT_ID}`); } catch { /* not kept */ }
 
     // ── A robot made of buttons drives too (Maticus, 2026-10-27: "WASD keyboard AND game controller … that cool virtual
     // joystick from the sim") ──────────────────────────────────────────────────────────────────────────────────

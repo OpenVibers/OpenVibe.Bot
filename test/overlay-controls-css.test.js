@@ -48,3 +48,14 @@ console.log('overlay controls css: all checks passed');
     const rule = /\n\.bot-drive \{[^}]*\}/.exec(cssAll);
     if (!rule || !/right: calc\(16px \+ 44px \+ 8px \+ env\(safe-area-inset-right\)\)/.test(rule[0])) throw new Error('Drive must sit left of the 44 px ••• at the top right');
 }
+
+// 4. The owner, 2026-12-02: "the on video controls are all fucked up". The slide buttons over the stream sit beside the
+//    stick, out of its grid (as a second grid row they stretched it into an oval and pushed themselves off the frame),
+//    and a watcher sees one lock badge on it, not two (the frame's and the stick's inside it).
+{
+    const slide = rules.find((r) => r.sel === '.bot-stick .drive-pad > .pad--slide');
+    assert.ok(slide && /position:\s*absolute/.test(slide.body) && /left:\s*calc\(100% \+ 8px\)/.test(slide.body), 'the slide buttons sit beside the overlay stick');
+    const badge = rules.find((r) => /::after$/.test(r.sel) && r.sel.includes('[data-role="watcher"]') && r.sel.includes('.bot-stick'));
+    assert.ok(badge && badge.sel.includes(':not(.bot-stick .stick)'), 'one lock badge on the overlay stick');
+    assert.ok(!/stick-mode/.test(css), 'the Turn/Slide button is gone, and its rules with it');
+}
