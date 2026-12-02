@@ -1851,6 +1851,8 @@
         setOnline(now === 'online' ? 'online' : now === 'reconnecting' ? 'disconnected' : 'offline', now === 'online' ? 'Online' : now === 'reconnecting' ? 'Reconnecting…' : 'Device offline');
         paintBotPill(state);
         main.dataset.deviceOnline = String(!!state.online);
+        // The channel owner, on a stream whose robot is offline: which robot this is, and how to show another (12-02).
+        for (const el of $$('[data-owner-offline]')) el.hidden = !(now === 'offline' && myRole === 'owner');
         if (state.telemetry) lastTelemetryAt = performance.now();
         else if (!state.online) lastTelemetryAt = 0;
         paintAge();
