@@ -140,6 +140,25 @@ const { loadProfiles } = require('../server/profiles');
         assert.deepStrictEqual([back.maxSpeed, back.maxTurn], [0.5, 0.6], 'uncommissioned: the defaults at once, whatever is stored');
     });
 
+    await check('a raised limit stays as it is when its owner changes who drives or the crowd (12-02, Maticus: "only the owner may raise a robot\'s limits" on his own robot)', async () => {
+        const cookie = (user) => ({ Cookie: `ov_token=${t.network.signUser(user)}` });
+        const post = (p, user, form) => fetch(t.base + p, { method: 'POST', redirect: 'manual', body: new URLSearchParams(form).toString(),
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...(user ? cookie(user) : {}) } });
+        const carol = t.network.newUser('carol');   // her own form budget: the checks above spent alex's
+        const { robot } = await t.robot(carol, { profile_id: 'looi' });
+        await commission(robot.id, { confirm: true }, carol);
+        assert.strictEqual((await t.call('PATCH', `/api/v1/robots/${robot.id}`, { user: carol, body: { limits: { max_speed: 0.9, max_turn: 0.9 } } })).status, 200);
+        const r = await post(`/robots/${robot.id}/access`, carol, { access_policy: 'everyone' });
+        assert.strictEqual(r.status, 303, 'who drives is saved, with no error page');
+        const row = await t.domain.robots.get(robot.id);
+        const lim = typeof row.limits === 'string' ? JSON.parse(row.limits) : row.limits;
+        assert.deepStrictEqual([row.access_policy, lim.max_speed, lim.max_turn, lim.guest_turns], ['queue', 0.9, 0.9, true]);
+        // A change that carries the stored values (the crowd's own settings) needs no person; raising them still does.
+        await t.domain.robots.update(robot.id, { limits: { ...lim, crowd: { style: 'last' } } });
+        await assert.rejects(t.domain.robots.update(robot.id, { limits: { ...lim, max_speed: 1 } }), /only the owner may raise/);
+        assert.strictEqual((await post(`/robots/${robot.id}/access`, bob, { access_policy: 'everyone' })).status, 403, 'still only the owner chooses who drives');
+    });
+
     await t.close();
     done();
 })();

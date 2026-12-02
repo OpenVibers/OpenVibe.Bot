@@ -355,12 +355,17 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         if (access_policy !== undefined) { if (!POLICIES.includes(access_policy)) fail(422, 'bot.invalid_policy', 'bad access_policy'); args.push(access_policy); sets.push(`access_policy = $${args.length}`); }
         if (limits !== undefined) {
             // Raising a drive limit above the profile default is the owner's own act, never an operator's, an
-            // agent's or an app token's — commissioning is only the first half. Lower values stay settable.
+            // agent's or an app token's — commissioning is only the first half. Lower values stay settable, and so does a
+            // value the owner already raised: the other settings kept in limits (who drives, the crowd, turns) carry it
+            // through unchanged (12-02, Maticus, on his own LOOI: choosing who drives answered "only the owner may raise a
+            // robot's limits above the profile default").
             const robot = await getRobot(id);
             const row = robot ? await getProfile(db, robot.profile_id, robot.profile_version) : null;
             const pl = (row && row.profile && row.profile.limits) || {};
-            const aboveDefault = (limits.max_speed != null && Number(limits.max_speed) > (pl.max_speed != null ? pl.max_speed : 1))
-                || (limits.max_turn != null && Number(limits.max_turn) > (pl.max_turn != null ? pl.max_turn : 1));
+            const stored = robot ? (typeof robot.limits === 'string' ? JSON.parse(robot.limits || '{}') : (robot.limits || {})) : {};
+            const floor = (k) => Math.max(pl[k] != null ? pl[k] : 1, Number.isFinite(Number(stored[k])) ? Number(stored[k]) : 0);
+            const raises = (k) => limits[k] != null && Number(limits[k]) > floor(k);
+            const aboveDefault = raises('max_speed') || raises('max_turn');
             if (aboveDefault && (!actor || actor.kind !== 'user' || actor.subject !== robot.owner_subject)) {
                 fail(403, 'bot.forbidden', 'only the owner may raise a robot\'s limits above the profile default');
             }

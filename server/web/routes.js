@@ -906,7 +906,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         if (choice === 'everyone' || choice === 'queue') change.limits.guest_turns = choice === 'everyone';
         if (choice === 'crowd-everyone') change.limits.crowd = { ...(stored.crowd || {}), style: (stored.crowd && stored.crowd.style) || 'last' };
         if ((choice === 'everyone' || choice === 'crowd-everyone') && !robot.embed_public) await domain.robots.setEmbedPublic(robot.id, true);
-        await domain.robots.update(robot.id, change);
+        await domain.robots.update(robot.id, change, { subject: me.subject, kind: 'user' });
         // Watchers hear what they may send now (a guest's stick comes alive, or goes quiet).
         if (hub && hub.crowdGuests) hub.crowdGuests(robot.id, choice === 'crowd-everyone');
         if (hub) hub.broadcast(robot.id);
