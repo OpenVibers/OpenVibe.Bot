@@ -247,9 +247,10 @@ const isSim = (profile) => !!(profile && profile.mapping && profile.mapping.driv
 
 /** The panel's scripts: the client, plus the shared arena and its camera for a simulated robot (and /try's local rover). */
 function panelScripts(profile, local = false, embed = false) {
+    // controllers.js before panel.js: the gamepad loop reads each controller through its setup (12-01).
     const frame = embed ? ['/panel/embed-frame.js'] : [];
-    if (!isSim(profile)) return [...frame, '/panel/panel.js'];
-    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/panel.js', '/panel/sim-view.js'];
+    if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/panel.js'];
+    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/panel.js', '/panel/sim-view.js'];
 }
 
 function camerasOf(profile = {}) {
@@ -1563,4 +1564,17 @@ function renderFirstRunPage({ rows = [] }) {
     return page('First run', body, { description: 'The guided first run of OpenVibe Link, measured step by step.', canonical: '/admin/first-run' });
 }
 
-module.exports = { renderMixerFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+/**
+ * The Controllers view (?mode=controllers on the embed; 12-01, the owner: "a tab for setting up controllers … modular …
+ * flight sticks, or all other devices"): public/controllers.js draws it in #ov-controllers from the browser's own
+ * gamepads. Nothing on it reaches the robot; the panel reads what it saves.
+ */
+function renderControllersPage({ robot, parentOrigins = [] }) {
+    const body = `<main id="panel" class="ctl-page" data-robot-id="${esc(robot.id)}"${parentOrigins.length ? ` data-parent-origins="${data(parentOrigins)}"` : ''}>
+<header class="ctl-top"><h1>${icon('gamepad')}<span>Controllers</span></h1></header>
+<div id="ov-controllers" class="ctl-root"><noscript>Setting up a controller needs JavaScript.</noscript></div>
+</main>`;
+    return page(`Controllers: ${robot.name}`, body, { scripts: ['/panel/embed-frame.js', '/panel/controllers.js'], bodyClass: 'embed-page ctl-body-page', htmlClass: 'embed-page', robots: 'noindex, nofollow' });
+}
+
+module.exports = { renderControllersPage, renderMixerFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
