@@ -44,6 +44,7 @@ const { renderPanel } = require('../server/web/render');
         assert.ok(page.includes('data-camera-screen'), 'openvibe.bot\'s own page keeps its camera');
         const overlay = renderPanel({ robot: robotRow, profile: mecanum, role: 'owner', allowed_commands: ['drive', 'actuator', 'halt'], mode: 'embed', view: 'overlay' });
         assert.ok(overlay.includes('data-axis="y"'), 'the two slide buttons over the video');
+        assert.ok(overlay.includes('<div class="pad pad--slide" data-bot-hit>'), 'a hit area of their own: Live clips its frame to those (12-02)');
         assert.ok(!overlay.includes('data-stick-mode') && !embedded.includes('data-stick-mode'), 'no Turn/Slide toggle anywhere');
         const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8');
         assert.match(client, /m\.role === 'watcher' && !silentAsked && !ticket\)[\s\S]{0,300}ov-bot-ticket-request', robot_id: ROBOT_ID, silent: true/);

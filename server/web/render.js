@@ -994,8 +994,9 @@ function overlayStickMarkup(profile, allowed) {
             const stick = stickOf(axes);
             if (!stick) continue;
             // Over the video too: a robot that slides has its two slide buttons beside the stick (12-01: "everything is
-            // not available" on the video).
-            const slide = stick.slide && axes[stick.slide] ? `<div class="pad pad--slide">${axisButtons({ [stick.slide]: axes[stick.slide] }, enabled)}</div>` : '';
+            // not available" on the video). They are a hit area of their own: Live clips its frame to those, and the
+            // column beside the stick was cut away on the channel page (12-02).
+            const slide = stick.slide && axes[stick.slide] ? `<div class="pad pad--slide" data-bot-hit>${axisButtons({ [stick.slide]: axes[stick.slide] }, enabled)}</div>` : '';
             return `<section class="widget widget-drive bot-widget" data-widget="drive" data-command="${data(w.command)}">`
                 + `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}">${driveStick(stick, enabled)}${slide}</div></section>`;
         }
