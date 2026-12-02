@@ -62,6 +62,10 @@ const PATHS = {
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
     external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    // The full panel under the video (12-02, the owner: the ••• "should be like an arrow or something to represent it
+    // switches to panel mode"): a window, its lower panel, an arrow down into it.
+    panel: '<rect x="3" y="3.5" width="18" height="17" rx="2.5"/><path d="M3 14.5h18"/><path d="M12 6.5v4.5M9.6 8.7 12 11l2.4-2.3"/>',
+    bulb: '<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.7 10.7c.7.6 1.2 1.4 1.2 2.3v.5h5V16c0-.9.5-1.7 1.2-2.3A6 6 0 0 0 12 3z"/>',
 };
 const icon = (name, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${PATHS[name] || ''}</svg>`;
 // The network's one glyph registry (openvibe-shared/glyphs): a Font Awesome name or a glyph name, drawn in the
@@ -185,11 +189,14 @@ const headlightAction = (profile) => profileActions(profile).includes('headlight
  */
 function headlightControl(hidden = false) {
     return `<div class="control headlight" data-headlight${hidden ? ' hidden' : ''}>`
-        + `<button type="button" class="headlight-toggle" data-headlight-toggle aria-expanded="false">${icon('sun')}<span class="control-name">Headlights</span> <span class="headlight-state" data-headlight-state>Unknown</span></button>`
+        + `<button type="button" class="headlight-toggle" data-headlight-toggle aria-expanded="false" title="Headlights">${icon('bulb')}<span class="control-name">Headlights</span> <span class="headlight-state" data-headlight-state>Unknown</span></button>`
         + `<span class="headlight-unconfirmed" data-headlight-unconfirmed>Not confirmed on the robot</span>`
         + `<span class="headlight-choices" data-headlight-choices hidden><button type="button" data-headlight-on>Turn on</button> <button type="button" data-headlight-off>Turn off</button></span>`
         + `</div><p class="headlight-note" data-headlight-note role="alert" hidden></p>`;
 }
+
+/** The colours RGB lights offer: [hex, name]. panel.css paints each swatch by its data-color. */
+const LIGHT_COLOURS = [['#ffffff', 'White'], ['#ffb02e', 'Warm'], ['#ff3b30', 'Red'], ['#30d158', 'Green'], ['#0a84ff', 'Blue'], ['#bf5af2', 'Purple']];
 
 /** One control per actuator the widget drives, by the actuator's declared type. */
 /**
@@ -219,8 +226,10 @@ function actuatorControl(name, a, enabled, profileId = '') {
             + `<button type="button" class="step" data-step-for="${esc(name)}" data-step="1" aria-label="${esc(`${label} up`)}"${off}>${icon('plus')}</button></div></div>`;
     }
     if (a.type === 'rgb') {
-        return `<div class="control colour"><label><span class="control-name">${esc(label)}</span> <input type="color" value="#ffffff" data-rgb="${esc(name)}"${off}></label>`
-            + ` <button type="button" class="quiet" data-rgb-off="${esc(name)}"${off}>Off</button></div>`;
+        // A few colours to tap (12-02, the owner: the panel showed the browser's own colour box, a white rectangle).
+        const swatches = LIGHT_COLOURS.map(([hex, nameOf]) => `<button type="button" class="swatch" data-rgb-set="${esc(name)}" data-color="${hex}" aria-pressed="false" aria-label="${esc(`${label}: ${nameOf}`)}" title="${esc(nameOf)}"${off}></button>`).join('');
+        return `<div class="control colour" role="group" aria-label="${esc(label)}"><span class="control-name">${esc(label)}</span>`
+            + `<span class="swatches">${swatches}<button type="button" class="swatch-off" data-rgb-off="${esc(name)}"${off}>Off</button></span></div>`;
     }
     if (a.type === 'tone') return `<button type="button" class="hold tone" data-tone="${esc(name)}"${off}>${icon('horn')}<span>${esc(label)}</span></button>`;
     return `<label class="control toggle"><input type="checkbox" data-bool="${esc(name)}"${off}> <span class="control-name">${esc(name)}</span></label>`;
@@ -1065,7 +1074,19 @@ const botPill = (robot, attrs = '') => `<span class="bot-pill bot-control" data-
 const botDrive = (canDrive, attrs = '') => (canDrive
     ? `<button type="button" class="bot-drive bot-control" data-drive data-drive-bar data-bot-hit data-ov-part="drive" ${attrs} title="Take the controls">${icon('gamepad')}<span>Drive</span></button>` : '');
 const botNotice = '<p class="bot-notice bot-control" data-notice data-bot-hit role="alert" hidden></p>';
-const botMore = (attrs = '') => `<button type="button" class="bot-more bot-control" data-bot-more data-bot-hit data-ov-part="more" ${attrs} aria-label="More controls" title="Open the full panel"><span aria-hidden="true">•••</span></button>`;
+const botMore = (attrs = '') => `<button type="button" class="bot-more bot-control" data-bot-more data-bot-hit data-ov-part="more" ${attrs} aria-label="Open the full panel under the video" title="Open the full panel under the video">${icon('panel')}<span class="bot-more-label">Panel</span></button>`;
+/**
+ * RGB lights over the stream (12-02): one round bulb that turns them white or off, beside the headlights' place. Hidden
+ * until the socket says this person may use the robot's actuators (panel.js); the panel keeps the colours.
+ */
+function rgbLightOf(profile) {
+    const names = ((profile.commands || {}).actuator || {}).names || {};
+    const name = Object.keys(names).find((n) => names[n] && names[n].type === 'rgb');
+    return name && (profile.widgets || []).some((w) => w.type === 'lights') ? name : null;
+}
+const botLights = (name) => (name
+    ? `<div class="bot-lights bot-control" data-bot-hit data-rgb-wrap hidden><button type="button" class="bot-round" data-rgb-flip="${esc(name)}" aria-pressed="false" aria-label="Lights: off. Turn them on" title="Lights">${icon('bulb')}</button></div>`
+    : '');
 
 /** The overlay/compact page: a transparent surface with only the controls, no topbar, header or widgets. */
 function renderBotSurface({ robot, profile, role, allowed_commands = [], holdResendMs = 150, view = 'overlay', parentOrigins = [], signedIn = true, arrange = null }) {
@@ -1093,7 +1114,10 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
     const surfaceAttrs = arrange ? surface.overlaySurfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply && view !== 'compact') : '';
     const body = view === 'compact'
         ? `<div class="bot-compact" data-bot-compact${slider ? '' : ' data-no-slider'} ${surfaceAttrs}>${botPill(robot, attrs('pill'))}${stickMarkup}${sliderMarkup}${lightMarkup}${stop}${botMore(attrs('more'))}${botNotice}</div>`
-        : `<div class="bot-overlay" data-bot-overlay ${surfaceAttrs}>${botPill(robot, attrs('pill'))}${stickMarkup}${sliderMarkup}${lightMarkup}${stop}${botMore(attrs('more'))}${botNotice}</div>`;
+        : `<div class="bot-overlay" data-bot-overlay ${surfaceAttrs}>${botPill(robot, attrs('pill'))}${stickMarkup}${sliderMarkup}`
+            // The top right, one row of round glass (12-02, the owner: the lights "dont really match the ui of the rest
+            // of the stream"): Drive until you have the controls, the lights, then the way to the full panel.
+            + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`;
     const dataScript = arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : '';
     return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
 }
@@ -1143,15 +1167,16 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
         widgets.push(`<section class="widget widget-stop" data-widget="stop" data-ov-part="stop" ${stopAttrs}>`
             + `<button type="button" class="stop plain-stop" data-stop>${icon('square')}<span>Stop</span></button></section>`);
     }
-    // Maticus's LOOI status row: Battery | Latency, one compact row (public/panel.css). The server groups the two
-    // widgets when the person has not arranged the panel; an arranged layout keeps their separate grid cells.
-    if (!arrangeApply && profile.id === 'looi') {
-        const batteryAt = widgets.findIndex((html) => html.includes('data-widget="battery"'));
-        const latencyAt = widgets.findIndex((html) => html.includes('data-widget="latency"'));
-        if (batteryAt >= 0 && latencyAt >= 0) {
-            const pair = [widgets[batteryAt], widgets[latencyAt]];
-            const rest = widgets.filter((_, i) => i !== batteryAt && i !== latencyAt);
-            rest.splice(Math.min(batteryAt, rest.length), 0, `<div class="status-row" data-status-row>${pair.join('')}</div>`);
+    // The readings in one status row (Maticus's LOOI: Battery | Latency; 12-02, the owner: "improve the gui layout",
+    // the Adeept's battery, distance, line tracking and latency were a big card each). The server groups them when the
+    // person has not arranged the panel; an arranged layout keeps their separate grid cells.
+    if (!arrangeApply) {
+        const reading = (html) => /data-widget="(battery|latency|telemetry)"/.test(html);
+        const first = widgets.findIndex(reading);
+        if (first >= 0 && widgets.filter(reading).length >= 2) {
+            const row = widgets.filter(reading);
+            const rest = widgets.filter((html) => !reading(html));
+            rest.splice(Math.min(first, rest.length), 0, `<div class="status-row" data-status-row>${row.join('')}</div>`);
             widgets.splice(0, widgets.length, ...rest);
         }
     }

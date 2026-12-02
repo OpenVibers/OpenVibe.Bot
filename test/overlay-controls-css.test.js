@@ -30,10 +30,8 @@ assert.ok(/\.bot-surface \.stick-dirs\s*\{\s*display:\s*none/.test(css), 'the ov
 
 // 3. No data: images: the panel pages run under default-src 'self'.
 assert.ok(!/url\(\s*["']?data:/.test(css), 'no data: URL in panel.css (default-src \'self\' refuses it)');
-assert.ok(css.includes('url("/panel/lock.svg")'), 'the lock badge is a same-origin file');
-const routes = fs.readFileSync(path.join(__dirname, '..', 'server', 'web', 'routes.js'), 'utf8');
-assert.ok(routes.includes("r.get('/panel/lock.svg', asset('lock.svg', 'image/svg+xml'))"), 'and the panel serves it');
-assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', 'lock.svg')), 'the file exists');
+// A locked control says so in words, not with a badge (12-02, the owner, of the small lock: "wtf is this icon").
+assert.ok(/content: "Tap to drive"/.test(css) && !css.includes('url("/panel/lock.svg")'), 'a locked stick says "Tap to drive"');
 
 // 4. No custom property is defined from itself (`--danger: var(--danger, …)` is a cycle: the value is dropped, and every
 //    red in the overlay drew transparent, the robot pill's offline dot included).
@@ -56,6 +54,6 @@ console.log('overlay controls css: all checks passed');
     const slide = rules.find((r) => r.sel === '.bot-stick .drive-pad > .pad--slide');
     assert.ok(slide && /position:\s*absolute/.test(slide.body) && /left:\s*calc\(100% \+ 8px\)/.test(slide.body), 'the slide buttons sit beside the overlay stick');
     const badge = rules.find((r) => /::after$/.test(r.sel) && r.sel.includes('[data-role="watcher"]') && r.sel.includes('.bot-stick'));
-    assert.ok(badge && badge.sel.includes(':not(.bot-stick .stick)'), 'one lock badge on the overlay stick');
+    assert.ok(badge && badge.sel.includes(':not(.bot-stick .stick)'), 'one "Tap to drive" on the overlay stick');
     assert.ok(!/stick-mode/.test(css), 'the Turn/Slide button is gone, and its rules with it');
 }
