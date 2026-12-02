@@ -1216,6 +1216,7 @@ ${arrangeButton}${makeButton}
 ${embed && role === 'watcher' && !signedIn ? `<p class="embed-sign-in"><button type="button" class="button primary" data-drive data-drive-bar>${icon('gamepad')}<span>Drive</span></button> <a class="button embed-open" href="/panel/${esc(robot.id)}" target="_blank" rel="noopener" title="Open on openvibe.bot">${icon('external')}<span>Open on openvibe.bot</span></a></p>` : ''}
 </div>
 ${tryIt ? tryIntro() : ''}
+<section class="pbp" data-pbp hidden aria-labelledby="pbp-h"><div class="pbp-head"><h2 id="pbp-h">Live activity</h2><span class="pbp-sub">Who is doing what on the robot</span></div><ol class="pbp-list" data-pbp-list></ol></section>
 <p class="notice" data-device-fault role="status" hidden></p>
 <p class="notice" data-notice role="alert" hidden></p>
 ${embed ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>

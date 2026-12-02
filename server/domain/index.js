@@ -240,6 +240,49 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
      * One authority change from a panel (/control `operators`). The actor's role is read fresh: a stale socket
      * cannot act on a role it no longer has. Refusals carry a stable code and a plain reason the panel shows.
      */
+    // ── Time-outs (12-02, Maticus: "there should be moderation on that too, so you can moderate if somebody's acting up
+    // and you can tell that it's them because of the commands. Then you can easily time them out") ──────────────────
+    // The owner or a Mod times a person out from the panel's play-by-play: their commands, crowd input and turns are
+    // refused until then (the gate below and joinQueue), and a turn they hold or a place in line ends at once. In this
+    // process's memory, as the play-by-play is; every time-out is audited. The owner is never timed out; a Mod never
+    // times out another Mod.
+    const TIMEOUT_MINUTES = [1, 10, 60];
+    const timeouts = new Map();   // robot_id → Map(subject → until ms)
+    function timedOutUntil(robotId, subject) {
+        const m = subject ? timeouts.get(robotId) : null;
+        const until = m ? m.get(subject) : 0;
+        if (until && until <= now()) { m.delete(subject); return 0; }
+        return until || 0;
+    }
+    async function timeOut({ robotId, actorSubject, subject, minutes }) {
+        const robot = await getRobot(robotId);
+        if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
+        const actorRole = await roleOf(robotId, actorSubject);
+        if (actorRole !== 'owner' && actorRole !== 'mod') fail(403, 'bot.mod_limited', 'only the owner or a Mod may time someone out');
+        const who = String(subject || '').slice(0, 64);
+        if (!who) fail(422, 'bot.invalid_input', 'name the person to time out');
+        if (who === actorSubject) fail(422, 'bot.invalid_input', 'you cannot time yourself out');
+        if (who === robot.owner_subject) fail(403, 'bot.owner_always_on', 'the owner cannot be timed out');
+        const target = await roleOf(robotId, who);
+        if (target === 'mod' && actorRole !== 'owner') fail(403, 'bot.mod_limited', 'only the owner times out a Mod');
+        const mins = Number(minutes);
+        if (mins !== 0 && !TIMEOUT_MINUTES.includes(mins)) fail(422, 'bot.invalid_input', `a time-out is ${TIMEOUT_MINUTES.join(', ')} minutes, or 0 to end it`);
+        let m = timeouts.get(robotId);
+        if (!m) { m = new Map(); timeouts.set(robotId, m); }
+        const until = mins ? now() + mins * 60000 : 0;
+        if (until) m.set(who, until); else m.delete(who);
+        if (m.size > 1000) m.delete(m.keys().next().value);
+        // A turn they hold or a place in line ends now.
+        if (until && robot.access_policy === 'queue') await leaveQueue(robotId, who).catch(() => null);
+        await auditOperator({ robotId, actorSubject, actorKind: 'user', actorRole, action: until ? 'operator.timeout' : 'operator.timeout_end', subject: who, role: target || null, value: { minutes: mins } });
+        return { subject: who, minutes: mins, until: until ? iso(until) : null, crowd: robot.access_policy === 'crowd' };
+    }
+    function timeoutsOf(robotId) {
+        const out = {};
+        for (const [subject] of timeouts.get(robotId) || []) { const u = timedOutUntil(robotId, subject); if (u) out[subject] = iso(u); }
+        return out;
+    }
+
     async function actOperator({ robotId, actorSubject, action, subject = null, enabled = null, role = null }) {
         const robot = await getRobot(robotId);
         if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
@@ -1426,6 +1469,8 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         return 0;
     }
     async function joinQueue(robotId, subject) {
+        const outUntil = timedOutUntil(robotId, subject);
+        if (outUntil) fail(403, 'bot.timed_out', `You are timed out on this robot for ${Math.max(1, Math.ceil((outUntil - now()) / 60000))} more minute(s).`);
         const at = iso(now());
         const lane = await laneFor(robotId, subject);
         await db.query(`INSERT INTO robot_queue (robot_id, subject, joined_at, state, lane) VALUES ($1, $2, $3, 'waiting', $4)
@@ -1823,6 +1868,8 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             const turn = await currentTurn(robotId);
             if (turn && turn.subject === subject) role = 'queue';
         }
+        const outUntil = crowdMix ? 0 : timedOutUntil(robotId, subject);
+        if (outUntil) return { ok: false, code: 'bot.timed_out', reason: `You are timed out on this robot for ${Math.max(1, Math.ceil((outUntil - now()) / 60000))} more minute(s).`, robot, role };
         if (!role) return noRole(robot, subject);
         if (role === 'viewer') {
             if (robot.access_policy === 'queue') role = 'queue';
@@ -1938,6 +1985,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             setEmbedPublic, setListed, listListed, setAgentControl, remove: removeRobot,
             localProfile, saveLocalProfile, useCatalogueProfile },
         members: { roleOf, add: addOperator, remove: removeOperator, list: listOperators },
+        moderation: { timeOut, until: timedOutUntil, list: timeoutsOf, MINUTES: TIMEOUT_MINUTES },
         operators: { stateOf: operatorStateOf, policy: operatorPolicy, list: listRoster, act: actOperator,
             audit: auditOperator, auditList: listOperatorAudit, setSole, roles: OPERATOR_ROLES },
         pairing: { create: createPairingCode, redeem, prune: prunePairingCodes, installerCommand, driverForProfile, whipUrl, onPaired },

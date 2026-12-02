@@ -1412,6 +1412,117 @@
         $('[data-headlight-off]', headlightEl).addEventListener('click', () => sendHeadlight(false));
         paintHeadlight();
     }
+    // ── The play-by-play (12-02, Maticus: "a little running play by play of robot actions at the top that the operator
+    // can see or the owner can see … moderation on that too … easily time them out"). Bot sends it to the owner, Mods
+    // and Operators only; the owner and Mods get Time out on each person's line. Names are set with textContent. ──────
+    const pbpBox = $('[data-pbp]');
+    const pbpList = pbpBox && $('[data-pbp-list]', pbpBox);
+    let pbpLast = null;
+    let pbpAt = 0;   // when the last frame came (the times count on from its `now`)
+    const PBP_ROLE = { owner: 'Owner', mod: 'Mod', operator: 'Operator', queue: 'Turn', crowd: 'Crowd', chat: 'Chat', viewer: 'Viewer' };
+    function pbpAgo(at, nowIso) {
+        const ms = Math.max(0, (Date.parse(nowIso) || Date.now()) - Date.parse(at));
+        if (!Number.isFinite(ms) || ms < 3000) return 'now';
+        if (ms < 60000) return `${Math.round(ms / 1000)}s`;
+        if (ms < 3600000) return `${Math.round(ms / 60000)}m`;
+        return `${Math.round(ms / 3600000)}h`;
+    }
+    const canTimeOut = (e) => !!e.subject && e.role !== 'chat' && e.role !== 'owner'
+        && (myRole === 'owner' || (myRole === 'mod' && e.role !== 'mod'));
+    function closePbpMenus() { for (const m of $$('.pbp-menu', pbpBox || document)) m.remove(); for (const b of $$('[data-pbp-mod]', pbpBox || document)) b.setAttribute('aria-expanded', 'false'); }
+    function openPbpMenu(btn, entry, out) {
+        const open = btn.getAttribute('aria-expanded') === 'true';
+        closePbpMenus();
+        if (open) return;
+        const menu = document.createElement('div');
+        menu.className = 'pbp-menu';
+        menu.setAttribute('role', 'menu');
+        const opts = out ? [[0, 'End the time-out']] : [[1, '1 minute'], [10, '10 minutes'], [60, '1 hour']];
+        for (const [minutes, label] of opts) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.setAttribute('role', 'menuitem');
+            b.textContent = label;
+            b.addEventListener('click', () => { raw({ type: 'moderate', id: newId(), subject: entry.subject, minutes }); b.disabled = true; });
+            menu.append(b);
+        }
+        // Under its line, inside the list: never cut off by the list's scroll.
+        btn.closest('.pbp-row').append(menu);
+        btn.setAttribute('aria-expanded', 'true');
+        const first = menu.querySelector('button');
+        if (first) first.focus();
+    }
+    document.addEventListener('click', (e) => { if (pbpBox && !e.target.closest('.pbp-menu, [data-pbp-mod]')) closePbpMenus(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePbpMenus(); });
+    function paintPlayByPlay(frame) {
+        if (!pbpBox || !pbpList) return;
+        pbpLast = frame;
+        const entries = Array.isArray(frame.entries) ? frame.entries : [];
+        const timeouts = frame.timeouts || {};
+        pbpBox.hidden = false;
+        // A menu open on a line stays open while the list refreshes under it.
+        const openFor = (() => { const b = $('[data-pbp-mod][aria-expanded="true"]', pbpBox); return b ? b.dataset.pbpMod : null; })();
+        pbpList.textContent = '';
+        if (!entries.length) {
+            const li = document.createElement('li');
+            li.className = 'pbp-empty';
+            li.textContent = 'Nothing yet. Every drive, look, light and turn shows here as it happens.';
+            pbpList.append(li);
+            return;
+        }
+        for (const e of entries) {
+            const li = document.createElement('li');
+            li.className = 'pbp-row';
+            if (e.subject && timeouts[e.subject]) li.classList.add('is-out');
+            const when = document.createElement('time');
+            when.className = 'pbp-when';
+            when.dateTime = e.at;
+            when.textContent = pbpAgo(e.at, frame.now);
+            const who = document.createElement('b');
+            who.className = 'pbp-who';
+            who.textContent = e.name || 'Someone';
+            const what = document.createElement('span');
+            what.className = 'pbp-what';
+            what.textContent = e.what + (e.count > 1 ? ` ×${e.count}` : '');
+            li.append(when, who, what);
+            if (e.role && PBP_ROLE[e.role]) {
+                const chip = document.createElement('span');
+                chip.className = 'pbp-role';
+                chip.dataset.role = e.role;
+                chip.textContent = PBP_ROLE[e.role];
+                li.append(chip);
+            }
+            if (e.subject && timeouts[e.subject] && !canTimeOut(e)) {
+                const out = document.createElement('span');
+                out.className = 'pbp-out';
+                out.textContent = 'Timed out';
+                li.append(out);
+            }
+            if (canTimeOut(e)) {
+                const mod = document.createElement('button');
+                mod.type = 'button';
+                mod.className = 'pbp-mod';
+                mod.dataset.pbpMod = String(e.id);
+                mod.setAttribute('aria-haspopup', 'menu');
+                mod.setAttribute('aria-expanded', 'false');
+                mod.title = `Time out ${e.name || 'this person'}`;
+                mod.textContent = timeouts[e.subject] ? 'Timed out' : 'Time out';
+                if (timeouts[e.subject]) mod.dataset.out = 'true';
+                mod.addEventListener('click', (ev) => { ev.stopPropagation(); openPbpMenu(mod, e, !!timeouts[e.subject]); });
+                li.append(mod);
+                if (openFor === String(e.id)) setTimeout(() => openPbpMenu(mod, e, !!timeouts[e.subject]), 0);
+            }
+            pbpList.append(li);
+        }
+    }
+    // "now", "5s", "2m": the times move on between frames.
+    setInterval(() => {
+        if (!pbpLast || !pbpBox || pbpBox.hidden || $('.pbp-menu', pbpBox)) return;
+        const frame = pbpLast;
+        paintPlayByPlay({ ...frame, now: new Date((Date.parse(frame.now) || Date.now()) + (Date.now() - pbpAt)).toISOString() });
+        pbpLast = frame;
+    }, 5000);
+
     // ── Operators (Maticus's 2026-11-12 LOOI spec) ──────────────────────────────────────────────────
     // The server draws the roster. This keeps it current from `operators_state` (Bot's own stamps for activity),
     // sends a toggle / sole / role, and shows the refusal in the same notice line as a command's.
@@ -2166,6 +2277,12 @@
             paintTurn(m.state && m.state.queue);
         } else if (m.type === 'look') {
             for (const pad of lookPads) pad.sync(m.look);
+        } else if (m.type === 'play_by_play') {
+            pbpAt = Date.now();
+            paintPlayByPlay(m);
+        } else if (m.type === 'moderate_result') {
+            notice(m.ok ? '' : (m.reason || m.code || 'That time-out was refused.'));
+            if (m.ok) closePbpMenus();
         } else if (m.type === 'operators_state') {
             paintOperators(m.operators);
         } else if (m.type === 'operators_result') {

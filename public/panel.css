@@ -1307,3 +1307,35 @@ html.embed-page[data-bot-view="panel"] #panel:not(.bot-surface) .panel-head h1 {
 @media (min-width: 44rem) {
   .widgets:not([data-ov-arranged]):not(.ov-arrange-surface):not(:has(.widget-camera, .widget-video_click)) > .widget-drive { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
 }
+
+
+/* ── The play-by-play (12-02, Maticus: "a little running play by play of robot actions at the top that the operator can
+   see or the owner can see … moderation on that too"): newest first, about five lines tall, the rest a scroll away.
+   The owner and Mods time a person out from their line. ─────────────────────────────────────────────────────── */
+.pbp { margin: 0 0 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 14px; background: var(--raised, var(--surface)); }
+.pbp[hidden] { display: none; }
+#panel:not(.bot-surface) > .pbp { max-width: 56rem; margin-inline: auto; margin-bottom: 0.75rem; }
+.pbp-head { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 0.35rem; }
+.pbp-head h2 { margin: 0; font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.pbp-sub { font-size: 0.78rem; color: var(--muted); }
+.pbp-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; max-height: 11.5rem; overflow-y: auto; overscroll-behavior: contain; }
+.pbp-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; min-height: 2rem; padding: 0.2rem 0.4rem; border-radius: 8px; font-size: 0.88rem; animation: pbp-in .25s ease-out; }
+.pbp-row:first-child { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.pbp-row.is-out { opacity: 0.6; }
+.pbp-when { flex: none; width: 2.6rem; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
+.pbp-who { flex: none; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pbp-what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.pbp-role, .pbp-out { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--muted); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.pbp-role[data-role="owner"], .pbp-role[data-role="mod"] { color: var(--accent); }
+.pbp-out { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.pbp-mod { flex: none; min-height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.pbp-mod:hover, .pbp-mod[aria-expanded="true"] { border-color: var(--warn); color: var(--warn); }
+.pbp-mod[data-out="true"] { border-color: color-mix(in srgb, var(--warn) 60%, var(--line)); color: var(--warn); }
+.pbp-menu { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding: 2px 0 4px; }
+.pbp-menu button { min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font: inherit; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.pbp-menu button:hover, .pbp-menu button:focus-visible { background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.pbp-empty { padding: 0.3rem 0.4rem; color: var(--muted); font-size: 0.85rem; }
+@keyframes pbp-in { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .pbp-row { animation: none; } }
+html[data-ov-motion="off"] .pbp-row { animation: none; }
+@media (max-width: 30rem) { .pbp-role { display: none; } .pbp-who { max-width: 7rem; } }
