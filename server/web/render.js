@@ -167,6 +167,10 @@ function driveStick(stick, enabled, attrs = '') {
  * sideways and back (the owner, 2026-11-30: the mecanum "doesn't have the ability to turn as is").
  */
 function stickModeButton(stick, enabled) {
+    // 12-01, the owner: "I was toggling between turn … mode … clunky and confusing and needs to be better button
+    // oriented". The stick's left and right always turn; the robot slides with its own two buttons (slideButtons).
+    return '';
+    // eslint-disable-next-line no-unreachable
     if (!stick || !stick.slide) return '';
     return `<button type="button" class="stick-mode" data-stick-mode="turn" aria-pressed="false" title="Left and right turn. Tap to slide sideways instead."${disabledUnless(enabled)}>`
         + `<span class="stick-mode-turn">${icon('ccw')}<span>Turn</span></span><span class="stick-mode-slide">${icon('slide')}<span>Slide</span></span></button>`;
@@ -389,6 +393,9 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
                     + '</div>';
             break;
         case 'camera':
+            // In a frame whose page already plays the stream (a Live channel asks ?video=0): no second video (12-01, the
+            // owner: "the video twice … confusing the user").
+            if (embed === 'no-video') return '';
             inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url,
                 (profile.widgets || []).some((widget) => widget.type === 'video_click') && allowed_commands.includes('point'))}</div>`;
             break;
@@ -412,7 +419,7 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             inner = settingsWidget(profile, allowed_commands.includes('setting'));
             break;
         case 'video_click':
-            if ((profile.widgets || []).some((widget) => widget.type === 'camera')) return '';
+            if (embed === 'no-video' || (profile.widgets || []).some((widget) => widget.type === 'camera')) return '';
             inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url, enabled)}</div>`;
             break;
         default:
@@ -998,8 +1005,11 @@ function overlayStickMarkup(profile, allowed) {
             const axes = (commands[kind] && commands[kind].axes) || {};
             const stick = stickOf(axes);
             if (!stick) continue;
+            // Over the video too: a robot that slides has its two slide buttons beside the stick (12-01: "everything is
+            // not available" on the video).
+            const slide = stick.slide && axes[stick.slide] ? `<div class="pad pad--slide">${axisButtons({ [stick.slide]: axes[stick.slide] }, enabled)}</div>` : '';
             return `<section class="widget widget-drive bot-widget" data-widget="drive" data-command="${data(w.command)}">`
-                + `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}">${driveStick(stick, enabled)}${stickModeButton(stick, enabled)}</div></section>`;
+                + `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}">${driveStick(stick, enabled)}${slide}</div></section>`;
         }
         if (w.type === 'ptz') {
             const axes = (commands[kind] && commands[kind].axes) || {};
@@ -1099,7 +1109,7 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
     return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
 }
 
-function renderPanel({ robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null, crowd = null }) {
+function renderPanel({ noVideo = false, robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null, crowd = null }) {
     const embed = mode === 'embed';
     const botView = embed ? botViewOf(view) : 'panel';
     if (embed && botView !== 'panel') {
@@ -1127,7 +1137,7 @@ function renderPanel({ robot, profile, role, allowed_commands = [], holdResendMs
     const widgetParts = (i) => byWidget.get(i) || [];
     const arrangeApply = !!(arrange && arrange.layoutSource === 'account');
     const attrsOf = (ids) => Object.fromEntries(ids.map((id) => [id, arrange ? require('./surface').attrsFor(arrange.catalog, arrange.layout, arrange.device, id, { apply: arrangeApply }) : '']));
-    const widgets = widgetOrder.map(({ w, i }) => renderWidget(w, { profile, allowed_commands, signaling_url, embed, part: widgetParts(i)[0] || null, partAttrs: attrsOf(widgetParts(i)), flatten: arrangeApply }));
+    const widgets = widgetOrder.map(({ w, i }) => renderWidget(w, { profile, allowed_commands, signaling_url, embed: embed && noVideo ? 'no-video' : embed, part: widgetParts(i)[0] || null, partAttrs: attrsOf(widgetParts(i)), flatten: arrangeApply }));
     // Stop is one ordinary part of bot.controls, off by default: it appears only when a layout adds it.
     if (arrange && require('./surface').partOf(arrange.catalog, 'stop')) {
         // The default layout places Stop hidden (off), so apply its attributes even when the page keeps its own look.

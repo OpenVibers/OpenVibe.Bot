@@ -34,6 +34,21 @@ const { renderPanel } = require('../server/web/render');
         assert.ok(page.includes('class="panel-page"') && page.includes('class="topbar"') && page.includes('data-embed-form'));
     });
 
+    await check('one surface (12-01): no second video in a frame, slide buttons on the video, a quiet ask for the person\'s role', () => {
+        const { loadProfiles } = require('../server/profiles');
+        const mecanum = [...loadProfiles().values()].find((x) => x.id === 'adeept.adr036.mecanum');
+        const embedded = renderPanel({ robot: robotRow, profile: mecanum, role: 'owner', allowed_commands: ['drive', 'actuator', 'halt'], mode: 'embed', noVideo: true });
+        assert.ok(!embedded.includes('data-camera-screen'), 'the stream\'s player is above it (?video=0): no camera tile in the frame');
+        assert.ok(renderPanel({ robot: robotRow, profile: mecanum, role: 'owner', allowed_commands: ['drive'], mode: 'embed' }).includes('data-camera-screen'), 'another page\'s frame keeps it');
+        const page = renderPanel({ robot: robotRow, profile: mecanum, role: 'owner', allowed_commands: ['drive', 'actuator', 'halt'] });
+        assert.ok(page.includes('data-camera-screen'), 'openvibe.bot\'s own page keeps its camera');
+        const overlay = renderPanel({ robot: robotRow, profile: mecanum, role: 'owner', allowed_commands: ['drive', 'actuator', 'halt'], mode: 'embed', view: 'overlay' });
+        assert.ok(overlay.includes('data-axis="y"'), 'the two slide buttons over the video');
+        assert.ok(!overlay.includes('data-stick-mode') && !embedded.includes('data-stick-mode'), 'no Turn/Slide toggle anywhere');
+        const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8');
+        assert.match(client, /m\.role === 'watcher' && !silentAsked && !ticket\)[\s\S]{0,300}ov-bot-ticket-request', robot_id: ROBOT_ID, silent: true/);
+    });
+
     await check('the panel client: a watcher joins on /watch and never sends anything but join; a camera tile plays only its URL', () => {
         const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8');
         assert.match(js, /let watcher = main\.dataset\.role === 'watcher';/);

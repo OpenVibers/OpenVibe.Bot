@@ -99,7 +99,8 @@ const allowedFor = (profile, role) => [...(DEFAULT_ALLOW[role] || []).filter((k)
         // the Turn/Slide button's other choice and the Slide buttons (y + is left: its left button sends the high end).
         assert.deepStrictEqual(attr(html, 'data-joystick'), { x: 'rotation', y: 'x', flip: ['rotation', 'y'], slide: 'y' });
         assert.ok(html.includes('data-axis="y"') && !html.includes('data-axis="x"') && !html.includes('data-axis="rotation"'));
-        assert.ok(html.includes('data-stick-mode="turn"'), 'the Turn/Slide button');
+        // 12-01: no Turn/Slide toggle: the stick turns, the two Slide buttons slide.
+        assert.ok(!html.includes('data-stick-mode'), 'no Turn/Slide toggle');
         assert.deepStrictEqual(attr(html, 'data-drive-map'), { fwd: 'x', turn: 'rotation', turnRight: -1, slide: 'y', slideRight: -1 });
         const slideRow = html.slice(html.indexOf('data-axis="y"'));
         assert.ok(slideRow.indexOf('data-hold="{&quot;y&quot;:1}"') < slideRow.indexOf('data-hold="{&quot;y&quot;:-1}"'), 'the left button (y +) comes first');

@@ -1207,6 +1207,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         }
         res.type('html').send(renderPanel({
             robot: presentForPage(robot), profile, role, mode, view, signedIn, streaming, people, signaling_url,
+            // ?video=0: the page around the frame already plays the robot's stream (a Live channel), so no second video.
+            noVideo: mode === 'embed' && req.query && req.query.video === '0',
             operators: roster, viewer: req.viewer ? { subject: req.viewer.subject, username: req.viewer.username || null, name: req.viewer.name || null } : null,
             profileForm, automation, limitsInfo, crowd,
             // The page that frames the embed may hand it a Drive ticket (public/panel.js); the owner's page offers to put
