@@ -235,6 +235,21 @@ function robotReport(conn, profile) {
  * goes to it as an operator with `turn: true` and `via: "queue"` (Maticus, 11-23: 50 of a viewer's drives came back
  * role_refused). Bot's own audit and gate keep the role it decided.
  */
+// A clip of speech reaches the robot within this (it is queued there and played in order, so the ack is at once).
+const SPEECH_DEADLINE_MS = 10000;
+/**
+ * The speaker a device declares, from its capabilities per driver: { audio: [mime …] } of the first driver whose say
+ * plays clips (OpenVibe Link's adeept_adr036 0.5.0), or null.
+ */
+function speechOf(capabilities) {
+    if (!capabilities || typeof capabilities !== 'object') return null;
+    for (const c of Object.values(capabilities)) {
+        const say = c && typeof c === 'object' ? c.say : null;
+        if (say && Array.isArray(say.audio) && say.audio.length) return { audio: say.audio.filter((m) => typeof m === 'string').slice(0, 20) };
+    }
+    return null;
+}
+
 function wireOperator(profile, subject, role) {
     const map = profile && profile.mapping && profile.mapping.wire_roles;
     const to = map && Object.prototype.hasOwnProperty.call(map, role) ? map[role] : null;
@@ -621,7 +636,11 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const declared = (conn.status && conn.status.capabilities) || json(conn.device.capabilities, {}) || {};
         conn.computerAllowed = !robot || !!declared.computer;
         const base = robot ? domain.control.allowedFor(robot, 'owner', profile) : ['halt'];
-        const allowed = conn.computerAllowed ? [...new Set([...base, ...COMPUTER_KINDS, SCREEN_KIND])] : base;
+        // A robot whose device declares a speaker takes `say` for its channel's speech (speak() below) even when its
+        // profile has no Say button; Bot's gate still refuses an operator's say there.
+        conn.speechAllowed = !!(robot && speechOf(declared));
+        const spoken = conn.speechAllowed && !base.includes('say') ? [...base, 'say'] : base;
+        const allowed = conn.computerAllowed ? [...new Set([...spoken, ...COMPUTER_KINDS, SCREEN_KIND])] : spoken;
         const caps = robot ? domain.control.roleCaps(robot, profile) : null;
         conn.roleCaps = caps;   // what the robot was last told, beside what it says it holds (robot_state.ready.caps)
         sendFrame(conn, 'config', {
@@ -915,8 +934,9 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'status':
                 conn.status = msg;
                 noteReadyAll(conn, true);
-                // A robot's machine that turns its computer plugin on is told it takes the computer kinds.
-                if (!conn.computerAllowed && msg.capabilities && msg.capabilities.computer) await sendConfig(conn);
+                // A robot's machine that turns its computer plugin on is told it takes the computer kinds, and one
+                // that reports a speaker is told it takes speech.
+                if ((!conn.computerAllowed && msg.capabilities && msg.capabilities.computer) || (!conn.speechAllowed && speechOf(msg.capabilities))) await sendConfig(conn);
                 for (const r of deviceRobotIds(conn.device)) broadcast(r);
                 return conn.device.node_principal ? persistDeclared(conn, msg) : undefined;
             case 'reauth': if (conn.node) return onReauth(conn, msg); return sendError(conn, 'bot.unknown_message', `unknown type ${msg.type}`);
@@ -1276,6 +1296,33 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         pendingCmds.set(id, p);
         p.timer = setTimeout(() => expireCommand(id), 2500);
         if (p.timer.unref) p.timer.unref();
+    }
+
+    /**
+     * Speech on a robot's speaker (12-02, the owner: "make it so tts gets read outloud off that … the speech should come
+     * from openvibe.live site since users equip their voices"): the clip OpenVibe Chat made for the channel's chat TTS,
+     * sent by Live (api/v1.js POST /robots/:id/speech has checked the caller and that the channel is the robot's
+     * owner's). It goes to the driving device as a `say` with the audio, only when that device declares a speaker
+     * (OpenVibe Link's adeept_adr036 0.5.0: say.audio, the clip types it plays); the robot plays the clips in order.
+     * Not motion and no one's turn: it is the channel's, like the handoff halt, and is audited with its size only.
+     * → { result: 'sent' } or { result: 'refused', code, reason }
+     */
+    function speak(robotId, subject, { id, text, audio_b64: audio, mime, from }) {
+        const device = deviceForRobot(robotId);
+        if (!device || !device.online) return { result: 'refused', code: 'bot.device_offline', reason: 'the robot is offline' };
+        const say = speechOf(device.status && device.status.capabilities);
+        if (!say) return { result: 'refused', code: 'bot.no_speaker', reason: 'the robot has no speaker' };
+        if (!say.audio.includes(mime)) return { result: 'refused', code: 'bot.invalid_input', reason: `the robot plays ${say.audio.join(', ')}` };
+        const cmdId = prefixedId('cmd', now());
+        const value = { text, audio_b64: audio, mime };
+        if (!send(device.ws, { v: 1, type: 'command', seq: nextSeq(device), ts: now(), id: cmdId, ref: id, kind: 'say', value, deadline_ms: now() + SPEECH_DEADLINE_MS, operator: { subject: null, role: 'system' }, robot_id: robotId })) {
+            return { result: 'refused', code: 'bot.device_offline', reason: 'the robot is offline' };
+        }
+        const p = { id: cmdId, opId: cmdId, key: `system|${cmdId}`, deviceId: device.device.id, conn: SYSTEM_CONN, robotId, subject, operatorKind: 'system', role: null, kind: 'say', value: { speech: true, kb: Math.ceil(audio.length * 3 / 4 / 1024), ...(from ? { from } : {}) }, at: now(), timer: null };
+        pendingCmds.set(cmdId, p);
+        p.timer = setTimeout(() => expireCommand(cmdId), SPEECH_DEADLINE_MS + 1500);
+        if (p.timer.unref) p.timer.unref();
+        return { result: 'sent' };
     }
 
     /** The only fields of a driver's headlight ack data that reach a panel: stage and admitted. */
@@ -1984,6 +2031,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         /** A robot's mixer was saved, removed or is no longer used: drop its loaded code and state. */
         crowdForgetMixer(robotId, mixerId) { for (const k of crowdKeys(robotId, mixerId)) crowdCustom.forget(k); },
         isOnline, deviceState, sendToDevice, drivingDeviceOf, sendToRobotDevices, broadcast, closeDevice, robotState, refreshConfig, closeWatchers, dropSubject, operatorCommand,
+        speak,
         operatorActivity: operatorActivityOf,
         machineCommand, machineScreen, computerOf, machineChanged,
         // Network's grant relay and agent tasks (Contracts 0.409.0): close every relay under a revoked grant, and

@@ -28,6 +28,7 @@
  * | POST   /devices/:id/rotate, /revoke            | bot.device.connect     | the robot's owner                   |
  * | POST   /devices/bind                            | — (a Link token)       | a machine paired for Bot on Network |
  * | POST   /robots/:id/commands                     | bot.robot.control      | owner or operator                   |
+ * | POST   /robots/:id/speech                       | bot.robot.control      | a service, for the robot's owner or a Mod: a clip for its speaker |
  * | POST   /robots/:id/control-ticket               | bot.robot.control      | a member (or anyone on a queue robot): a Drive ticket |
  * | GET    /robots/:id/audit                        | bot.robot.read         | owner (paged)                       |
  * | GET    /robots/:id/streaming                    | bot.robot.read         | a member                            |
@@ -615,6 +616,35 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         res.json({ robot_id: req.params.id, ...result });
     }));
 
+    // Speech on a robot's speaker (12-02, the owner: "i also plugged in a usb speaker. make it so tts gets read outloud
+    // off that … the speech should come from openvibe.live site since users equip their voices"). OpenVibe.Live sends
+    // its channel's chat TTS, the clip Chat made in the voice each person equipped, to the robot the channel is bound
+    // to, for the channel's owner (X-OV-Subject). Only a service does, and only for the robot's owner or a Mod of it:
+    // another channel that embeds the robot never speaks on it. The robot plays the clips in order (hub.speak).
+    const SPEECH_MAX_B64 = 1000 * 1024;
+    const SPEECH_MIME_RE = /^audio\/[a-z0-9.+-]{1,30}$/;
+    r.post('/robots/:id/speech', commandControl, wrap(async (req, res) => {
+        if (req.principal.kind !== 'service') fail(403, 'bot.forbidden', 'speech comes from the channel the robot is bound to');
+        requireControlCap(req);
+        const subject = actedFor(req);
+        const robot = await domain.robots.get(req.params.id);
+        if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
+        const role = await domain.members.roleOf(robot.id, subject);
+        if (role !== 'owner' && role !== 'mod') fail(403, 'bot.forbidden', 'only the channel of the robot\'s owner or a Mod speaks on it');
+        const b = req.body || {};
+        const audio = typeof b.audio_b64 === 'string' ? b.audio_b64 : '';
+        if (!audio || audio.length > SPEECH_MAX_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(audio)) fail(422, 'bot.invalid_input', `audio_b64 must be base64, at most ${SPEECH_MAX_B64} characters`);
+        const mime = String(b.mime || 'audio/mpeg').split(';')[0].trim().toLowerCase();
+        if (!SPEECH_MIME_RE.test(mime)) fail(422, 'bot.invalid_input', 'mime must be an audio type');
+        // The words, for the robot's log only (the Link takes 1 to 1000 bytes); the clip is what plays.
+        const text = (typeof b.text === 'string' ? b.text : '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200) || 'speech';
+        const from = typeof b.from === 'string' ? b.from.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) : '';
+        const id = typeof b.id === 'string' ? b.id.slice(0, 64) : null;
+        const result = hub.speak(robot.id, subject, { id, text, audio_b64: audio, mime, from });
+        if (result.result === 'refused') fail(commandRefusalStatus(result.code), result.code, result.reason || null);
+        res.json({ robot_id: robot.id, ...result });
+    }));
+
     // ── A person's own computer (the Link's computer plugin, plan T14/T17) ─────────────────────────────
     // The machine's owner, or their agent (an agent service with bot.computer.control, acting for that owner) where the
     // owner turned "Let my agent use this computer" on. What may happen there is the owner's level on the machine.
@@ -1198,7 +1228,7 @@ function commandRefusalStatus(code) {
     if (code === 'bot.robot_not_found') return 404;
     if (code === 'bot.not_an_operator' || code === 'bot.read_only' || code === 'bot.forbidden' || code === 'bot.not_your_turn') return 403;
     if (code === 'bot.cooldown' || code === 'bot.turn_budget') return 429;
-    if (code === 'bot.device_offline' || code === 'bot.command_pending' || code === 'bot.computer_off' || code === 'bot.person_driving') return 409;
+    if (code === 'bot.device_offline' || code === 'bot.command_pending' || code === 'bot.computer_off' || code === 'bot.person_driving' || code === 'bot.no_speaker') return 409;
     return 422;   // unknown_command, command_not_allowed, unknown_actuator, invalid_input, text_too_long
 }
 
