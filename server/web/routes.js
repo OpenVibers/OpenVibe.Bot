@@ -48,7 +48,7 @@ function linkApkUrl() {
     const v = String(process.env.LINK_ANDROID_APK_URL || '').trim();
     return /^https:\/\/(github\.com\/OpenVibers\/OpenVibe\.Link\/releases\/|openvibe\.link\/)[^\s"'<>]+$/.test(v) ? v : null;
 }
-const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, overlayStickMarkup, overlaySlider } = require('./render');
+const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider } = require('./render');
 const sharedServe = require('openvibe-shared/serve');
 const layoutStore = require('./layouts');
 const surface = require('./surface');
@@ -232,6 +232,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // round trip on every page view.
     const asset = (file, type) => (req, res) => { res.setHeader('Cache-Control', cache.assetHeaders(req.path, { hashed: false })); res.type(type).sendFile(path.join(PUBLIC, file)); };
     r.get('/panel/panel.js', asset('panel.js', 'application/javascript'));
+    // Controllers (12-01): what each gamepad or flight stick does, read by the panel and set up in its Controllers view.
+    r.get('/panel/controllers.js', asset('controllers.js', 'application/javascript'));
     r.get('/panel/panel.css', asset('panel.css', 'text/css'));
     r.get('/panel/lock.svg', asset('lock.svg', 'image/svg+xml'));   // the locked-control badge (a data: image is refused by default-src 'self')
     r.get('/panel/embed-frame.js', asset('embed-frame.js', 'application/javascript'));
@@ -1421,6 +1423,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         // ?mode=overlay|compact draws just the controls (a transparent surface for a page that puts it over a
         // picture, or one row for a narrow card); panel is the full embed and the default. Anything else is panel.
         const asked = String(req.query.mode || '').toLowerCase();
+        // ?mode=controllers: the Controllers view (public/controllers.js), the same for every robot and person.
+        if (asked === 'controllers') return res.type('html').send(renderControllersPage({ robot: { id: robot.id, name: robot.name }, parentOrigins: (config.embed && config.embed.origins) || [] }));
         const view = ['overlay', 'compact'].includes(asked) ? asked : 'panel';
         return sendPanel(req, res, robot, profile, role, 'embed', !!req.viewer, {}, view);
     }));

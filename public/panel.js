@@ -847,7 +847,7 @@
             paint();
         };
         paint();
-        lookPads.push({ el, enabled, sync, step: (axis, sign) => moveTo(goal.x + (axis === 'x' ? sign * LOOK_MAX_STEP : 0), goal.y + (axis === 'y' ? sign * LOOK_MAX_STEP : 0)) });
+        lookPads.push({ el, enabled, sync, center: () => moveTo(0, 0), step: (axis, sign) => moveTo(goal.x + (axis === 'x' ? sign * LOOK_MAX_STEP : 0), goal.y + (axis === 'y' ? sign * LOOK_MAX_STEP : 0)) });
     }
     const look = { down: new Set(), timer: null };
     function lookStop() { if (look.timer) { clearInterval(look.timer); look.timer = null; } }
@@ -965,6 +965,7 @@
         dir: null,            // the direction button the pad holds (a robot made of buttons)
         reset() {
             holdRelease(DRIVE, 'pad');
+            this.actions = new Set();
             if (this.dir) { dirRelease(this.dir, 'pad'); this.dir = null; }
             for (const [b, code] of Object.entries(PAD_DPAD)) if (this.down.has(Number(b))) keyRelease(code, `pad:${b}`);
             if (this.tone) { releaseTone(this.tone); this.tone = null; }
@@ -979,7 +980,7 @@
         const local = [...(navigator.getGamepads ? navigator.getGamepads() : [])].find((g) => g && g.connected);
         if (local && document.hasFocus()) return { pad: local, focused: true };
         if (remotePad && performance.now() - remotePad.at < REMOTE_PAD_MS) {
-            return { pad: { axes: remotePad.axes, buttons: remotePad.buttons.map((b) => ({ pressed: !!b })), connected: true }, focused: true };
+            return { pad: { id: remotePad.id, mapping: remotePad.mapping, axes: remotePad.axes, buttons: remotePad.buttons.map((b) => ({ pressed: !!b })), connected: true }, focused: true };
         }
         return local ? { pad: local, focused: document.hasFocus() } : null;
     }
@@ -1011,8 +1012,20 @@
             pad.loop = requestAnimationFrame(padPoll);
             return;
         }
+        // The person's own setup for this controller (public/controllers.js, the Controllers view; 12-01: a flight stick
+        // slid where its owner meant to turn): every action read through its binding.
+        const OVC = window.OVControllers || null;
+        const mapped = OVC ? padMapOf(p) : null;
+        const r = mapped ? OVC.read(p, mapped) : null;
         let v;
-        if (DRIVE_MAP.slide && DRIVE_MAP.turn) {
+        if (r) {
+            v = {};
+            const ax2 = r.axes;
+            if (DRIVE_MAP.fwd) v[DRIVE_MAP.fwd] = scale(DRIVE_MAP.fwd, ax2.forward || 0);
+            if (DRIVE_MAP.slide) v[DRIVE_MAP.slide] = scale(DRIVE_MAP.slide, (ax2.slide || 0) * DRIVE_MAP.slideRight);
+            // A robot that cannot slide turns with whatever slides or turns (a gamepad's left stick turns it, as before).
+            if (DRIVE_MAP.turn) v[DRIVE_MAP.turn] = scale(DRIVE_MAP.turn, (DRIVE_MAP.slide ? (ax2.turn || 0) : (ax2.turn || ax2.slide || 0)) * DRIVE_MAP.turnRight);
+        } else if (DRIVE_MAP.slide && DRIVE_MAP.turn) {
             // A robot that strafes: the left stick moves it (forward and sideways), the right stick turns it.
             v = {};
             if (DRIVE_MAP.fwd) v[DRIVE_MAP.fwd] = scale(DRIVE_MAP.fwd, -dead(ax(1), PAD_DEADZONE));
@@ -1030,6 +1043,7 @@
         } else {
             if (moving) holdSet(DRIVE, 'pad', v);
             else holdRelease(DRIVE, 'pad');
+            if (r) { padActions(r); pad.down = now; pad.loop = requestAnimationFrame(padPoll); return; }
             for (const b of now) if (!pad.down.has(b)) {
                 if (PAD_DPAD[b]) keyPress(PAD_DPAD[b], `pad:${b}`);
                 else if (b === 0) { pad.tone = $$('[data-tone]').find((el) => !el.disabled) || null; if (pad.tone) pressTone(pad.tone); }
@@ -1042,6 +1056,34 @@
         }
         pad.down = now;
         pad.loop = requestAnimationFrame(padPoll);
+    }
+    // A controller's setup, read once per device until the Controllers view changes it (the storage event).
+    const padMaps = new Map();
+    function padMapOf(p) {
+        const key = String(p.id || 'remote');
+        if (!padMaps.has(key)) padMaps.set(key, window.OVControllers.bindingsFor(p));
+        return padMaps.get(key);
+    }
+    window.addEventListener('storage', (e) => { if (!e.key || String(e.key).startsWith('ov-bot-controller:')) padMaps.clear(); });
+    /** The buttons and the look, as actions: each button once as it goes down; the look at the pad's own pace. */
+    function padActions(r) {
+        const was = pad.actions || new Set();
+        const t = performance.now();
+        const lookPad = lookPads.find((l) => l.enabled());
+        if (lookPad && t - (pad.lookAt || 0) >= LOOK_SEND_MS) {
+            const pan = r.axes.pan || 0, tilt = r.axes.tilt || 0;
+            if (Math.abs(pan) > 0.3) lookPad.step('x', Math.sign(pan));
+            if (Math.abs(tilt) > 0.3) lookPad.step('y', Math.sign(tilt));
+            if (Math.abs(pan) > 0.3 || Math.abs(tilt) > 0.3) pad.lookAt = t;
+        }
+        for (const a of r.pressed) if (!was.has(a)) {
+            if (a === 'stop') { stopDrive(); pad.reset(); }
+            else if (a === 'horn') { pad.tone = $$('[data-tone]').find((el) => !el.disabled) || null; if (pad.tone) pressTone(pad.tone); }
+            else if (a === 'lights') { const h = $('[data-headlight-toggle]'); if (h && !h.disabled) h.click(); }
+            else if (a === 'center' && lookPad) lookPad.center();
+        }
+        if (was.has('horn') && !r.pressed.has('horn') && pad.tone) { releaseTone(pad.tone); pad.tone = null; }
+        pad.actions = new Set(r.pressed);
     }
     const padStart = () => {
         main.dataset.gamepad = 'true';
@@ -2248,7 +2290,7 @@
         if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-pad') {
             if (!(driving && joined)) return;
             const unit = (v) => (Number.isFinite(Number(v)) ? Math.max(-1, Math.min(1, Number(v))) : 0);
-            remotePad = { axes: (Array.isArray(d.axes) ? d.axes.slice(0, 8) : []).map(unit),
+            remotePad = { id: typeof d.id === 'string' ? d.id.slice(0, 200) : 'remote', mapping: d.mapping === 'standard' ? 'standard' : '', axes: (Array.isArray(d.axes) ? d.axes.slice(0, 10) : []).map(unit),
                 buttons: (Array.isArray(d.buttons) ? d.buttons.slice(0, 20) : []).map((b) => b === true), at: performance.now() };
             padStart();
             return;
