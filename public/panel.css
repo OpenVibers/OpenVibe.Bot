@@ -770,7 +770,8 @@ body.bot-mode-compact .bot-compact .bot-drive { background: var(--fill-accent); 
 body.bot-mode-compact .bot-compact .bot-notice { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
 
 /* A control still locked (no Drive yet): it takes the press (its inputs pass it to their box, panel.js asks for the
-   controls) and says so with a small lock at its corner. */
+   controls) and says so in words on the stick, "Tap to drive" (12-02, the owner, of the small lock badge: "wtf is this
+   icon"). */
 #panel[data-role="watcher"] [data-command] input:disabled,
 #panel[data-role="watcher"] [data-command] button:disabled { pointer-events: none; }
 #panel[data-role="watcher"]:has([data-drive]:not([hidden])) :is(.bot-stick, .bot-slider, .widget-drive .drive-pad) { cursor: pointer; }
@@ -780,9 +781,10 @@ body.bot-mode-compact .bot-compact .bot-notice { color: var(--warn); background:
 /* One badge per stick: the overlay's stick is a .bot-stick around a drive pad's .stick, and both drew one (12-02, the
    owner's screenshot: two lock badges side by side over the stream). */
 #panel[data-role="watcher"]:has([data-drive]:not([hidden])) :is(.bot-stick, .widget-drive .drive-pad > .stick:not(.bot-stick .stick))::after {
-  content: ""; position: absolute; right: 6%; top: 6%; width: 18px; height: 18px; border-radius: 50%; pointer-events: none;
-  background: color-mix(in srgb, var(--fill-accent) 85%, transparent) center / 11px 11px no-repeat
-    url("/panel/lock.svg");
+  content: "Tap to drive"; position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); pointer-events: none;
+  padding: 3px 9px; border-radius: 999px; white-space: nowrap; font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: 0.01em;
+  color: var(--on-fill-accent, #fff); background: color-mix(in srgb, var(--fill-accent, #2563eb) 88%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 /* A person's docked overlay: the four edges and their order. The default overlay keeps the rules above; this
@@ -948,23 +950,25 @@ html[data-ov-motion="off"] #panel:not(.bot-surface) .headlight[data-state="pendi
 .bot-surface .bot-headlight { position: relative; display: flex; align-items: center; }
 .bot-surface .bot-headlight .headlight { display: flex; align-items: center; gap: 6px; margin: 0; }
 .bot-surface .bot-headlight .headlight-toggle { all: unset; box-sizing: border-box; position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; cursor: pointer;
-  color: #fff; background: color-mix(in srgb, #0b0f19 62%, transparent); border: 1px solid color-mix(in srgb, #fff 20%, transparent);
-  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); transition: background-color .2s, box-shadow .25s, transform .15s cubic-bezier(.3, 1.4, .4, 1); }
+  color: #fff; background: rgba(8, 12, 22, 0.42); border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: background-color .2s, color .2s, box-shadow .25s, transform .15s cubic-bezier(.3, 1.4, .4, 1); }
 .bot-surface .bot-headlight .headlight-toggle:active { transform: scale(.92); }
 .bot-surface .bot-headlight .headlight-toggle:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 .bot-surface .bot-headlight .headlight-toggle .icon { width: 22px; height: 22px; }
 .bot-surface .bot-headlight .headlight-toggle .control-name, .bot-surface .bot-headlight .headlight-state, .bot-surface .bot-headlight .headlight-unconfirmed {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.bot-surface .bot-headlight .headlight[data-state="on"] .headlight-toggle { color: #1a1300; background: var(--warn, #f59e0b); border-color: transparent;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn, #f59e0b) 30%, transparent), 0 0 20px color-mix(in srgb, var(--warn, #f59e0b) 65%, transparent); }
-.bot-surface .bot-headlight .headlight[data-state="unknown"] .headlight-toggle { border-style: dashed; border-color: color-mix(in srgb, #fff 45%, transparent); }
+.bot-surface .bot-headlight .headlight[data-state="on"] .headlight-toggle { color: #ffd166; border-color: color-mix(in srgb, #ffd166 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, #ffd166 22%, transparent), 0 0 18px color-mix(in srgb, #ffd166 45%, transparent); }
+.bot-surface .bot-headlight .headlight[data-state="unknown"] .headlight-toggle { color: rgba(255, 255, 255, 0.78); }
 .bot-surface .bot-headlight .headlight[data-state="pending"] .headlight-toggle { animation: bot-hl-wait 1.2s ease-in-out infinite; }
 @keyframes bot-hl-wait { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn, #f59e0b) 35%, transparent); } }
 html[data-ov-motion="off"] .bot-surface .bot-headlight .headlight[data-state="pending"] .headlight-toggle { animation: none; }
 .bot-surface .bot-headlight .headlight-choices:not([hidden]) { display: flex; gap: 4px; }
+.bot-surface .bot-headlight .headlight-choices:not([hidden]) { order: -1; padding: 3px; border-radius: 999px; background: rgba(8, 12, 22, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.14); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .bot-surface .bot-headlight .headlight-choices button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; cursor: pointer; font: 700 13px/1 system-ui, sans-serif;
-  color: #fff; background: color-mix(in srgb, #0b0f19 72%, transparent); }
-.bot-surface .bot-headlight .headlight-choices [data-headlight-on] { color: #1a1300; background: var(--warn, #f59e0b); }
+  color: #fff; background: transparent; transition: background-color .15s; }
+.bot-surface .bot-headlight .headlight-choices button:hover, .bot-surface .bot-headlight .headlight-choices button:focus-visible { background: rgba(255, 255, 255, 0.14); }
 .bot-surface .bot-headlight .headlight-note:not([hidden]) { position: absolute; right: 0; bottom: calc(100% + 6px); max-width: 220px; margin: 0; padding: 6px 10px; border-radius: 10px;
   font-size: 12.5px; line-height: 1.3; color: #fff; background: color-mix(in srgb, #0b0f19 82%, transparent); }
 
@@ -1213,4 +1217,93 @@ html[data-ov-motion="off"] .bot-stick .pad--slide .hold { transition: none; }
 @media (max-width: 640px) {
     .ctl-row { grid-template-columns: minmax(0, 1fr); }
     .ctl-tools { justify-content: flex-start; }
+}
+
+
+/* ── One look over the stream and in the panel (12-02, the owner: the headlights "dont really match the ui of the rest of
+   the stream", the ••• "should be like an arrow or something … and should have a tooltip", "overall improve the gui
+   layout of both panel and on stream modes"). ──────────────────────────────────────────────────────────────────────
+
+   Over the stream: the top right is one row of round glass, Drive (until you have the controls), the lights, and the
+   way to the full panel, which says "Panel" where there is room and has a tooltip everywhere. A person's own docked
+   overlay keeps its parts where they put them. */
+.bot-overlay .bot-actions {
+  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+  display: flex; align-items: center; gap: 8px; pointer-events: none;
+}
+.bot-overlay .bot-actions > .bot-drive, .bot-overlay .bot-actions > .bot-more { position: static; }
+.bot-overlay[data-ov-custom] .bot-actions { display: contents; }
+.bot-more { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; transition: background-color .15s, transform .12s; }
+.bot-more .icon { width: 20px; height: 20px; flex: none; }
+.bot-more-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.bot-more:hover, .bot-lights .bot-round:hover { background: rgba(255, 255, 255, 0.16); }
+.bot-more:active, .bot-lights .bot-round:active { transform: scale(0.94); }
+.bot-more:focus-visible, .bot-lights .bot-round:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (min-width: 35rem) {
+  .bot-overlay .bot-more { width: auto; padding: 0 14px 0 12px; border-radius: 22px; font-size: 13px; font-weight: 700; letter-spacing: 0; }
+  .bot-overlay .bot-more-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+}
+@media (max-height: 300px) {
+  .bot-overlay .bot-actions { top: calc(var(--bot-gap) + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); }
+}
+/* The name pill never runs under the row. */
+.bot-overlay .bot-pill { max-width: max(7.5rem, calc(100% - 15rem)); }
+/* The lights (an RGB robot's): the headlights' round glass, warm when on. */
+.bot-lights { display: grid; border-radius: 50%; }
+.bot-lights[hidden] { display: none; }
+.bot-lights .bot-round {
+  all: unset; box-sizing: border-box; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; cursor: pointer;
+  color: #fff; transition: background-color .2s, color .2s, box-shadow .25s, transform .12s;
+}
+.bot-lights .bot-round .icon { width: 22px; height: 22px; }
+.bot-lights .bot-round[aria-pressed="true"] { color: #ffd166; box-shadow: 0 0 0 3px color-mix(in srgb, #ffd166 22%, transparent), 0 0 18px color-mix(in srgb, #ffd166 45%, transparent); }
+@media (prefers-reduced-motion: reduce) { .bot-more, .bot-lights .bot-round { transition: none; } }
+html[data-ov-motion="off"] :is(.bot-more, .bot-lights .bot-round) { transition: none; }
+
+/* The panel: its head lines up with the controls under it (it sat at the frame's left while they were centred). */
+#panel:not(.bot-surface) .panel-head { margin-inline: auto; }
+
+/* The readings, one row of quiet pills for every robot (battery, latency, distance, line …): never a card each. */
+.status-row { display: flex; flex-wrap: wrap; align-items: stretch; }
+.status-row > .widget { flex: 1 1 11rem; min-width: 0; }
+#panel:not(.bot-surface) .widgets:not([data-ov-arranged]):not(.ov-arrange-surface) .status-row .widget-telemetry .readout { font-size: 0.95rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Latency in the row is the round trip; telemetry age and the device link stay on openvibe.bot's own cards. */
+#panel:not(.bot-surface) .widgets:not([data-ov-arranged]):not(.ov-arrange-surface) .status-row .widget-latency .stats { display: flex; }
+#panel:not(.bot-surface) .widgets:not([data-ov-arranged]):not(.ov-arrange-surface) .status-row .widget-latency .stats > .stat:not(:first-child) { display: none; }
+
+/* RGB lights: six colours to tap and Off, our swatches instead of the browser's colour box. */
+.control.colour { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.control.colour .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.swatch {
+  width: 40px; height: 40px; min-width: 40px; min-height: 40px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 2px solid color-mix(in srgb, var(--text) 18%, transparent); background: #fff;
+  box-shadow: inset 0 0 0 2px var(--raised, #111827); transition: transform .12s, border-color .15s;
+}
+.swatch[data-color="#ffffff"] { background: #ffffff; }
+.swatch[data-color="#ffb02e"] { background: #ffb02e; }
+.swatch[data-color="#ff3b30"] { background: #ff3b30; }
+.swatch[data-color="#30d158"] { background: #30d158; }
+.swatch[data-color="#0a84ff"] { background: #0a84ff; }
+.swatch[data-color="#bf5af2"] { background: #bf5af2; }
+.swatch:hover { transform: scale(1.06); }
+.swatch:active { transform: scale(0.94); }
+.swatch[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--raised, #111827), 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.swatch:disabled { opacity: 0.45; cursor: default; transform: none; }
+.swatch-off { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.swatch-off:disabled { opacity: 0.45; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .swatch { transition: none; } }
+html[data-ov-motion="off"] .swatch { transition: none; }
+/* The headlights' box is only their place in the row: the round button and its choice carry the glass. */
+.bot-overlay .bot-headlight.bot-control { background: transparent; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.bot-overlay .bot-headlight .headlight { gap: 8px; }
+/* In a frame: the head over the controls, centred with them (the embed's own head rule set its margins to 0), and a
+   smaller name, since the page around it already names the robot. */
+html.embed-page[data-bot-view="panel"] #panel:not(.bot-surface) > .panel-head { margin-inline: auto; }
+@media (min-width: 44rem) { html.embed-page[data-bot-view="panel"] #panel:not(.bot-surface):not(:has(.widget-camera)) > .panel-head { max-width: 56rem; } }
+html.embed-page[data-bot-view="panel"] #panel:not(.bot-surface) .panel-head h1 { font-size: 1.25rem; }
+/* Each reading as wide as it reads (line tracking's three sensors fit whole). */
+.status-row > .widget { flex: 1 1 auto; }
+/* The drive spans the rows beside it: it fills them, its stick in the middle, so no hole opens under it. */
+@media (min-width: 44rem) {
+  .widgets:not([data-ov-arranged]):not(.ov-arrange-surface):not(:has(.widget-camera, .widget-video_click)) > .widget-drive { align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
 }

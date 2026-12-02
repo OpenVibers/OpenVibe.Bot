@@ -1268,11 +1268,27 @@
     window.addEventListener('pagehide', stopRepeats);
     window.addEventListener('ov-bot-release-all', stopRepeats);
     const rgb = (hex) => ({ r: parseInt(hex.slice(1, 3), 16), g: parseInt(hex.slice(3, 5), 16), b: parseInt(hex.slice(5, 7), 16) });
-    $$('[data-rgb]').forEach((el) => {
-        const push = throttled(() => send('actuator', { name: el.dataset.rgb, value: rgb(el.value) }));
-        el.addEventListener('input', push);
-    });
-    $$('[data-rgb-off]').forEach((el) => el.addEventListener('click', () => send('actuator', { name: el.dataset.rgbOff, value: null })));
+    // RGB lights: the panel's swatches and Off, and the overlay's bulb (white or off). What this page last sent is what
+    // they show; the robot reports no colour.
+    const lightsShown = new Map();   // actuator name → the hex last sent, or null for off
+    function paintLights(name) {
+        const hex = lightsShown.get(name) || null;
+        for (const b of $$('[data-rgb-set]')) if (b.dataset.rgbSet === name) b.setAttribute('aria-pressed', String(b.dataset.color === hex));
+        for (const b of $$('[data-rgb-flip]')) {
+            if (b.dataset.rgbFlip !== name) continue;
+            b.setAttribute('aria-pressed', String(!!hex));
+            b.setAttribute('aria-label', hex ? 'Lights: on. Turn them off' : 'Lights: off. Turn them on');
+            b.title = hex ? 'Lights: on' : 'Lights: off';
+        }
+    }
+    function setLights(name, hex) {
+        if (!send('actuator', { name, value: hex ? rgb(hex) : null })) return;
+        lightsShown.set(name, hex);
+        paintLights(name);
+    }
+    $$('[data-rgb-set]').forEach((el) => el.addEventListener('click', () => setLights(el.dataset.rgbSet, el.dataset.color)));
+    $$('[data-rgb-off]').forEach((el) => el.addEventListener('click', () => setLights(el.dataset.rgbOff, null)));
+    $$('[data-rgb-flip]').forEach((el) => el.addEventListener('click', () => setLights(el.dataset.rgbFlip, lightsShown.get(el.dataset.rgbFlip) ? null : '#ffffff')));
     $$('[data-bool]').forEach((el) => el.addEventListener('change', () => send('actuator', { name: el.dataset.bool, value: el.checked })));
 
     // ── LOOI headlights ───────────────────────────────────────────────────────────────────────────────
@@ -1677,6 +1693,8 @@
     // ── State ─────────────────────────────────────────────────────────────────────────────────────────
     function enableControls() {
         for (const el of $$('[data-headlight] button')) el.disabled = !(joined && allowed.includes('headlight'));
+        // The overlay's lights bulb: for the owner, a Mod or an Operator, once the robot takes their actuator commands.
+        for (const el of $$('[data-rgb-wrap]')) el.hidden = !(joined && allowed.includes('actuator') && ['owner', 'mod', 'operator'].includes(myRole));
         for (const section of $$('[data-command]')) {
             const ok = joined && allowed.includes(JSON.parse(section.dataset.command).kind);
             // The pad's arrangement is this person's own and works offline: it is never a control of the robot.
@@ -1980,6 +1998,9 @@
             }
         }
         for (const b of $$('[data-set-action]', robotEl)) b.disabled = !can;
+        // Nothing to read or pick here (a watcher, before the robot says anything): no empty "Robot" card (12-02).
+        const shows = (el) => !!el && !el.hidden && (el !== chipsEl || el.children.length > 0);
+        robotEl.hidden = !(shows(readyEl) || shows(chipsEl) || (setsEl && !setsEl.hidden));
     }
     function pickSetting(name, value) {
         const id = send('setting', value === undefined ? { name } : { name, value });

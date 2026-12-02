@@ -48,6 +48,12 @@ const { renderPanel } = require('../server/web/render');
         // 12-02: Maticus's channel still showed his old, offline robot; its owner is told which one, and how to switch.
         assert.match(embedded, /data-owner-offline role="status" hidden>[^<]*is offline\. To show another of your robots here[\s\S]*Put the buttons under my OpenVibe\.Live stream[\s\S]*href="\/robots" target="_blank"/);
         assert.ok(!page.includes('data-owner-offline'), 'only in a frame on someone\'s stream');
+        // 12-02, the owner: the ••• "should be like an arrow … and should have a tooltip", the lights "dont really match",
+        // "improve the gui layout of both panel and on stream modes".
+        assert.match(overlay, /<div class="bot-actions">[\s\S]*data-rgb-flip="lights"[\s\S]*<button type="button" class="bot-more bot-control"[^>]*title="Open the full panel under the video"><svg[^>]*>[\s\S]*?<\/svg><span class="bot-more-label">Panel<\/span><\/button><\/div>/, 'one row at the top right: the lights, then Panel with its mark, word and tooltip');
+        assert.ok(!overlay.includes('•••'), 'no ••• any more');
+        assert.ok(!embedded.includes('type="color"') && /data-rgb-set="lights" data-color="#ffffff"/.test(embedded) && embedded.includes('data-rgb-off="lights"'), 'the lights are swatches and Off, never the browser\'s colour box');
+        assert.match(embedded, /<div class="status-row" data-status-row>(?:[\s\S](?!data-widget="drive"))*data-widget="telemetry"[\s\S]*data-widget="battery"/, 'the readings share one row');
         assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8'), /\[data-owner-offline\]'\)\) el\.hidden = !\(now === 'offline' && myRole === 'owner'\)/);
         assert.ok(overlay.includes('<div class="pad pad--slide" data-bot-hit>'), 'a hit area of their own: Live clips its frame to those (12-02)');
         assert.ok(!overlay.includes('data-stick-mode') && !embedded.includes('data-stick-mode'), 'no Turn/Slide toggle anywhere');
