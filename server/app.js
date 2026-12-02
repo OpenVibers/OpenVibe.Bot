@@ -230,6 +230,8 @@ function createApp(opts = {}) {
     // Link's frame limit), so this route takes a body up to that (11-18: a 10 s speech segment for the shared node's
     // Parakeet was refused 413 at 64 KB).
     app.use(/^\/api\/v1\/jobs$/, express.json({ limit: '1mb' }));
+    // A clip of speech for a robot's speaker (POST /robots/:id/speech): the channel's chat TTS, base64.
+    app.use(/^\/api\/v1\/robots\/[^/]+\/speech$/, express.json({ limit: '1100kb' }));
     app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims }));
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
     // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the
