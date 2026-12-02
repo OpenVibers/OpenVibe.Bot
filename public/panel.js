@@ -576,7 +576,8 @@
         if (held && held.src.has('stick')) holdRelease(DRIVE, 'stick');
     }
     for (const b of modeButtons) b.addEventListener('click', () => setStickMode(stickX === STICK.x));
-    try { if (localStorage.getItem(MODE_KEY) === 'slide') setStickMode(true, false); } catch { /* not kept */ }
+    // 12-01: no Turn/Slide toggle any more (the stick turns, two buttons slide); a remembered "slide" is forgotten.
+    try { localStorage.removeItem(MODE_KEY); } catch { /* not kept */ }
 
     // ── A robot made of buttons drives too (Maticus, 2026-10-27: "WASD keyboard AND game controller … that cool virtual
     // joystick from the sim") ──────────────────────────────────────────────────────────────────────────────────
@@ -2091,6 +2092,14 @@
 
     function onFrame(m) {
         if (m.type === 'joined') {
+            // In a Live channel's frame, a watcher asks the page once, quietly, for its person's control ticket (12-01:
+            // the owner, on a robot everyone drives, was a crowd guest: no lights, and "in a crowd you steer …").
+            if (framed && m.role === 'watcher' && !silentAsked && !ticket) {
+                silentAsked = true;
+                for (const origin of PARENTS) {
+                    try { window.parent.postMessage({ type: 'ov-bot-ticket-request', robot_id: ROBOT_ID, silent: true }, origin); } catch { /* not that origin */ }
+                }
+            }
             paintGuest(m);
             joined = true; retry = 0;
             allowed = m.allowed_commands || [];
@@ -2201,6 +2210,7 @@
     }
     let parentSilent = false;
     let asked = null;
+    let silentAsked = false;
     let popup = null;
     const openPopup = () => {
         popup = window.open(`/panel/${encodeURIComponent(ROBOT_ID)}/drive`, 'ov-bot-drive', 'popup,width=440,height=560');
@@ -2245,6 +2255,7 @@
         }
         if (fromParent && d.type === 'ov-bot-ticket-none' && d.robot_id === ROBOT_ID) {
             clearTimeout(asked);
+            if (silentAsked && !asked) return;   // the quiet ask on joining: signed out or no role, nothing to say
             if (guestOffered && !guestTurn) { notice(''); raw({ type: 'take_turn' }); return; }
             if (crowdGuest) { notice(''); return; }   // signed out, and steering already: nothing to sign in for
             notice(typeof d.message === 'string' ? d.message.slice(0, 200) : 'You cannot drive this robot from here.');
