@@ -632,6 +632,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const role = await domain.members.roleOf(robot.id, subject);
         if (role !== 'owner' && role !== 'mod') fail(403, 'bot.forbidden', 'only the channel of the robot\'s owner or a Mod speaks on it');
         const b = req.body || {};
+        // { skip: true }: a Mod skipped or cleared the channel's TTS; the robot stops the clip it is playing.
+        if (b.skip === true) {
+            const skipped = hub.speak(robot.id, subject, { skip: true });
+            if (skipped.result === 'refused') fail(commandRefusalStatus(skipped.code), skipped.code, skipped.reason || null);
+            return res.json({ robot_id: robot.id, ...skipped });
+        }
         const audio = typeof b.audio_b64 === 'string' ? b.audio_b64 : '';
         if (!audio || audio.length > SPEECH_MAX_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(audio)) fail(422, 'bot.invalid_input', `audio_b64 must be base64, at most ${SPEECH_MAX_B64} characters`);
         const mime = String(b.mime || 'audio/mpeg').split(';')[0].trim().toLowerCase();
