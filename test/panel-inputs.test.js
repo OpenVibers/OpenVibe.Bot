@@ -116,14 +116,14 @@ const buttonsOf = (profile, allowed = ['button']) => renderWidget(profile.widget
     await check('panel.js: the page around the frame gets the controls state and may send keys and its gamepad, nothing else', () => {
         const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.js'), 'utf8');
         assert.ok(js.includes("const msg = { type: 'ov-bot-controls', robot_id: ROBOT_ID, active: keys.length > 0, keys, pad: keys.length > 0 };"));
-        assert.ok(js.includes('const keys = driving && joined ? controlKeys() : [];'), 'active only while driving');
+        assert.ok(js.includes('const keys = (driving || crowdGuest) && joined ? controlKeys() : [];'), 'active only while driving, or steering with the crowd as a guest (12-03)');
         assert.ok(js.includes('try { window.parent.postMessage(msg, origin); }'), 'only to the allowed origins');
         assert.ok(/stopDriving\(text\) \{\n\s+driving = false; watcher = true; ticket = null;\n\s+announceControls\(\);/.test(js), 'ending the drive says so');
         const listener = js.slice(js.indexOf("window.addEventListener('message', (e) => {"));
         assert.ok(listener.indexOf("if (!fromPopup && !fromParent) return;") < listener.indexOf("d.type === 'ov-bot-key'"), 'from the allowed page only');
         assert.ok(listener.includes("if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-key' && typeof d.code === 'string') {"));
-        assert.ok(listener.includes('if (d.down && !(driving && joined)) return;'), 'a press only while driving; a release always');
-        assert.ok(listener.includes("if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-pad') {") && listener.includes('if (!(driving && joined)) return;'));
+        assert.ok(listener.includes('if (d.down && !((driving || crowdGuest) && joined)) return;'), 'a press only while driving (or a crowd guest); a release always');
+        assert.ok(listener.includes("if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-pad') {") && listener.includes('if (!((driving || crowdGuest) && joined)) return;'));
         assert.ok(listener.includes('Math.max(-1, Math.min(1, Number(v)))') && listener.includes('.map((b) => b === true)'), 'the pad is clamped and typed');
         assert.ok(js.includes('const profileKey = (e) => (e.remote || main.contains(document.activeElement)) &&'));
     });
