@@ -55,7 +55,8 @@ const WIDGETS = new Set(['drive', 'pan-tilt', 'servo', 'lights', 'horn', 'speake
 // `phone`: a phone that is the device itself, from its browser (public/phone-device.js), no Link and nothing installed.
 // `plugin`: a community OpenVibe Link plugin, named in mapping.plugin, that the robot's owner installs (Contracts 0.160.0;
 // community profiles are reviewed and signed before robots can use them, server/submissions.js).
-const DRIVERS = new Set(['pca9685', 'ads7830', 'cozmo', 'looi', 'onvif', 'sim', 'relay', 'phone', 'plugin']);
+// `stage` (contracts 0.458.0): no device at all, a stream's stage (stream.stage, server/stage).
+const DRIVERS = new Set(['pca9685', 'ads7830', 'cozmo', 'looi', 'onvif', 'sim', 'relay', 'phone', 'plugin', 'stage']);
 const PLUGIN_NAME = /^[a-z][a-z0-9_-]{1,40}$/;
 
 const ID_RE = /^[a-z][a-z0-9._-]{1,63}$/;

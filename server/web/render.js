@@ -240,8 +240,7 @@ function actuatorControl(name, a, enabled, profileId = '') {
  * A profile with a camera widget and no camera entry still gets one slot.
  */
 const isSim = (profile) => !!(profile && profile.mapping && profile.mapping.driver === 'sim');
-/** A stream stage (stream.stage): no hardware, no device ever, only its stage (server/stage). Known by its capability:
- *  its mapping names `relay` only because the contract's driver list has no "none" yet. */
+/** A stream stage (stream.stage): no hardware, no device ever, only its stage (server/stage); driver `stage`. */
 const isStage = (profile) => !!(profile && Array.isArray(profile.capabilities) && profile.capabilities.includes('stage'));
 
 /** The panel's scripts: the client, plus the shared arena and its camera for a simulated robot (and /try's local rover). */
