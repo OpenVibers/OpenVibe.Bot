@@ -94,6 +94,11 @@ const { renderPanel, renderEmbedRefused } = require('../server/web/render');
         assert.deepStrictEqual([stranger.status, stranger.json.code], [403, 'bot.not_an_operator'], 'a private robot');
         const queue = await forPerson(open.id, bob);
         assert.deepStrictEqual([queue.status, queue.json.role], [200, 'queue'], 'anyone signed in on a queue robot');
+        // 12-03: on a robot everyone drives at once, anyone signed in steers as themselves (and the page's keys and gamepad
+        // reach the panel); they were left a signed-out guest.
+        const { robot: crowdBot } = await t.robot(alex, { name: 'Everyone', access_policy: 'crowd' });
+        const crowd = await forPerson(crowdBot.id, bob);
+        assert.deepStrictEqual([crowd.status, crowd.json.role], [200, 'crowd'], 'anyone signed in on a crowd robot');
         assert.strictEqual((await forPerson(robot.id, alex, ['bot.robot.read'])).status, 403, 'needs bot.robot.control');
         assert.strictEqual((await forPerson(robot.id, null)).status, 422, 'a service must name the person');
         assert.strictEqual((await t.call('POST', `/api/v1/robots/${robot.id}/control-ticket`, { user: bob })).status, 403, 'a person asking for their own, on a private robot');

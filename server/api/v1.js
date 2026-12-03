@@ -560,9 +560,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const subject = actedFor(req);
         const robot = await domain.robots.get(req.params.id);
         if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
+        // A robot everyone drives at once (crowd): anyone signed in on the page steers with the crowd as themselves (12-03:
+        // they were left a signed-out guest, unnamed, and the page's keys and gamepad never reached the panel).
         // A public robot with an open stage (a game, a scoreboard): anyone signed in on the page plays it as themselves,
-        // as a viewer, who has no robot commands (realtime.js onJoin gives them the same role).
+        // as a viewer, who has no robot commands (realtime.js onJoin gives both the same role).
         const role = (await domain.members.roleOf(robot.id, subject)) || (robot.access_policy === 'queue' ? 'queue' : null)
+            || (robot.access_policy === 'crowd' ? 'crowd' : null)
             || (robot.embed_public && await hub.stageOpen(robot.id) ? 'viewer' : null);
         if (!role) fail(403, 'bot.not_an_operator', 'the owner decides who may drive this robot');
         const t = hub.issueControlTicket({ kind: 'user', subject }, robot.id);

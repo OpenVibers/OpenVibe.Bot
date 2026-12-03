@@ -267,6 +267,7 @@
     let watcher = main.dataset.role === 'watcher';
     let ticket = null;        // the next control ticket (the embed's Drive), spent by the connect that offers it
     let driving = false;      // joined /control with a ticket
+    let crowdGuest = false;   // a signed-out viewer steering with the crowd (set when /watch joins; read by announceControls)
     const HOLD_MS = Number(main.dataset.holdMs) || 150;
     const MIN_GAP_MS = 40;        // a moving stick sends at most this often between the hold re-sends
     const STICK_DEADZONE = 0.12;  // touch joystick, fraction of its radius
@@ -1832,7 +1833,9 @@
     }
     function announceControls() {
         if (!framed) return;
-        const keys = driving && joined ? controlKeys() : [];
+        // A crowd's guest steers too (12-03, LuckyJack: a gamepad "showing inputs but not controlling"): the page sends
+        // its keys and gamepad to them as to anyone driving.
+        const keys = (driving || crowdGuest) && joined ? controlKeys() : [];
         const msg = { type: 'ov-bot-controls', robot_id: ROBOT_ID, active: keys.length > 0, keys, pad: keys.length > 0 };
         const text = JSON.stringify(msg);
         if (text === announced) return;
@@ -2230,7 +2233,6 @@
     // A signed-out viewer of a robot everyone drives at once (crowd control with guests, "Everyone at once"): /watch
     // already lets them steer, so there is nothing to sign in for (the owner, 11-30: the panel still said "Sign in on
     // OpenVibe.Live to drive the robot" beside a Drive button, so nobody knew they could).
-    let crowdGuest = false;
     const placeKey = `ovbot-guest-${ROBOT_ID}`;
     const keptPlace = () => { try { return sessionStorage.getItem(placeKey); } catch { return null; } };
     const keepPlace = (token) => { try { if (token) sessionStorage.setItem(placeKey, token); else sessionStorage.removeItem(placeKey); } catch { /* a place for this page only */ } };
@@ -2410,14 +2412,14 @@
         // The page's keys and gamepad while this panel drives (announceControls): the same handlers as this frame's own.
         // A key's release always goes through, so nothing stays held when driving ends between press and release.
         if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-key' && typeof d.code === 'string') {
-            if (d.down && !(driving && joined)) return;
+            if (d.down && !((driving || crowdGuest) && joined)) return;
             const ev = { code: d.code.slice(0, 40), key: typeof d.key === 'string' ? d.key.slice(0, 20) : '', repeat: d.repeat === true,
                 remote: true, target: document.body, preventDefault() {} };
             if (d.down) onKeyDown(ev); else onKeyUp(ev);
             return;
         }
         if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-pad') {
-            if (!(driving && joined)) return;
+            if (!((driving || crowdGuest) && joined)) return;
             const unit = (v) => (Number.isFinite(Number(v)) ? Math.max(-1, Math.min(1, Number(v))) : 0);
             remotePad = { id: typeof d.id === 'string' ? d.id.slice(0, 200) : 'remote', mapping: d.mapping === 'standard' ? 'standard' : '', axes: (Array.isArray(d.axes) ? d.axes.slice(0, 10) : []).map(unit),
                 buttons: (Array.isArray(d.buttons) ? d.buttons.slice(0, 20) : []).map((b) => b === true), at: performance.now() };
