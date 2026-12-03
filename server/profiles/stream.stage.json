@@ -1,0 +1,29 @@
+{
+  "id": "stream.stage",
+  "version": 1,
+  "name": "A stream (no robot)",
+  "vendor": "OpenVibe",
+  "kind": "server",
+  "description": "No hardware at all: a stage for any stream, a fish tank, a desk, a game. Put a game every viewer plays together, live counts, pictures and buttons over your video on OpenVibe Live; OpenVibe Bot runs it.",
+  "capabilities": [
+    "stage"
+  ],
+  "mapping": {
+    "driver": "relay"
+  },
+  "commands": {},
+  "widgets": [
+    {
+      "type": "stage",
+      "capability": "stage",
+      "label": "Stage",
+      "order": 1
+    }
+  ],
+  "limits": {
+    "max_speed": 1,
+    "max_turn": 1,
+    "max_command_ms": 300,
+    "heartbeat_ms": 1000
+  }
+}

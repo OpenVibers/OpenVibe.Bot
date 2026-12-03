@@ -14,7 +14,7 @@ function renderStageEditor({ robot, liveUrl = null, isPublic = false }) {
 <a class="se-back" href="/panel/${id}">${esc(robot.name)}</a>
 <h1>Stage</h1>
 <p class="se-lede">What your viewers see and play over your stream: a game everyone plays together, live counts, pictures, buttons.</p>
-${isPublic ? '' : `<p class="se-warn" role="status">Only this robot's members see the stage until you show it on your stream (in the robot's settings).</p>`}
+${isPublic ? '' : `<form class="se-warn" method="post" action="/robots/${id}/on-stream"><span>Only its members see the stage until you show it on your stream.</span><button class="se-btn is-primary" type="submit">Show on your stream</button></form>`}
 </header>
 <section class="se-preview" aria-label="Live preview">
 <div class="se-screen"><iframe title="Your stage, live" src="/panel/${id}/embed?mode=overlay&amp;video=0" loading="lazy"></iframe></div>
