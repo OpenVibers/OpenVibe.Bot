@@ -1,0 +1,134 @@
+'use strict';
+/**
+ * The stage's API (design ~/openvibe/research-2026-12-03/stage.md), under /api/v1. The robot's owner, a service acting
+ * for them, or their agent (the same calls Bot's MCP stage tools make):
+ *
+ *   GET    /robots/:id/stage                    the elements (a game with its code), pictures, the catalog, templates,
+ *                                               and how the game is running
+ *   POST   /robots/:id/stage/elements           add one { kind, name, props, place, visible, enabled, code? }
+ *   PATCH  /robots/:id/stage/elements/:eid      change one (a game's new code is checked first, and starts a new world)
+ *   DELETE /robots/:id/stage/elements/:eid
+ *   POST   /robots/:id/stage/check              { code } → does this game load, take a join and a tap, and answer a view
+ *   POST   /robots/:id/stage/assets?name=       a picture's bytes (image/png, image/webp, image/gif; 1 MB, 4096 px)
+ *   DELETE /robots/:id/stage/assets/:aid
+ *   POST   /robots/:id/stage/actions            { action, args } an owner tool of the game: food, reset, remove …
+ *   POST   /robots/:id/stage/reset              the game's world starts again (players keep their saved progress)
+ *
+ * Every change tells the robot's viewers at once (games.changed). A game is checked in the sandbox before it is saved.
+ */
+const express = require('express');
+const { fail } = require('../util');
+const { KINDS } = require('./catalog');
+const { present, sniffImage } = require('./store');
+const { TEMPLATES, templateCode } = require('./games');
+
+const MAX_ASSET = 1024 * 1024;
+const MAX_SIDE = 4096;
+
+function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
+    const store = domain.stage;
+    const ready = () => { if (!store || !stageGames) fail(503, 'bot.stage_unavailable', 'the stage is not available here'); };
+
+    async function checkGame(body, had) {
+        const kind = had ? had.kind : body.kind;
+        if (kind !== 'game') return;
+        const template = body.props && body.props.template !== undefined ? body.props.template : had && had.props && had.props.template;
+        const code = body.code !== undefined ? body.code : null;
+        if (code == null && !(had && had.code) && !TEMPLATES[template]) fail(422, 'bot.invalid_element', `a game needs code or a template (${Object.keys(TEMPLATES).join(', ')})`);
+        if (typeof code === 'string' && code.trim()) {
+            const c = await stageGames.check(code);
+            if (!c.ok) fail(422, 'bot.game_failed', c.error);
+        }
+    }
+
+    r.get('/robots/:id/stage', wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const list = await store.list(robot.id);
+        res.json({
+            elements: list.map((e) => present(e, { code: true })),
+            assets: await store.assets(robot.id),
+            catalog: Object.entries(KINDS).map(([kind, k]) => ({ kind, label: k.label, words: k.words, props: k.props })),
+            templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
+            game: stageGames.running(robot.id),
+        });
+    }));
+    r.get('/robots/:id/stage/templates/:tid', wrap(async (req, res) => {
+        ready();
+        await owner(req, req.params.id);
+        const code = templateCode(req.params.tid);
+        if (!code) fail(404, 'bot.template_not_found', `no template ${req.params.tid}`);
+        res.json({ id: req.params.tid, name: TEMPLATES[req.params.tid].name, code });
+    }));
+    r.post('/robots/:id/stage/elements', manage, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const body = req.body || {};
+        await checkGame(body, null);
+        const made = await store.create(robot.id, me(req), body);
+        await stageGames.changed(robot.id);
+        res.status(201).json({ element: present(made, { code: true }) });
+    }));
+    r.patch('/robots/:id/stage/elements/:eid', manage, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const had = await store.get(robot.id, req.params.eid);
+        if (!had) fail(404, 'bot.element_not_found', 'no such element on this robot\'s stage');
+        await checkGame(req.body || {}, had);
+        const updated = await store.update(robot.id, had.id, req.body || {});
+        await stageGames.changed(robot.id);
+        res.json({ element: present(updated, { code: true }) });
+    }));
+    r.delete('/robots/:id/stage/elements/:eid', manage, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        if (!(await store.remove(robot.id, req.params.eid))) fail(404, 'bot.element_not_found', 'no such element on this robot\'s stage');
+        await stageGames.changed(robot.id);
+        res.status(204).end();
+    }));
+    r.post('/robots/:id/stage/check', manage, wrap(async (req, res) => {
+        ready();
+        await owner(req, req.params.id);
+        res.json(await stageGames.check(String((req.body && req.body.code) || '')));
+    }));
+    r.post('/robots/:id/stage/assets', manage, express.raw({ type: ['image/png', 'image/webp', 'image/gif'], limit: MAX_ASSET }), wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const bytes = Buffer.isBuffer(req.body) ? req.body : null;
+        if (!bytes || !bytes.length) fail(415, 'bot.invalid_asset', 'send the picture\'s bytes as image/png, image/webp or image/gif');
+        const kind = sniffImage(bytes);
+        if (!kind) fail(415, 'bot.invalid_asset', 'that is not a PNG, WebP or GIF picture');
+        if (!kind.width || !kind.height || kind.width > MAX_SIDE || kind.height > MAX_SIDE) fail(422, 'bot.invalid_asset', `a picture is at most ${MAX_SIDE} px on a side`);
+        const name = String(req.query.name || 'picture').replace(/[^\w .()-]/g, '').slice(0, 80) || 'picture';
+        res.status(201).json({ asset: await store.putAsset(robot.id, me(req), { name, mime: kind.mime, bytes, width: kind.width, height: kind.height }) });
+    }));
+    r.delete('/robots/:id/stage/assets/:aid', manage, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        if (!(await store.removeAsset(robot.id, req.params.aid))) fail(404, 'bot.asset_not_found', 'no such picture on this robot\'s stage');
+        res.status(204).end();
+    }));
+    // The owner's tools from outside the overlay (an agent, a routine, the editor): the same queue the overlay uses.
+    r.post('/robots/:id/stage/actions', manage, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const g = await stageGames.attach(robot.id);
+        if (!g) fail(409, 'bot.no_game', 'this stage has no game on');
+        const body = req.body || {};
+        const answer = await new Promise((resolve) => {
+            const r0 = stageGames.owner({ robotId: robot.id, role: 'owner', playerId: me(req) }, { action: body.action, args: body.args }, resolve);
+            if (!r0.ok) resolve(r0);
+            setTimeout(() => resolve({ ok: true, queued: true }), 3000).unref();
+        });
+        if (!answer.ok) fail(409, 'bot.game_refused', answer.error || 'the game refused that');
+        res.json({ ok: true, ...(answer.queued ? { queued: true } : {}) });
+    }));
+    r.post('/robots/:id/stage/reset', manage, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        await stageGames.changed(robot.id, { reset: true });
+        res.json({ ok: true });
+    }));
+}
+
+module.exports = { stageRoutes, MAX_ASSET };

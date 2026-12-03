@@ -90,6 +90,10 @@ function createApp(opts = {}) {
     routines = createRoutines({ db, domain, hub, now, log, tickMs: config.automation.routineTickMs });
     // People's own crowd mixers (plan §H2 stage 3): their saved code; the hub runs it (server/crowd/custom.js).
     domain.crowdMixers = require('./crowd/store').createMixerStore({ db, now });
+    // The stage (server/stage): what a robot's owner puts on their stream, and its game, run here in QuickJS.
+    domain.stage = require('./stage/store').createStageStore({ db, now });
+    const stageGames = opts.stageGames || require('./stage/games').createStageGames({ store: domain.stage, hub: hub.stageHub(), log, now });
+    hub.bindStage(stageGames);
     const submissions = createSubmissions({ db, config, now, log });
     // Devices that ask to be added (the installer with no code, /link): the approval makes the robot; once its device
     // has paired, what the owner asked for is turned on (server/claims.js).
@@ -233,7 +237,7 @@ function createApp(opts = {}) {
     app.use(/^\/api\/v1\/jobs$/, express.json({ limit: '1mb' }));
     // A clip of speech for a robot's speaker (POST /robots/:id/speech): the channel's chat TTS, base64.
     app.use(/^\/api\/v1\/robots\/[^/]+\/speech$/, express.json({ limit: '1100kb' }));
-    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims }));
+    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames }));
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
     // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the
     // person's own or a delegated one naming Bot; never a cookie, so no page's session can be ridden here.
@@ -297,7 +301,7 @@ function createApp(opts = {}) {
         return res.status(500).type('text/plain').send('Something went wrong\n');
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames });
     return app;
 }
 

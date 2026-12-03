@@ -1,0 +1,365 @@
+'use strict';
+/**
+ * Stage games (design ~/openvibe/research-2026-12-03/stage.md; Maticus's Shrimp Quest, 12-03): one world per robot's
+ * game element, run on Bot in QuickJS (worker.js) and drawn by every viewer from the same view. Bot is the only
+ * authority: a viewer's tap is a request, and these rules sit before every game and no game can change them:
+ *   - who may play: signed-in people, and guests while the owner allows them (settings.guests);
+ *   - a tap rate limit per player (settings.tap_ms), a cap on players (settings.max_players, the game checks it too),
+ *     and the robot's time-outs (the play-by-play's moderation);
+ *   - the owner's tools (food, reset, remove …) only from the owner or a Mod;
+ *   - a game that throws or runs late skips that tick; after FAIL_LIMIT failed ticks in a row it stops until saved again;
+ *   - saves for signed-in players only (store.putSaves), the world snapshotted every SNAPSHOT_MS.
+ * A game ticks only while someone watches its robot, and is dropped a minute after the last viewer left.
+ *
+ *   createStageGames({ store, hub, log, now, limits, WorkerImpl, templates }) → {
+ *     attach(robotId), frameFor(robotId, viewer), input(viewer, msg), owner(viewer, msg), left(viewer),
+ *     changed(robotId), running(robotId), close(),
+ *   }
+ *   hub: { send(conn, type, fields), subscribers(robotId) → [conn], viewerOf(conn) → viewer }
+ *   viewer: { conn, robotId, playerId, name, guest, role, signedIn }
+ */
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { cleanView, cleanSettings } = require('./catalog');
+const { present } = require('./store');
+
+const LIMITS = Object.freeze({ memory: 16 * 1024 * 1024, loadMs: 500, callMs: 20 });
+const FAIL_LIMIT = 20;
+const REPLY_MS = 400;
+const LOAD_REPLY_MS = 4000;
+const SNAPSHOT_MS = 30000;
+const SAVES_EVERY_MS = 5000;
+const IDLE_DROP_MS = 60000;
+const MAX_CALLS = 200;
+
+const TEMPLATES = Object.freeze({
+    'shrimp-quest': { name: 'Shrimp Quest', file: path.join(__dirname, 'templates', 'shrimp-quest.js'), words: 'Viewers spawn a shrimp, tap where it swims, and grow by eating the food you drop.' },
+});
+const templateCode = (name) => { const t = TEMPLATES[name]; return t ? fs.readFileSync(t.file, 'utf8') : null; };
+
+function createStageGames({ store, hub, log = console, now = () => Date.now(), limits = LIMITS, WorkerImpl = null }) {
+    let worker = null;
+    let seq = 0;
+    let closed = false;
+    const waiting = new Map();   // id → { resolve, timer }
+    const games = new Map();     // robotId → game
+    const elementsCache = new Map();   // robotId → { at, list }
+
+    function spawn() {
+        if (worker || closed) return worker;
+        const W = WorkerImpl || require('worker_threads').Worker;
+        worker = new W(path.join(__dirname, 'worker.js'));
+        if (typeof worker.unref === 'function') worker.unref();
+        worker.on('message', (msg) => {
+            const w = msg && waiting.get(msg.id);
+            if (!w) return;
+            waiting.delete(msg.id); clearTimeout(w.timer); w.resolve(msg);
+        });
+        const lost = (why) => {
+            worker = null;
+            for (const g of games.values()) g.loaded = false;
+            for (const [id, w] of waiting) { clearTimeout(w.timer); w.resolve({ id, error: why }); }
+            waiting.clear();
+        };
+        worker.on('error', (err) => { log.warn(`[stage] game worker failed: ${err && err.message}`); lost('the game worker stopped'); });
+        worker.on('exit', () => lost('the game worker stopped'));
+        return worker;
+    }
+    function ask(msg, ms) {
+        const w = spawn();
+        if (!w) return Promise.resolve({ error: 'closed' });
+        const id = ++seq;
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => { waiting.delete(id); resolve({ id, error: 'no answer in time' }); }, ms);
+            if (typeof timer.unref === 'function') timer.unref();
+            waiting.set(id, { resolve, timer });
+            w.postMessage({ ...msg, id });
+        });
+    }
+
+    async function elementsOf(robotId, fresh = false) {
+        const hit = elementsCache.get(robotId);
+        if (hit && !fresh && now() - hit.at < 30000) return hit.list;
+        const list = await store.list(robotId);
+        elementsCache.set(robotId, { at: now(), list });
+        return list;
+    }
+    const gameElement = (list) => list.find((e) => e.kind === 'game' && e.enabled) || null;
+    const codeOf = (el) => el.code || templateCode(el.props && el.props.template) || null;
+
+    // ── One robot's game ─────────────────────────────────────────────────────────────────────────────────────────
+    async function attach(robotId) {
+        const list = await elementsOf(robotId);
+        const el = gameElement(list);
+        let g = games.get(robotId);
+        if (g && (!el || g.element.id !== el.id || g.element.revision !== el.revision)) { await stop(robotId, { snapshot: !!el && g.element.id === el.id && g.element.revision === el.revision }); g = null; }
+        if (!el) return null;
+        if (g) {
+            g.element = el; g.settings = cleanSettings(el.props && el.props.settings); g.idleSince = 0;
+            if (!g.timer && !g.error) start(g);
+            return g;
+        }
+        g = {
+            robotId, element: el, settings: cleanSettings(el.props && el.props.settings), meta: null, loaded: false, loading: null,
+            timer: null, busy: false, calls: [], taps: new Map(), players: new Map(), failures: 0, error: null, lastView: null,
+            viewText: '', viewSeq: 0, lastStep: 0, lastSnapshot: now(), lastSaves: now(), savedText: new Map(), idleSince: 0,
+        };
+        games.set(robotId, g);
+        await load(g);
+        if (!g.error) start(g);
+        return g;
+    }
+
+    async function load(g) {
+        if (g.loading) return g.loading;
+        g.loading = (async () => {
+            const code = codeOf(g.element);
+            if (!code) { g.error = 'This game has no code yet.'; return; }
+            const snap = await store.world(g.element.id).catch(() => null);
+            const world = snap && snap.revision === g.element.revision ? snap.world : null;
+            const r = await ask({ type: 'load', key: g.element.id, code, world, limits }, LOAD_REPLY_MS + limits.loadMs);
+            if (!r.ok) { g.error = `It did not start: ${r.error || 'no answer'}`; g.loaded = false; return; }
+            const meta = r.meta && typeof r.meta === 'object' ? r.meta : {};
+            g.meta = {
+                name: typeof meta.name === 'string' ? meta.name.slice(0, 60) : g.element.name,
+                tick_hz: Math.min(20, Math.max(2, Number(meta.tick_hz) || 10)),
+                styles: Array.isArray(meta.styles) ? meta.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, 12) : [],
+                join: typeof meta.join === 'string' ? meta.join.slice(0, 60) : 'Join the game',
+                tap: typeof meta.tap === 'string' ? meta.tap.slice(0, 60) : '',
+            };
+            g.loaded = true; g.error = null;
+        })().finally(() => { g.loading = null; });
+        return g.loading;
+    }
+
+    function start(g) {
+        if (g.timer || closed) return;
+        g.lastStep = now();
+        const every = Math.round(1000 / ((g.meta && g.meta.tick_hz) || 10));
+        g.timer = setInterval(() => { tick(g).catch((e) => log.warn(`[stage] ${g.robotId}: ${e.message}`)); }, every);
+        if (typeof g.timer.unref === 'function') g.timer.unref();
+    }
+
+    async function stop(robotId, { snapshot = true } = {}) {
+        const g = games.get(robotId);
+        if (!g) return;
+        games.delete(robotId);
+        if (g.timer) clearInterval(g.timer);
+        g.timer = null;
+        if (snapshot && g.loaded) {
+            const r = await ask({ type: 'step', key: g.element.id, input: { dt: 0, now: now(), seed: 1, calls: [], settings: g.settings, saves: true, world: true }, limits }, REPLY_MS + limits.callMs);
+            if (!r.error) await keep(g, r);
+        }
+        if (worker) worker.postMessage({ type: 'drop', key: g.element.id });
+    }
+
+    async function keep(g, r) {
+        if (r.saves && typeof r.saves === 'object') {
+            const changed = {};
+            for (const [subject, data] of Object.entries(r.saves).slice(0, 500)) {
+                const text = JSON.stringify(data);
+                if (g.savedText.get(subject) !== text) { changed[subject] = data; g.savedText.set(subject, text); }
+            }
+            if (Object.keys(changed).length) await store.putSaves(g.element.id, changed).catch((e) => log.warn(`[stage] saves: ${e.message}`));
+        }
+        if (r.world !== undefined) await store.putWorld(g.element.id, g.element.revision, r.world).catch((e) => log.warn(`[stage] world: ${e.message}`));
+    }
+
+    async function tick(g) {
+        if (g.busy || closed) return;
+        const subs = hub.subscribers(g.robotId);
+        if (!subs.length) {
+            if (!g.idleSince) g.idleSince = now();
+            if (now() - g.idleSince > IDLE_DROP_MS) await stop(g.robotId);
+            return;
+        }
+        g.idleSince = 0;
+        g.busy = true;
+        try {
+            if (!g.loaded) { await load(g); if (!g.loaded) return; }
+            const t = now();
+            const dt = Math.min(0.25, Math.max(0, (t - g.lastStep) / 1000));
+            g.lastStep = t;
+            const calls = g.calls.splice(0, MAX_CALLS);
+            const wantSaves = t - g.lastSaves >= SAVES_EVERY_MS;
+            const wantWorld = t - g.lastSnapshot >= SNAPSHOT_MS;
+            const input = { dt, now: t, seed: crypto.randomBytes(4).readUInt32LE(0), calls: calls.map((c) => c.call), settings: g.settings, saves: wantSaves, world: wantWorld };
+            const r = await ask({ type: 'step', key: g.element.id, input, limits }, REPLY_MS + limits.callMs);
+            if (r.error) {
+                if (r.dropped || /stopped|in time/.test(r.error)) g.loaded = false;
+                for (const c of calls) if (c.reply) c.reply({ ok: false, error: 'The game skipped a beat: try again.' });
+                return fail(g, r.error);
+            }
+            g.failures = 0;
+            if (Array.isArray(r.errors) && r.errors.length) g.lastError = r.errors[0];
+            const byRef = new Map(calls.filter((c) => c.reply).map((c) => [c.call.ref, c.reply]));
+            for (const rep of Array.isArray(r.replies) ? r.replies : []) {
+                const reply = byRef.get(rep.ref);
+                if (reply) { byRef.delete(rep.ref); reply({ ok: rep.ok !== false, error: rep.ok === false ? String(rep.error || 'refused').slice(0, 160) : undefined }); }
+            }
+            for (const reply of byRef.values()) reply({ ok: true });
+            if (wantSaves) g.lastSaves = t;
+            if (wantWorld) g.lastSnapshot = t;
+            if (wantSaves || wantWorld) await keep(g, { saves: wantSaves ? r.saves : null, world: wantWorld ? r.world : undefined });
+            const view = cleanView(r.view);
+            const text = JSON.stringify(view);
+            if (text !== g.viewText || view.events.length) {
+                g.viewText = text; g.lastView = view; g.viewSeq += 1;
+                for (const conn of subs) hub.send(conn, 'stage_view', { element: g.element.id, n: g.viewSeq, view });
+            }
+        } finally { g.busy = false; }
+    }
+
+    function fail(g, why) {
+        g.failures += 1;
+        g.lastError = String(why || 'failed').slice(0, 300);
+        if (g.failures >= FAIL_LIMIT) {
+            g.error = `It stopped after ${FAIL_LIMIT} failed turns in a row: ${g.lastError}`;
+            if (g.timer) clearInterval(g.timer);
+            g.timer = null;
+            log.warn(`[stage] game ${g.element.id} on ${g.robotId} stopped: ${g.lastError}`);
+            broadcastFrames(g.robotId).catch(() => {});
+        }
+    }
+
+    // ── What viewers see and send ───────────────────────────────────────────────────────────────────────────────
+    const canSee = (el, viewer) => el.enabled && (el.visible === 'everyone' || (el.visible === 'signed_in' && viewer.signedIn) || (el.visible === 'owner' && ['owner', 'mod'].includes(viewer.role)));
+    async function frameFor(robotId, viewer) {
+        const list = await elementsOf(robotId);
+        const g = games.get(robotId) || null;
+        const tools = ['owner', 'mod'].includes(viewer.role);
+        const game = g ? {
+            element: g.element.id, name: (g.meta && g.meta.name) || g.element.name, styles: (g.meta && g.meta.styles) || [],
+            join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
+            running: !!g.timer && !g.error, ...(tools && g.error ? { error: g.error } : {}), ...(tools && !g.error && g.lastError ? { last_error: g.lastError } : {}),
+            settings: g.settings, can_play: viewer.signedIn || g.settings.guests, playing: !!(viewer.playerId && g.players.has(viewer.playerId)),
+            view: g.lastView, n: g.viewSeq,
+        } : null;
+        return {
+            elements: list.filter((e) => canSee(e, viewer)).map((e) => present(e)),
+            game, you: viewer.playerId || null, tools, owner: viewer.role === 'owner',
+        };
+    }
+    async function broadcastFrames(robotId) {
+        for (const conn of hub.subscribers(robotId)) {
+            const viewer = hub.viewerOf(conn);
+            if (viewer) hub.send(conn, 'stage', await frameFor(robotId, viewer));
+        }
+    }
+
+    /** A viewer's move: join (with a style), leave, a tap, or the game's own input → { ok, error? } (the game's answer later). */
+    function input(viewer, msg, reply) {
+        const g = games.get(viewer.robotId);
+        if (!g || !g.timer) return { ok: false, error: 'There is no game running here.' };
+        if (!viewer.playerId) return { ok: false, error: viewer.signedIn ? 'Join first.' : 'Sign in to play.' };
+        if (viewer.guest && !g.settings.guests) return { ok: false, error: 'Sign in to play: the owner keeps this game for signed-in people.' };
+        if (viewer.timedOut) return { ok: false, error: 'You are timed out here.' };
+        if (g.calls.length >= MAX_CALLS) return { ok: false, error: 'Busy: try again in a moment.' };
+        const type = String(msg.input && msg.input.type || msg.action || '');
+        const player = { id: viewer.playerId, name: viewer.name, role: viewer.role, guest: !!viewer.guest };
+        const ref = `${++seq}`;
+        if (type === 'join') {
+            if (!g.players.has(viewer.playerId) && g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
+            g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
+            const style = typeof (msg.input && msg.input.style) === 'string' ? msg.input.style.slice(0, 32) : '';
+            const queue = (save) => g.calls.push({ call: { ref, fn: 'join', player, args: { style }, save }, reply });
+            if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(queue, () => queue(null));
+            else queue(null);
+            return { ok: true, pending: true };
+        }
+        if (!g.players.has(viewer.playerId)) return { ok: false, error: 'Join first.' };
+        if (type === 'leave') { g.players.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
+        const t = now();
+        const last = g.taps.get(viewer.playerId) || 0;
+        if (t - last < g.settings.tap_ms) return { ok: false, error: 'slow', quiet: true };
+        g.taps.set(viewer.playerId, t);
+        if (g.taps.size > 5000) g.taps.delete(g.taps.keys().next().value);
+        const raw = msg.input && typeof msg.input === 'object' ? msg.input : {};
+        const clean = { type: /^[A-Za-z0-9_-]{1,32}$/.test(type) ? type : 'tap' };
+        if (Number.isFinite(Number(raw.x))) clean.x = Math.min(1, Math.max(0, Number(raw.x)));
+        if (Number.isFinite(Number(raw.y))) clean.y = Math.min(1, Math.max(0, Number(raw.y)));
+        if (raw.args && typeof raw.args === 'object' && JSON.stringify(raw.args).length <= 500) clean.args = JSON.parse(JSON.stringify(raw.args));
+        g.calls.push({ call: { ref, fn: 'input', player, input: clean }, reply });
+        return { ok: true, pending: true };
+    }
+
+    /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). */
+    function owner(viewer, msg, reply) {
+        const g = games.get(viewer.robotId);
+        if (!g || !g.loaded) return { ok: false, error: 'There is no game running here.' };
+        if (!['owner', 'mod'].includes(viewer.role)) return { ok: false, error: 'Only the owner and Mods use the game\'s tools.' };
+        const action = String(msg.action || '');
+        if (!/^[A-Za-z0-9_-]{1,32}$/.test(action)) return { ok: false, error: 'Name a tool: food, reset, remove …' };
+        const args = msg.args && typeof msg.args === 'object' && JSON.stringify(msg.args).length <= 500 ? JSON.parse(JSON.stringify(msg.args)) : {};
+        // The game's rules (players at once, tap pace, guests) are Bot's, kept on the element: the owner's alone.
+        if (action === 'settings') {
+            if (viewer.role !== 'owner') return { ok: false, error: 'Only the owner changes the game\'s rules.' };
+            const props = { ...(g.element.props || {}), settings: cleanSettings({ ...g.settings, ...args }) };
+            store.update(g.robotId, g.element.id, { props })
+                .then(() => changed(g.robotId)).then(() => reply && reply({ ok: true }), (e) => reply && reply({ ok: false, error: e.message }));
+            return { ok: true, pending: true };
+        }
+        if (action === 'remove' && typeof args.player === 'string') g.players.delete(args.player);
+        if (action === 'reset') g.players.clear();
+        g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
+        if (!g.timer && !g.error) start(g);
+        return { ok: true, pending: true };
+    }
+
+    /** A viewer's last connection to the robot closed: their player leaves (the game decides how long it stays). */
+    function left(viewer) {
+        const g = games.get(viewer.robotId);
+        if (!g || !viewer.playerId || !g.players.has(viewer.playerId)) return;
+        const still = hub.subscribers(viewer.robotId).some((c) => { const v = hub.viewerOf(c); return v && v.playerId === viewer.playerId && c !== viewer.conn; });
+        if (still) return;
+        g.players.delete(viewer.playerId);
+        g.calls.push({ call: { ref: `${++seq}`, fn: 'leave', player: { id: viewer.playerId, name: viewer.name, guest: !!viewer.guest } } });
+    }
+
+    /** An element was saved or removed (the API, the editor, an agent): reload what changed and tell every viewer. */
+    async function changed(robotId, { reset = false } = {}) {
+        await elementsOf(robotId, true);
+        const g = games.get(robotId);
+        if (g && reset) {
+            await stop(robotId, { snapshot: false });
+            await store.forgetWorld(g.element.id).catch(() => {});
+        }
+        if (hub.subscribers(robotId).length) await attach(robotId);
+        else if (games.has(robotId)) await stop(robotId);
+        await broadcastFrames(robotId);
+    }
+
+    async function close() {
+        closed = true;
+        for (const robotId of [...games.keys()]) await stop(robotId).catch(() => {});
+        const w = worker; worker = null;
+        for (const [id, x] of waiting) { clearTimeout(x.timer); x.resolve({ id, error: 'closed' }); }
+        waiting.clear();
+        if (w) await w.terminate();
+    }
+
+    /** Whether a robot's stage shows anything (a signed-in non-member may then join it as a viewer). */
+    const open = async (robotId) => (await elementsOf(robotId)).some((e) => e.enabled);
+    const running = (robotId) => { const g = games.get(robotId); return g ? { element: g.element.id, running: !!g.timer && !g.error, error: g.error, last_error: g.lastError || null, players: g.players.size, meta: g.meta } : null; };
+    /** Check a game's code without keeping it: it loads, starts, takes a join and a tap, and answers a view. */
+    async function check(code) {
+        if (typeof code !== 'string' || !code.trim()) return { ok: false, error: 'a game needs code' };
+        const key = `check:${++seq}`;
+        try {
+            const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
+            if (!r.ok) return { ok: false, error: r.error || 'it did not load' };
+            const p = { id: 'usr_check0000', name: 'Tester', role: 'viewer', guest: false };
+            const calls = [{ ref: '1', fn: 'join', player: p, args: {}, save: null }, { ref: '2', fn: 'input', player: p, input: { type: 'tap', x: 0.5, y: 0.5 } }, { ref: '3', fn: 'owner', action: 'food', args: {} }];
+            const s = await ask({ type: 'step', key, input: { dt: 0.1, now: 1000, seed: 7, calls, settings: cleanSettings({}), saves: true, world: true }, limits }, REPLY_MS + limits.callMs);
+            if (s.error) return { ok: false, error: s.error };
+            if (s.errors && s.errors.length) return { ok: false, error: s.errors[0] };
+            if (!s.view || typeof s.view !== 'object') return { ok: false, error: 'view(world) must answer { sprites, dots, hud }' };
+            return { ok: true, meta: r.meta || {}, view: cleanView(s.view) };
+        } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
+    }
+
+    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, _games: games };
+}
+
+module.exports = { createStageGames, TEMPLATES, templateCode, LIMITS, FAIL_LIMIT };

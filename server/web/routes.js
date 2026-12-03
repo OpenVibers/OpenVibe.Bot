@@ -242,6 +242,21 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/refused.js', asset('refused.js', 'application/javascript'));
     r.get('/panel/sim-world.js', asset('sim-world.js', 'application/javascript'));
     r.get('/panel/sim-view.js', asset('sim-view.js', 'application/javascript'));
+    // The stage (server/stage): the one renderer of a stream's elements and game, in the overlay and in the panel.
+    r.get('/panel/stage-view.js', asset('stage-view.js', 'application/javascript'));
+    // A stage's uploaded pictures, by their sha256: the same bytes forever, so a year of cache; only what the bytes said
+    // they were when they were checked (PNG, WebP, GIF), and nothing in them can run.
+    r.get('/stage-assets/:id([0-9a-f]{64}).:ext(png|webp|gif)', async (req, res, next) => {
+        try {
+            const a = domain.stage ? await domain.stage.asset(req.params.id) : null;
+            if (!a) return res.status(404).type('text/plain').send('no such picture');
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+            res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+            return res.type(a.mime).send(Buffer.from(a.bytes));
+        } catch (e) { return next(e); }
+    });
     r.get('/panel/try-device.js', asset('try-device.js', 'application/javascript'));
     r.get('/panel/phone-device.js', asset('phone-device.js', 'application/javascript'));
     r.get('/panel/sd-card.js', asset('sd-card.js', 'application/javascript'));
