@@ -24,6 +24,8 @@ const { describeAction } = require('../server/realtime');
             assert.strictEqual(describeAction('actuator', { name: 'buzzer', value: { hz: 440 } }), 'honks');
             assert.strictEqual(describeAction('headlight', { on: true }), 'headlight on');
             assert.strictEqual(describeAction('button', { name: 'ir_light' }), 'presses ir_light');
+            assert.strictEqual(describeAction('say', { text: 'hello there' }), 'speaks');
+            assert.strictEqual(describeAction('say', { text: '!airhorn' }), 'plays !airhorn', "a channel's sound");
         });
 
         const created = await t.robot(alex, { profile_id: 'adeept.adr036.mecanum' });
@@ -55,6 +57,21 @@ const { describeAction } = require('../server/realtime');
             assert.strictEqual(line.role, 'operator');
             assert.ok(line.name, 'a name to read');
             assert.ok(op.messages.some((m) => m.type === 'play_by_play'), 'an operator sees it too');
+        });
+
+        await check('a person driving from a Live stream (a Drive ticket, no name in it) is named, not "Someone"', async () => {
+            // 12-03, Maticus: "live activity shows my name when i drive from the .bot panel but not on stream controls".
+            const minted = await t.call('POST', `/api/v1/robots/${robot.id}/control-ticket`, { cap: ['bot.robot.control'], headers: { 'X-OV-Subject': bob.subject } });
+            assert.strictEqual(minted.status, 200, minted.text);
+            const framed = await t.ws('/control', { protocols: ['ov.ticket', `ov.ticket.${minted.json.ticket}`] });
+            framed.send({ type: 'join', robot_id: robot.id });
+            assert.strictEqual((await framed.waitFor((m) => m.type === 'joined')).role, 'operator');
+            framed.send({ type: 'command', id: 'f1', kind: 'drive', value: { x: -0.6 } });
+            await dev.waitFor((m) => m.type === 'command' && m.ref === 'f1');
+            const frame = await owner.waitFor((m) => m.type === 'play_by_play' && m.entries.some((e) => e.subject === bob.subject && e.what === 'back' && e.name));
+            const line = frame.entries.find((e) => e.subject === bob.subject && e.what === 'back');
+            assert.strictEqual(line.name, bob.display_name || bob.username, JSON.stringify(line));
+            framed.close();
         });
 
         await check('an operator may not time out the owner', async () => {

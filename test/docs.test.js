@@ -61,7 +61,11 @@ const REQUIRED = [
     await check('STATUS.json was refreshed with the newest package.json change', () => {
         let changed;
         try {
-            changed = execFileSync('git', ['-C', ROOT, 'log', '-1', '--format=%cI', '--', 'package.json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().slice(0, 10);
+            // A shallow checkout (CI's pull request merge, depth 1) has one commit, dated the day CI ran, which "changed"
+            // every file: a PR opened the day after STATUS.json's date failed here though it never touched package.json
+            // (Bot #588, 12-03). Only a full history says when package.json changed.
+            const shallow = execFileSync('git', ['-C', ROOT, 'rev-parse', '--is-shallow-repository'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
+            changed = shallow ? '' : execFileSync('git', ['-C', ROOT, 'log', '-1', '--format=%cI', '--', 'package.json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().slice(0, 10);
         } catch { changed = ''; }   // no git (a tarball): the Contracts check has the same limit
         if (changed) assert.ok(String(status.updated).slice(0, 10) >= changed, `STATUS.json: updated ${status.updated}, package.json changed ${changed}`);
     });
