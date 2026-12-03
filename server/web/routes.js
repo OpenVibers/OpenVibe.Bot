@@ -546,6 +546,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         // A simulated robot needs no machine: straight to its panel. Otherwise the code create minted is shown here.
         const profile = await profileOf(robot);
         if (await attachInProcess(robot, profile)) return res.redirect(303, `/panel/${robot.id}`);
+        // A stream stage has nothing to pair: straight to its Stage page.
+        if (require('./render').isStage(profile)) return res.redirect(303, `/panel/${robot.id}/stage`);
         return res.status(201).type('html').send(renderPairingPage({ robot: domain.present.robot(robot), pairing, profile, phoneUrl: phoneUrl(robot.id, pairing) }));
     }));
 

@@ -43,10 +43,12 @@ const CAPABILITIES = new Set([
     // A robot that carries no hardware of its own: the owner's Link forwards the panel's commands to a
     // local script with the relay plugin (relay.generic, plan T15 R9).
     'relay',
+    // No hardware at all: a stream's stage (stream.stage, 12-03), its games and elements over any stream (server/stage).
+    'stage',
 ]);
 
 /** Panel widget types (open in the profile, closed in code: a new widget is a new entry here). */
-const WIDGETS = new Set(['drive', 'pan-tilt', 'servo', 'lights', 'horn', 'speaker', 'display', 'telemetry', 'battery', 'latency', 'ptz', 'camera', 'head', 'lift', 'buttons', 'video_click', 'settings']);
+const WIDGETS = new Set(['drive', 'pan-tilt', 'servo', 'lights', 'horn', 'speaker', 'display', 'telemetry', 'battery', 'latency', 'ptz', 'camera', 'head', 'lift', 'buttons', 'video_click', 'settings', 'stage']);
 
 /** Device drivers a mapping may name. `relay` is a Link plugin with no hardware map of its own. */
 // `looi`: the community's Generic LOOI driver, a Bluetooth bridge plugin (OpenVibe Link docs/hardware-looi.md).

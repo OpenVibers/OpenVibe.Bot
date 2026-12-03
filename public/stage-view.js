@@ -121,6 +121,7 @@
         if (!layer) return;
         layer.hidden = false;
         layer.classList.toggle('has-game', !!m.game);
+        if (m.game && !overlayMode && win.parent !== win) tellParent();
         if (m.game) {
             interval = 1000 / (m.game.tick_hz || 10);
             playing = !!m.game.playing;
@@ -132,6 +133,18 @@
         hitOn();
         size();
         loop();
+    }
+    let told = false;
+    /** Once a page: a panel framed under a stream tells the page that its stage has a game (it plays over the video). */
+    function tellParent() {
+        if (told) return;
+        told = true;
+        const main = doc.querySelector('#panel');
+        const robot = main && main.dataset.robotId;
+        const origins = (main && main.dataset.parentOrigins ? main.dataset.parentOrigins.split(' ') : []).filter(Boolean);
+        for (const origin of origins) {
+            try { win.parent.postMessage({ type: 'ov-bot-stage', robot_id: robot, game: true }, origin); } catch { /* not that origin */ }
+        }
     }
     function gameStyles() {
         const ge = frame && frame.game ? (frame.elements || []).find((e) => e.id === frame.game.element) : null;

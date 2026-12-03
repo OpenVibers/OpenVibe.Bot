@@ -59,7 +59,7 @@ function samples(profile, kind, names) {
     const profiles = loadProfiles();
 
     await check('the ten shipped profiles load and validate', () => {
-        assert.deepStrictEqual([...profiles.keys()].sort(), ['adeept.adr036', 'adeept.adr036.mecanum', 'camera.onvif', 'cozmo', 'looi', 'phone.camera', 'relay.generic', 'ros2.diffdrive', 'ros2.holonomic', 'sim.rover']);
+        assert.deepStrictEqual([...profiles.keys()].sort(), ['adeept.adr036', 'adeept.adr036.mecanum', 'camera.onvif', 'cozmo', 'looi', 'phone.camera', 'relay.generic', 'ros2.diffdrive', 'ros2.holonomic', 'sim.rover', 'stream.stage']);
         for (const p of profiles.values()) {
             assert.ok(p.capabilities.length > 0, `${p.id} capabilities`);
             assert.ok(p.widgets.length > 0, `${p.id} widgets`);
@@ -179,6 +179,15 @@ function samples(profile, kind, names) {
     });
 
     for (const p of profiles.values()) {
+        // A stream stage (stream.stage, 12-03) has no device and no plugin: no panel control sends a command.
+        if (!plugins.contractFor(p)) {
+            await check(`${p.id}: no device, so no control sends a command (a stream's stage)`, () => {
+                assert.ok(p.capabilities.includes('stage'), `${p.id}: only a stage has no device contract`);
+                assert.deepStrictEqual(Object.keys(p.commands).filter((k) => k !== 'halt'), []);
+                assert.ok(p.widgets.every((w) => !w.command));
+            });
+            continue;
+        }
         await check(`${p.id}: every panel control produces a command ${plugins.contractFor(p).name} accepts`, () => {
             const plugin = plugins.contractFor(p);
             let tried = 0;

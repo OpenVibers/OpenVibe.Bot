@@ -24,7 +24,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
             const html = await r.text();
             assert.ok(html.includes('data-stage-editor') && html.includes(`/panel/${robot.id}/embed?mode=overlay&amp;video=0`));
             assert.ok(html.includes('/panel/stage-editor.js'));
-            assert.match(html, /Only this robot's members see the stage/);
+            assert.match(html, /Only its members see the stage until you show it on your stream/);
+            assert.ok(html.includes(`action="/robots/${robot.id}/on-stream"`), 'and the button that shows it');
             assert.strictEqual((await get(`/panel/${robot.id}/stage`, bob)).status, 403);
             assert.strictEqual((await get(`/panel/${robot.id}/stage`, null, { Accept: 'text/html' })).status, 401, 'signed out: sign in first');
             assert.strictEqual((await get('/panel/stage-editor.js')).status, 200);
@@ -53,6 +54,25 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
             assert.strictEqual(pic.status, 201);
             const all = await (await get(api, alex)).json();
             assert.deepStrictEqual([all.elements.length, all.assets.length, all.elements[0].props.template], [1, 1, 'shrimp-quest']);
+        });
+
+        await check('a stream with no robot: made straight into its Stage page, drawn on a tank, no robot pill; shown on stream from there', async () => {
+            const form = (p, body) => fetch(`${t.base}${p}`, { method: 'POST', redirect: 'manual', headers: { ...cookie(alex), 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body).toString() });
+            const made = await form('/robots', { name: 'Opae ula tank', profile_id: 'stream.stage', access_policy: 'private' });
+            assert.strictEqual(made.status, 303, await made.text());
+            const to = made.headers.get('location');
+            assert.match(to, /^\/panel\/rob_[0-9A-Za-z_-]+\/stage$/, 'no pairing: its Stage page');
+            const id = to.split('/')[2];
+            const stagePage = await (await get(to, alex)).text();
+            assert.ok(stagePage.includes(`action="/robots/${id}/on-stream"`) && stagePage.includes('Show on your stream'));
+            const panel = await (await get(`/panel/${id}`, alex)).text();
+            assert.ok(panel.includes('data-stage-box'), 'its panel draws the stage on a tank');
+            const overlay = await (await get(`/panel/${id}/embed?mode=overlay&video=0`, alex)).text();
+            assert.ok(!overlay.includes('data-bot-pill'), 'no robot to be online or offline');
+            const shown = await form(`/robots/${id}/on-stream`, {});
+            assert.strictEqual(shown.status, 303);
+            const row = await t.db.maybe('SELECT embed_public FROM robots WHERE id = $1', [id]);
+            assert.strictEqual(row.embed_public, true);
         });
 
         await check('the stage\'s docs page is in Build: the game API, sprite sheets, the agent\'s tools', async () => {

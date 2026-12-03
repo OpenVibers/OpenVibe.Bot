@@ -240,6 +240,9 @@ function actuatorControl(name, a, enabled, profileId = '') {
  * A profile with a camera widget and no camera entry still gets one slot.
  */
 const isSim = (profile) => !!(profile && profile.mapping && profile.mapping.driver === 'sim');
+/** A stream stage (stream.stage): no hardware, no device ever, only its stage (server/stage). Known by its capability:
+ *  its mapping names `relay` only because the contract's driver list has no "none" yet. */
+const isStage = (profile) => !!(profile && Array.isArray(profile.capabilities) && profile.capabilities.includes('stage'));
 
 /** The panel's scripts: the client, plus the shared arena and its camera for a simulated robot (and /try's local rover). */
 function panelScripts(profile, local = false, embed = false) {
@@ -420,6 +423,11 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             if (embed === 'no-video' || (profile.widgets || []).some((widget) => widget.type === 'camera')) return '';
             inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url, enabled)}</div>`;
             break;
+        case 'stage':
+            // A stream stage's picture: the stage draws its game and elements here (public/stage-view.js); in a frame whose
+            // page already plays the stream, over that stream instead (the overlay).
+            if (embed === 'no-video') return '';
+            return '<section class="widget widget-stage" data-widget="stage"><figure class="camera stage-box" data-stage-box aria-label="The stage"></figure></section>';
         default:
             inner = '';
     }
@@ -1114,8 +1122,8 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
         : '';
     const surfaceAttrs = arrange ? surface.overlaySurfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply && view !== 'compact') : '';
     const body = view === 'compact'
-        ? `<div class="bot-compact" data-bot-compact${slider ? '' : ' data-no-slider'} ${surfaceAttrs}>${botPill(robot, attrs('pill'))}${stickMarkup}${sliderMarkup}${lightMarkup}${stop}${botMore(attrs('more'))}${botNotice}</div>`
-        : `<div class="bot-overlay" data-bot-overlay ${surfaceAttrs}>${botPill(robot, attrs('pill'))}${stickMarkup}${sliderMarkup}`
+        ? `<div class="bot-compact" data-bot-compact${slider ? '' : ' data-no-slider'} ${surfaceAttrs}>${(isStage(profile) ? '' : botPill(robot, attrs('pill')))}${stickMarkup}${sliderMarkup}${lightMarkup}${stop}${botMore(attrs('more'))}${botNotice}</div>`
+        : `<div class="bot-overlay" data-bot-overlay ${surfaceAttrs}>${(isStage(profile) ? '' : botPill(robot, attrs('pill')))}${stickMarkup}${sliderMarkup}`
             // The top right, one row of round glass (12-02, the owner: the lights "dont really match the ui of the rest
             // of the stream"): Drive until you have the controls, the lights, then the way to the full panel.
             + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`;
@@ -1603,4 +1611,4 @@ function renderControllersPage({ robot, parentOrigins = [] }) {
     return page(`Controllers: ${robot.name}`, body, { scripts: ['/panel/embed-frame.js', '/panel/controllers.js'], bodyClass: 'embed-page ctl-body-page', htmlClass: 'embed-page', robots: 'noindex, nofollow' });
 }
 
-module.exports = { renderControllersPage, renderMixerFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+module.exports = { isStage, renderControllersPage, renderMixerFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
