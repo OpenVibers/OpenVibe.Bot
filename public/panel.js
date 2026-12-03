@@ -311,7 +311,8 @@
         if (!ws || ws.readyState !== 1) return false;     // OPEN, for a WebSocket and /try's local socket alike
         // /watch is read-only, except a guest's drive on a crowd robot whose owner let guests steer (joined allows it).
         // A guest in line (11-23) also takes and leaves a turn and sends the queue's commands.
-        if (watcher && frame.type !== 'join' && frame.type !== 'take_turn' && frame.type !== 'leave_turn'
+        // …and anyone watching plays the stage's game (stage_input; Bot decides whether guests may).
+        if (watcher && frame.type !== 'join' && frame.type !== 'take_turn' && frame.type !== 'leave_turn' && frame.type !== 'stage_input'
             && !(frame.type === 'command' && (guestTurn ? allowed.includes(frame.kind) : (frame.kind === 'drive' || frame.kind === 'actuator') && allowed.includes(frame.kind)))) return false;
         ws.send(JSON.stringify({ v: 1, ...frame }));
         return true;
@@ -2248,7 +2249,13 @@
         if (guestLeaveEl) guestLeaveEl.hidden = !guestTurn;
     }
 
+    // The stage (public/stage-view.js): its elements and game draw over the video; it sends through this socket.
+    if (window.OVStage) window.OVStage.connect((f) => raw(f));
     function onFrame(m) {
+        if (window.OVStage && (m.type === 'stage' || m.type === 'stage_view' || m.type === 'stage_result' || m.type === 'robot_state')) {
+            window.OVStage.onFrame(m);
+            if (m.type !== 'robot_state') return;
+        }
         if (m.type === 'joined') {
             // In a Live channel's frame, a watcher asks the page once, quietly, for its person's control ticket (12-01:
             // the owner, on a robot everyone drives, was a crowd guest: no lights, and "in a crowd you steer …").

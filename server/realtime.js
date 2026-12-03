@@ -1189,12 +1189,17 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'operators': return onOperatorsAction(conn, msg);
             case 'give_back': return onGiveBack(conn);
             case 'moderate': return onModerate(conn, msg);
+            case 'stage_input': case 'stage_owner': return onStageMessage(conn, msg);
             default: return sendError(conn, 'bot.unknown_message', `unknown type ${msg.type}`);
         }
     }
 
     function subscribe(conn) { let set = subsByRobot.get(conn.robotId); if (!set) { set = new Set(); subsByRobot.set(conn.robotId, set); } set.add(conn); }
-    function unsubscribe(conn) { const set = subsByRobot.get(conn.robotId); if (set) { set.delete(conn); if (!set.size) subsByRobot.delete(conn.robotId); } }
+    function unsubscribe(conn) {
+        const set = subsByRobot.get(conn.robotId);
+        if (set) { set.delete(conn); if (!set.size) subsByRobot.delete(conn.robotId); }
+        if (stage && conn.robotId) { const v = stageViewer(conn); if (v) stage.left(v); }
+    }
 
     async function onJoin(conn, msg) {
         const robotId = String(msg.robot_id || '');
@@ -1205,6 +1210,9 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (!role && robot.access_policy === 'queue' && conn.subject) { await domain.queue.join(robotId, conn.subject); role = 'queue'; }
         // A crowd robot: every signed-in person who is not the owner, a Mod or an Operator steers with the crowd.
         if (robot.access_policy === 'crowd' && conn.subject && (!role || role === 'viewer')) role = 'crowd';
+        // A public robot with something on its stage (a game, a scoreboard): anyone signed in watches and plays it, as a
+        // viewer, who has no robot commands (DEFAULT_ALLOW has none for viewers).
+        if (!role && conn.subject && robot.embed_public && stage && await stage.open(robotId)) role = 'viewer';
         if (!role) return sendError(conn, 'bot.not_an_operator', 'you have no access to this robot');
         if (conn.robotId && conn.robotId !== robotId) unsubscribe(conn);
         conn.robotId = robotId; conn.role = role;
@@ -1223,6 +1231,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             ...(next ? { ticket: next.ticket } : {}),
         });
         if (PBP_ROLES.has(role)) sendFrame(conn, 'play_by_play', playByPlayFrame(robotId));
+        sendStage(conn);
     }
 
     async function onOperatorCommand(conn, msg) {
@@ -1631,6 +1640,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (msg.type === 'join') return onWatchJoin(conn, msg);
         if (msg.type === 'leave') { if (conn.guestTurn) await onGuestLeave(conn); unsubscribe(conn); conn.robotId = null; return undefined; }
         if (msg.type === 'take_turn') return onGuestTake(conn, msg);
+        if (msg.type === 'stage_input') return onStageMessage(conn, msg);
         if (msg.type === 'leave_turn') return onGuestLeave(conn, true);
         // A guest holding a place drives through the same gate as anyone (prepare: a queue robot whose owner lets guests
         // take turns, and only the turn's holder).
@@ -1668,7 +1678,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const guests = crowdGuestsOn(robot);
         conn.crowdGuest = guests;
         // guest_turns: this robot's line takes signed-out viewers (the panel offers "Take a turn").
-        return sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive', 'actuator'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts), look: lookOf(robotId) });
+        sendFrame(conn, 'joined', { role: 'watcher', profile, allowed_commands: guests ? ['drive', 'actuator'] : [], guest_turns: guestTurnsOn(robot), state: publicState(await robotState(robotId), conn.readouts), look: lookOf(robotId) });
+        return sendStage(conn);
     }
 
     // ── "Your turn" (11-23): someone signed in whose turn starts hears it through Network's notifications (Bot pushes as
@@ -1990,6 +2001,41 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             log.warn(`[Bot] play-by-play: no name for a person: ${e.message}`);
         }).finally(() => naming.delete(subject));
     }
+    // ── The stage (server/stage; design ~/openvibe/research-2026-12-03/stage.md): its elements and its game ─────────
+    let stage = null;
+    /** Who a socket is to the stage's game: a signed-in person by their subject, a guest by this socket's own id. */
+    function stageViewer(conn) {
+        if (!conn || !conn.robotId) return null;
+        const timeouts = domain && domain.moderation ? domain.moderation.list(conn.robotId) : {};
+        if (conn.watcher) {
+            if (!conn.guestId) conn.guestId = `guest:${prefixedId('g', now()).slice(-12)}`;
+            const id = conn.guestId;
+            return { conn, robotId: conn.robotId, playerId: id, get name() { return guestName(conn.robotId, id); }, guest: true, role: 'watcher', signedIn: false, timedOut: !!(timeouts && timeouts[id]) };
+        }
+        return { conn, robotId: conn.robotId, playerId: conn.subject || null, get name() { return nameOf(conn) || 'Someone'; }, guest: false, role: conn.role, signedIn: !!conn.subject, timedOut: !!(timeouts && timeouts[conn.subject]) };
+    }
+    function sendStage(conn) {
+        if (!stage || !conn.robotId) return undefined;
+        const v = stageViewer(conn);
+        return stage.attach(conn.robotId).then(() => stage.frameFor(conn.robotId, v)).then((f) => {
+            if (f && (f.elements.length || f.game)) sendFrame(conn, 'stage', f);
+        }).catch((e) => log.warn(`[Bot] stage: ${e.message}`));
+    }
+    function onStageMessage(conn, msg) {
+        if (!stage || !conn.robotId) return sendError(conn, 'bot.not_joined', 'join a robot first');
+        const viewer = stageViewer(conn);
+        const id = msg.id != null ? String(msg.id).slice(0, 64) : null;
+        const reply = (r) => sendFrame(conn, 'stage_result', { id, ok: r.ok !== false, ...(r.error ? { error: r.error } : {}) });
+        const owner = msg.type === 'stage_owner';
+        const r = owner ? stage.owner(viewer, msg, reply) : stage.input(viewer, msg, reply);
+        if (!r.ok) return r.quiet ? undefined : reply(r);
+        // The play-by-play: who joined, and the owner's tools (a tap is not a line; a time-out still stops it).
+        const type = String((msg.input && msg.input.type) || '');
+        if (owner) noteAction(conn.robotId, { subject: viewer.playerId, name: viewer.name, role: conn.role, what: `uses the game's ${String(msg.action).slice(0, 24)}` });
+        else if (type === 'join') noteAction(conn.robotId, { subject: viewer.playerId, name: viewer.name, role: viewer.guest ? 'crowd' : conn.role, what: 'joins the game' });
+        return undefined;
+    }
+
     function noteAction(robotId, { subject, name, role, kind, value, what }) {
         if (!robotId) return;
         if (!name) name = knownName(subject);
@@ -2169,6 +2215,16 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             if (d.queue.onResume) d.queue.onResume((robotId) => setImmediate(() => broadcast(robotId)));
         },
         bindJobs(j) { jobs = j; },
+        /** The stage's games (server/stage/games.js) and what they need from the hub. */
+        bindStage(s) { stage = s; },
+        stageHub() {
+            return {
+                send: (conn, type, fields) => sendFrame(conn, type, fields),
+                subscribers: (robotId) => [...(subsByRobot.get(robotId) || [])],
+                viewerOf: (conn) => stageViewer(conn),
+            };
+        },
+        async stageOpen(robotId) { return !!(stage && await stage.open(robotId)); },
         handleUpgrade, attachSim, detachSim,
         /**
          * Who has a screen right now (Desks plan D4): whether a person is using it (their input holds agents off it for
@@ -2221,6 +2277,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             closed = true;
             for (const t of timers) clearInterval(t);
             await crowdCustom.close().catch(() => {});
+            if (stage) await stage.close().catch(() => {});
             // A command the device never acked settles as `expired` before the hub forgets it, so every HTTP
             // request waiting on operatorCommand gets exactly one answer instead of hanging until the process dies.
             for (const p of pendingCmds.values()) {

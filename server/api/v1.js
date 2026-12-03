@@ -130,7 +130,7 @@ const AI_KIND = 'ai';
  */
 const WATCH_LINK_SERVICES = new Set(['svc:actor']);
 
-function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null }) {
+function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null }) {
     const r = express.Router();
     r.use(limits.reads('bot.read'));
     // Control first (bot.resource.control), then the index (bot.resource.read) for everything else under /resources.
@@ -417,6 +417,8 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const { replay, mixer } = await crowdManage.replayMixer(robot, req.params.mid);
         res.json({ replay, mixer: presentMixer(mixer) });
     }));
+    // ── The stage (server/stage/api.js): elements, a game, pictures; the owner, their service or their agent ─────────
+    require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames });
     r.post('/robots/:id/crowd-mixers/:mid/use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
         const m = await crowdManage.useMixer(robot, req.params.mid);
@@ -558,7 +560,10 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const subject = actedFor(req);
         const robot = await domain.robots.get(req.params.id);
         if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
-        const role = (await domain.members.roleOf(robot.id, subject)) || (robot.access_policy === 'queue' ? 'queue' : null);
+        // A public robot with an open stage (a game, a scoreboard): anyone signed in on the page plays it as themselves,
+        // as a viewer, who has no robot commands (realtime.js onJoin gives them the same role).
+        const role = (await domain.members.roleOf(robot.id, subject)) || (robot.access_policy === 'queue' ? 'queue' : null)
+            || (robot.embed_public && await hub.stageOpen(robot.id) ? 'viewer' : null);
         if (!role) fail(403, 'bot.not_an_operator', 'the owner decides who may drive this robot');
         const t = hub.issueControlTicket({ kind: 'user', subject }, robot.id);
         if (!t) fail(503, 'bot.busy', 'try again in a moment');

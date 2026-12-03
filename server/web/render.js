@@ -244,9 +244,10 @@ const isSim = (profile) => !!(profile && profile.mapping && profile.mapping.driv
 /** The panel's scripts: the client, plus the shared arena and its camera for a simulated robot (and /try's local rover). */
 function panelScripts(profile, local = false, embed = false) {
     // controllers.js before panel.js: the gamepad loop reads each controller through its setup (12-01).
+    // stage-view.js before panel.js: the panel hands the stage its socket when it starts (public/stage-view.js).
     const frame = embed ? ['/panel/embed-frame.js'] : [];
-    if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/panel.js'];
-    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/panel.js', '/panel/sim-view.js'];
+    if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js'];
+    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
 }
 
 function camerasOf(profile = {}) {

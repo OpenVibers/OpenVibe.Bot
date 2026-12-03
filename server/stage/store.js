@@ -1,0 +1,162 @@
+'use strict';
+/**
+ * A robot's stage (design ~/openvibe/research-2026-12-03/stage.md): its elements, the pictures its owner uploaded, each
+ * signed-in player's kept progress in a game, and each game's last world snapshot. Every element is checked through
+ * catalog.cleanElement before it is written; nothing here runs a game (games.js does).
+ *
+ *   createStageStore({ db, now }) → {
+ *     list(robotId), get(robotId, id), create(robotId, subject, body), update(robotId, id, body), remove(robotId, id),
+ *     putAsset(robotId, subject, { name, mime, bytes, width, height }), assets(robotId), asset(id), removeAsset(robotId, id),
+ *     save(elementId, subject), putSaves(elementId, { [subject]: data }), world(elementId), putWorld(elementId, revision, world),
+ *   }
+ *   present(element, { code }) → the element as the API and the panel show it
+ */
+const crypto = require('crypto');
+const { BotError, prefixedId, iso } = require('../util');
+const { cleanElement } = require('./catalog');
+
+const MAX_ELEMENTS = 40;
+const MAX_ASSETS = 60;
+// Bot's API reads JSON bodies up to 64 KB (app.js): a game's code, escaped, stays under it.
+const MAX_CODE = 40000;
+const MAX_SAVE = 4096;
+const MAX_WORLD = 256 * 1024;
+const ELEMENT_ID = /^stg_[0-9A-Za-z_-]{6,64}$/;
+const ASSET_ID = /^[0-9a-f]{64}$/;
+
+function createStageStore({ db, now = () => Date.now() }) {
+    const list = (robotId) => db.many('SELECT * FROM stage_elements WHERE robot_id = $1 ORDER BY created_at, id', [robotId]);
+    const get = (robotId, id) => (ELEMENT_ID.test(String(id || '')) ? db.maybe('SELECT * FROM stage_elements WHERE id = $1 AND robot_id = $2', [id, robotId]) : Promise.resolve(null));
+
+    function codeOf(body, kind) {
+        if (kind !== 'game' || body.code === undefined) return undefined;
+        if (body.code === null || body.code === '') return null;
+        if (typeof body.code !== 'string') throw new BotError(422, 'bot.invalid_element', 'a game\'s code is text');
+        if (body.code.length > MAX_CODE) throw new BotError(422, 'bot.invalid_element', `a game is at most ${MAX_CODE} characters`);
+        return body.code;
+    }
+
+    async function create(robotId, subject, body = {}) {
+        const c = cleanElement(body);
+        const n = await db.maybe('SELECT count(*)::int AS n FROM stage_elements WHERE robot_id = $1', [robotId]);
+        if (n && n.n >= MAX_ELEMENTS) throw new BotError(409, 'bot.too_many_elements', `a stage holds at most ${MAX_ELEMENTS} elements`);
+        if (c.kind === 'game') {
+            const games = await db.maybe("SELECT count(*)::int AS n FROM stage_elements WHERE robot_id = $1 AND kind = 'game'", [robotId]);
+            if (games && games.n >= 1) throw new BotError(409, 'bot.one_game', 'a stage plays one game at a time: change or remove the one it has');
+        }
+        const code = codeOf(body, c.kind);
+        const id = prefixedId('stg', now());
+        const at = iso(now());
+        await db.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, created_by, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+        [id, robotId, c.kind, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, code === undefined ? null : code, subject || null, at]);
+        return get(robotId, id);
+    }
+
+    /** A change: the revision moves by one when a game's code changes (its world starts again from init). */
+    async function update(robotId, id, body = {}) {
+        const had = await get(robotId, id);
+        if (!had) return null;
+        const c = cleanElement(body, true, had);
+        const code = codeOf(body, had.kind);
+        const codeChanged = code !== undefined && code !== had.code;
+        await db.query(`UPDATE stage_elements SET name = $3, props = $4, place = $5, visible = $6, enabled = $7,
+            code = CASE WHEN $8 THEN $9 ELSE code END, revision = revision + CASE WHEN $8 THEN 1 ELSE 0 END, updated_at = $10
+            WHERE id = $1 AND robot_id = $2`,
+        [id, robotId, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, codeChanged, code === undefined ? null : code, iso(now())]);
+        return get(robotId, id);
+    }
+
+    async function remove(robotId, id) {
+        if (!ELEMENT_ID.test(String(id || ''))) return false;
+        return (await db.exec('DELETE FROM stage_elements WHERE id = $1 AND robot_id = $2', [id, robotId])) > 0;
+    }
+
+    // ── Assets ────────────────────────────────────────────────────────────────────────────────────────────────────
+    async function putAsset(robotId, subject, { name, mime, bytes, width, height }) {
+        const id = crypto.createHash('sha256').update(bytes).digest('hex');
+        const had = await db.maybe('SELECT id FROM stage_assets WHERE robot_id = $1 AND id = $2', [robotId, id]);
+        if (!had) {
+            const n = await db.maybe('SELECT count(*)::int AS n FROM stage_assets WHERE robot_id = $1', [robotId]);
+            if (n && n.n >= MAX_ASSETS) throw new BotError(409, 'bot.too_many_assets', `a stage keeps at most ${MAX_ASSETS} pictures: remove one first`);
+            await db.query(`INSERT INTO stage_assets (robot_id, id, name, mime, bytes, width, height, size, created_by, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (robot_id, id) DO NOTHING`,
+            [robotId, id, String(name || 'picture').slice(0, 80), mime, bytes, width, height, bytes.length, subject || null, iso(now())]);
+        }
+        return presentAsset({ id, name, mime, width, height, size: bytes.length });
+    }
+    const assets = async (robotId) => (await db.many('SELECT id, name, mime, width, height, size, created_at FROM stage_assets WHERE robot_id = $1 ORDER BY created_at', [robotId])).map(presentAsset);
+    const asset = (id) => (ASSET_ID.test(String(id || '')) ? db.maybe('SELECT id, mime, bytes FROM stage_assets WHERE id = $1 LIMIT 1', [id]) : Promise.resolve(null));
+    async function removeAsset(robotId, id) {
+        if (!ASSET_ID.test(String(id || ''))) return false;
+        return (await db.exec('DELETE FROM stage_assets WHERE robot_id = $1 AND id = $2', [robotId, id])) > 0;
+    }
+
+    // ── Saves and worlds ──────────────────────────────────────────────────────────────────────────────────────────
+    async function save(elementId, subject) {
+        if (!/^usr_/.test(String(subject || ''))) return null;
+        const row = await db.maybe('SELECT data FROM stage_saves WHERE element_id = $1 AND subject = $2', [elementId, subject]);
+        return row ? row.data : null;
+    }
+    /** Signed-in players only (usr_…); each at most MAX_SAVE as JSON. → how many were written. */
+    async function putSaves(elementId, saves) {
+        let n = 0;
+        for (const [subject, data] of Object.entries(saves || {})) {
+            if (!/^usr_[0-9A-Za-z]{6,64}$/.test(subject) || data == null || typeof data !== 'object') continue;
+            const text = JSON.stringify(data);
+            if (text.length > MAX_SAVE) continue;
+            await db.query(`INSERT INTO stage_saves (element_id, subject, data, updated_at) VALUES ($1, $2, $3, $4)
+                ON CONFLICT (element_id, subject) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+            [elementId, subject, text, iso(now())]);
+            n++;
+        }
+        return n;
+    }
+    const world = (elementId) => db.maybe('SELECT revision, world FROM stage_worlds WHERE element_id = $1', [elementId]);
+    async function putWorld(elementId, revision, w) {
+        const text = JSON.stringify(w == null ? {} : w);
+        if (text.length > MAX_WORLD) return false;
+        await db.query(`INSERT INTO stage_worlds (element_id, revision, world, saved_at) VALUES ($1, $2, $3, $4)
+            ON CONFLICT (element_id) DO UPDATE SET revision = EXCLUDED.revision, world = EXCLUDED.world, saved_at = EXCLUDED.saved_at`,
+        [elementId, revision, text, iso(now())]);
+        return true;
+    }
+    const forgetWorld = (elementId) => db.query('DELETE FROM stage_worlds WHERE element_id = $1', [elementId]);
+
+    return { list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld };
+}
+
+const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+function presentAsset(a) {
+    return { id: a.id, name: a.name, mime: a.mime, width: a.width, height: a.height, size: a.size, url: `/stage-assets/${a.id}.${EXT[a.mime] || 'png'}`, ...(a.created_at ? { created_at: iso(new Date(a.created_at).getTime()) } : {}) };
+}
+
+/** The element as the API, the editor and agents read it; a game's code only for its owner (code: true). */
+function present(e, { code = false } = {}) {
+    if (!e) return null;
+    return {
+        id: e.id, kind: e.kind, name: e.name, props: e.props || {}, place: e.place || {}, visible: e.visible, enabled: e.enabled,
+        revision: e.revision, updated_at: iso(new Date(e.updated_at).getTime()),
+        ...(e.kind === 'game' && code ? { code: e.code || null } : {}),
+    };
+}
+
+/** What a picture's bytes say it is: { mime, width, height } for PNG, WebP or GIF, else null. Never the name or header. */
+function sniffImage(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 32) return null;
+    if (buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a && buf.toString('ascii', 12, 16) === 'IHDR') {
+        return { mime: 'image/png', width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a') {
+        return { mime: 'image/gif', width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+    }
+    if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+        const chunk = buf.toString('ascii', 12, 16);
+        if (chunk === 'VP8X') return { mime: 'image/webp', width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+        if (chunk === 'VP8L') { const b = buf.readUInt32LE(21); return { mime: 'image/webp', width: 1 + (b & 0x3fff), height: 1 + ((b >> 14) & 0x3fff) }; }
+        if (chunk === 'VP8 ') return { mime: 'image/webp', width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    }
+    return null;
+}
+
+module.exports = { createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_CODE, EXT };

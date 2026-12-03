@@ -35,6 +35,11 @@ const TABLES = [
     { table: 'robot_operator_audit', subject: 'actor_subject', file: null, erase: anonymize },
     // People's own crowd mixers (plan §H2 stage 3): their code, exported; erased with the account.
     { table: 'crowd_mixers', subject: 'created_by', file: 'crowd-mixers.json', columns: ['robot_id', 'name', 'description', 'source', 'gallery_listing_id', 'remix_of', 'created_at', 'updated_at'], order: 'created_at' },
+    // The stage (server/stage): the elements and pictures a robot's owner made (exported; they go with the robot), and a
+    // player's kept progress in someone's game (exported; erased with the account).
+    { table: 'stage_elements', subject: 'created_by', file: 'stage-elements.json', columns: ['robot_id', 'kind', 'name', 'props', 'place', 'visible', 'enabled', 'code', 'created_at', 'updated_at'], order: 'created_at' },
+    { table: 'stage_assets', subject: 'created_by', file: 'stage-pictures.json', columns: ['robot_id', 'id', 'name', 'mime', 'width', 'height', 'size', 'created_at'], order: 'created_at' },
+    { table: 'stage_saves', subject: 'subject', file: 'game-progress.json', columns: ['element_id', 'data', 'updated_at'], order: 'updated_at' },
     { table: 'live_conversions', subject: 'owner_subject', file: null },
     // A device's request to be added (server/claims.js): who approved or denied it. Short-lived; erased with the account.
     { table: 'device_claims', subject: 'owner_subject', file: null },
