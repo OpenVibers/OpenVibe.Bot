@@ -1204,7 +1204,9 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
         + `Its panel today: ${partsLine || 'drive'}. Build a layout of its parts (bot.controls, ui.surface@1) that I can install as this robot's panel on openvibe.bot: `
         + 'bigger touch targets, icon buttons, the camera large. Keep Stop reachable.';
     const makeButton = role === 'owner' && !embed
-        ? `<a class="arrange-btn make-btn" href="https://openvibe.codes/?prompt=${encodeURIComponent(makeBrief.slice(0, 1800))}" target="_blank" rel="noopener" title="Make your own controls with Codes">${glyphIcon('spark')}<span>Make your own</span></a>` : '';
+        ? `<a class="arrange-btn make-btn" href="https://openvibe.codes/?prompt=${encodeURIComponent(makeBrief.slice(0, 1800))}" target="_blank" rel="noopener" title="Make your own controls with Codes">${glyphIcon('spark')}<span>Make your own</span></a>`
+            // The stage (12-03): games, counts, pictures and buttons over the stream, made on its own page.
+            + `<a class="arrange-btn" href="/panel/${esc(robot.id)}/stage" title="Games and elements on your stream">${icon('gamepad')}<span>Stage</span></a>` : '';
     const body = `<header class="panel-top">
 ${embed ? '' : tryIt ? topbar('<span class="crumb">Try the panel</span>', '/') : topbar(`<span class="crumb">${esc(robot.name)}</span>`)}
 </header>

@@ -32,7 +32,7 @@ const out = (href, text) => `<a href="${esc(href)}" rel="noopener">${esc(text)}<
 /** A link on this site. */
 const inLink = (href, text) => `<a href="${esc(href)}">${esc(text)}</a>`;
 
-const PAGES = [['/docs', 'Overview'], ['/docs/drivers', 'Write a driver'], ['/docs/profiles', 'Robot profiles'], ['/docs/automation', 'Routines and webhooks'], ['/docs/computers', 'Your computer']];
+const PAGES = [['/docs', 'Overview'], ['/docs/stage', 'Games on your stream'], ['/docs/drivers', 'Write a driver'], ['/docs/profiles', 'Robot profiles'], ['/docs/automation', 'Routines and webhooks'], ['/docs/computers', 'Your computer']];
 
 /** The Build pages inside the OpenVibe Frame: a sidebar of the three pages beside the content, plain markup. */
 function docsPage({ config, path, title, description, content }) {
@@ -57,7 +57,8 @@ function renderDocsIndex({ config }) {
 ${kit.pageHead({ title: `Build for OpenVibe.Bot`, icon: 'code', back: { href: '/', label: 'Home' } , lede: `OpenVibe.Bot drives a robot from its profile. Two things are open to build against: the driver — a separate program the OpenVibe Link runs — and the profile, the JSON that turns a driver's capabilities into a panel.` })}
 <section class="card"><h2>Write a driver</h2>
 <p>A driver is a separate program the OpenVibe Link starts and talks to in JSON lines over stdin/stdout. It can be written in any language. It may run on the robot (on-board), on a computer beside it (a bridge), or be attached by Bot itself on the server — the same protocol either way.</p>
-<p>${inLink('/docs/drivers', 'Write a driver')} covers the lifecycle, every message, the safety rules, a minimal Python driver, and how to test and contribute it.</p></section>
+<p>${inLink('/docs/stage', 'The stage')}: a game every viewer plays together, live counters, pictures and buttons on your stream; the game API, sprite sheets and your agent's tools.</p></section>
+<section class="card"><p>${inLink('/docs/drivers', 'Write a driver')} covers the lifecycle, every message, the safety rules, a minimal Python driver, and how to test and contribute it.</p></section>
 <section class="card"><h2>Robot profiles</h2>
 <p>A profile (<code>bot.robot-profile@1</code>) says what the robot can do, which commands its driver accepts, and which widgets the panel shows. The panel is a function of the profile: a new robot needs a profile, not code.</p>
 <p>${inLink('/docs/profiles', 'Robot profiles')} lists the fields, shows a full example, and has a validator for a profile you paste.</p></section>
@@ -466,4 +467,113 @@ The page answers with its URL, title, text and links. The browser is the agent's
     return docsPage({ config, path: '/docs/computers', title: 'Your computer for your agents', description: 'Let your agents use your own computer through the OpenVibe Link: a desk of its own for each task (watch it and take it over), its terminal, files, screen, mouse and keyboard, at the level you set on the computer, with approvals there and a kill switch; and let your AI think with the models you run on it.', content });
 }
 
-module.exports = { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage, validationResult };
+
+// ── GET /docs/stage ───────────────────────────────────────────────────────────────────────────────
+
+const STAGE_GAME = `// A game: Bot runs it in a sandbox and every viewer draws the same world from view().
+// Coordinates are shares of the video: x 0 (left) to 1 (right), y 0 (top) to 1 (bottom).
+module.exports = {
+    meta: { name: 'Bubbles', tick_hz: 10, styles: ['red', 'blue'], join: 'Pick a colour', tap: 'Tap to move' },
+    init(world) { world.players = {}; },
+    join(world, player, args, save) {                     // player: { id, name, role, guest }; save: kept progress or null
+        if (Object.keys(world.players).length >= 30) return 'Full right now.';   // a string refuses, in words
+        world.players[player.id] = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, style: args.style || 'red', name: player.name, score: (save && save.score) || 0 };
+    },
+    leave(world, player) { delete world.players[player.id]; },
+    input(world, player, input) {                         // { type: 'tap', x, y }, or your own types from buttons
+        const p = world.players[player.id];
+        if (p && input.type === 'tap') { p.tx = input.x; p.ty = input.y; }
+    },
+    owner(world, action, args) { if (action === 'reset') world.players = {}; },   // the owner's and Mods' tools
+    tick(world, dt) {
+        for (const p of Object.values(world.players)) { p.x += (p.tx - p.x) * Math.min(1, dt * 3); p.y += (p.ty - p.y) * Math.min(1, dt * 3); }
+    },
+    view(world) {
+        const all = Object.values(world.players);
+        return {
+            sprites: all.map((p, i) => ({ id: String(i), player: Object.keys(world.players)[i], style: p.style, x: p.x, y: p.y, size: 1, anim: 'idle', label: p.name })),
+            dots: [], hud: { players: all.length }, events: [],
+        };
+    },
+    saves(world) { const out = {}; for (const [id, p] of Object.entries(world.players)) out[id] = { score: p.score }; return out; },
+};`;
+
+const STAGE_STYLES = `"styles": {
+  "red": {
+    "asset": "<the uploaded sheet's id>",
+    "frame_w": 128, "frame_h": 96, "faces": "right",
+    "anims": {
+      "idle": { "row": 0, "frames": 4, "fps": 6 },
+      "swim": { "row": 1, "frames": 8, "fps": 12 }
+    }
+  }
+}`;
+
+const STAGE_CALLS = `# Everything on a robot's stage (its owner, or a service acting for them)
+curl https://openvibe.bot/api/v1/robots/rob_…/stage -H "Authorization: Bearer $TOKEN"
+
+# Put Shrimp Quest on it
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/elements -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/json' -d '{"kind":"game","name":"Shrimp Quest","props":{"template":"shrimp-quest"}}'
+
+# A live counter in the top right
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/elements -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/json' \\
+  -d '{"kind":"stat","props":{"label":"Shrimp","value":"game.hud.shrimp"},"place":{"overlay":{"x":0.78,"y":0.03,"w":0.2,"h":0.1}}}'
+
+# Upload a sprite sheet (PNG, WebP or GIF; 1 MB, 4096 px)
+curl -X POST 'https://openvibe.bot/api/v1/robots/rob_…/stage/assets?name=red-shrimp.png' -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: image/png' --data-binary @red-shrimp.png
+
+# Drop food, as the owner would from the overlay
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/actions -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/json' -d '{"action":"food","args":{"count":5}}'`;
+
+function renderStagePage({ config }) {
+    const kinds = [
+        ['game', 'A game played over the whole video: every viewer sees the same world, Bot runs it.', '{ template | code, settings: { max_players, tap_ms, guests }, styles }'],
+        ['text', 'Words, with live values in {braces}.', '{ text, size, color, align, background }'],
+        ['stat', 'A label and one live value, big.', '{ label, value, unit, color }'],
+        ['meter', 'A bar between two numbers, filled by a live value.', '{ label, value, min, max, color }'],
+        ['image', 'A picture you uploaded.', '{ asset, alt, fit }'],
+        ['button', 'A press: an owner tool, or a move for viewers.', '{ label, action: game.owner | game.input, name, args, who }'],
+    ].map(([k, w, p]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(w)}</td><td><code>${esc(p)}</code></td></tr>`).join('');
+    const content = `
+${kit.pageHead({ title: `The stage: games and elements on your stream`, icon: 'code', back: { href: '/docs', label: 'Build' }, lede: `What you put on your stream: a game every viewer plays together, a live counter, a picture, a button. You make it on OpenVibe.Bot, by hand or by asking your AI agent; it is drawn over your video on your OpenVibe.Live channel and over the camera in your robot's panel. OpenVibe hosts it: you write the game's rules, Bot runs them and keeps one world for everyone.` })}
+<section class="card"><h2>Where it shows</h2>
+<p>A robot's stage is drawn by one renderer in two places: over the video on the Live channel the robot is bound to (the same frame the robot's controls use), and over the camera in its panel here. A stage shows to the public once the robot is shown on your stream. Anyone signed in on the page plays as themselves; signed-out viewers play as "Guest 1", "Guest 2" while you allow guests.</p></section>
+<section class="card"><h2>Elements</h2>
+<div class="table-scroll"><table><thead><tr><th>Kind</th><th>What it is</th><th>Props</th></tr></thead><tbody>${kinds}</tbody></table></div>
+<p>Each element has a place over the video, <code>place.overlay { x, y, w, h }</code> as shares of it (a game always covers all of it), and who sees it: <code>everyone</code>, <code>signed_in</code> or <code>owner</code> (you and your Mods). Text, stats and meters read live values: <code>{game.hud.&lt;name&gt;}</code> (what your game's view puts in <code>hud</code>), <code>{game.players}</code>, and <code>{robot.&lt;telemetry path&gt;}</code> such as <code>robot.battery.percent</code>. A binding names a value; nothing in an element runs code.</p></section>
+<section class="card"><h2>Write a game</h2>
+<p>A game is JavaScript that sets <code>module.exports</code>. Bot runs it on its own worker in QuickJS: no network, no files, no clock but the <code>now</code> it is given, 16 MB of memory and 20 ms a turn. Its world stays inside the sandbox between turns; ten times a second (or <code>meta.tick_hz</code>, 2 to 20) Bot hands it the moves that came in, calls <code>tick</code>, and sends what <code>view</code> answers to every viewer. Every handler but <code>view</code> is optional. A handler that returns a string refuses the move in those words.</p>
+${code(STAGE_GAME)}
+<p>Copy ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, the owner's food); code that fails is refused in words.</p></section>
+<section class="card"><h2>The view</h2>
+<ul>
+<li><code>sprites</code>: up to 300 of <code>{ id, player?, style, anim, x, y, size, flip, angle, label }</code>. The renderer eases each one from where it was to where the view puts it, so ten views a second move smoothly. <code>player</code> marks a viewer's own sprite (they see a ring under it).</li>
+<li><code>dots</code>: up to 600 of <code>{ x, y, r, color }</code>: food, bubbles, pellets. <code>r</code> is a share of the video's height.</li>
+<li><code>hud</code>: up to 24 named numbers or words, for text, stats and meters.</li>
+<li><code>events</code>: <code>{ type, x, y, text }</code>, for a moment's effect: <code>eat</code> (bubbles and +1), <code>food</code> (a ripple).</li>
+</ul></section>
+<section class="card"><h2>What Bot keeps, whatever the game says</h2>
+<ul>
+<li>Who may play: signed-in people, and guests only while you allow them.</li>
+<li>The tap pace (<code>settings.tap_ms</code>, 250 ms by default), the cap on players (<code>settings.max_players</code>, 40) and your robot's time-outs, from its Live activity.</li>
+<li>Owner tools only for you and your Mods; the rules (players, pace, guests) only for you.</li>
+<li>A game that fails 20 turns in a row stops until you save it again; it ticks only while someone watches.</li>
+<li>Progress (<code>saves</code>) is kept for signed-in players only, 4 KB each; the world is kept every 30 seconds, so a restart carries on.</li>
+</ul></section>
+<section class="card"><h2>Sprites</h2>
+<p>Upload PNG sprite sheets with transparency (WebP and GIF work too; at most 1 MB and 4096 px a side). One row per animation, frames left to right, all the same size, the character facing right (or say <code>"faces": "left"</code>). Then give each style its sheet:</p>
+${code(STAGE_STYLES)}
+<p>A style without a sheet is drawn as a shrimp of that colour, so a game works before the art is ready. WebM with transparency does not play in Safari, and Lottie is heavy for dozens of sprites at once, so sheets it is.</p></section>
+<section class="card"><h2>The API and your agent</h2>
+<p>Your agent on OpenVibe.Codes (or any agent you connect to OpenVibe Bot on the Apps page) has the stage as tools: <code>stage</code>, <code>stage_template</code>, <code>stage_game_check</code>, <code>stage_element_save</code>, <code>stage_element_remove</code> and <code>stage_tool</code>, on <code>POST /mcp</code>. Ask it "put Shrimp Quest on my tank and add a counter" and it does, as you. The same calls over the API:</p>
+${code(STAGE_CALLS)}</section>
+<section class="card" id="shrimp-quest"><h2>Shrimp Quest</h2>
+<p>The first game, for a tank of opae ula: viewers pick a red, blue or gold shrimp, tap where it swims, and grow by eating the food you drop (where you tap, or at random). Whoever reaches a pellet first eats it; growth is kept per account. You remove a shrimp, clear the food or reset the tank from the overlay. Read its code with <code>stage_template</code> or <code>GET /api/v1/robots/rob_…/stage/templates/shrimp-quest</code>.</p></section>`;
+    return docsPage({ config, path: '/docs/stage', title: 'The stage: games and elements on your stream', description: 'Put a game every viewer plays together, live counters, pictures and buttons on your stream: OpenVibe.Bot hosts and runs it, drawn over your video on OpenVibe.Live. The game API, the view, sprite sheets, the REST API and your agent\'s tools.', content });
+}
+
+module.exports = { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage, renderStagePage, validationResult };

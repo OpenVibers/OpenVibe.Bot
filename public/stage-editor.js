@@ -1,0 +1,466 @@
+'use strict';
+/**
+ * The Stage page (/panel/:id/stage; server/stage/page.js): the owner makes what their stream shows. It reads and changes
+ * the stage through its own calls (server/stage/api.js at /panel/:id/stage/api, the owner's session, this site only),
+ * and the preview above is the robot's own overlay, live. Plain ES, DOM nodes only (every word is textContent).
+ *
+ *   the list     every element: on or off, Edit, Remove (asks twice)
+ *   Add          Shrimp Quest, your own game (from Shrimp Quest's code), text, a stat, a meter, an image, a button
+ *   the sheet    an element's fields; Place (drag it on a 16:9 box, resize from the corner); a game's Rules, Look (a
+ *                sprite sheet for each style, its frames and animations, previewed) and Code (Try it, Save)
+ *   Pictures     upload (PNG, WebP, GIF), remove
+ */
+(function () {
+    const root = document.querySelector('[data-stage-editor]');
+    if (!root) return;
+    const ID = root.dataset.robot;
+    const API = `/panel/${encodeURIComponent(ID)}/stage/api`;
+    const $ = (s, el = root) => el.querySelector(s);
+    const el = (tag, cls, attrs = {}) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const [k, v] of Object.entries(attrs)) { if (k === 'text') e.textContent = v; else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v); } return e; };
+    let state = null;
+
+    async function call(method, path = '', body, raw) {
+        const opts = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+        if (raw) { opts.body = raw; opts.headers['Content-Type'] = raw.type || 'application/octet-stream'; } else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+        const r = await fetch(API + path, opts);
+        if (r.status === 204) return {};
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { const e = new Error(j.detail || j.code || `It did not work (${r.status}).`); e.status = r.status; throw e; }
+        return j;
+    }
+    async function load() {
+        try { state = await call('GET'); render(); } catch (e) { $('[data-se-list]').textContent = e.message; }
+    }
+    const reloadPreview = () => { const f = $('.se-screen iframe'); if (f) f.src = f.src; };
+
+    // ── The list ─────────────────────────────────────────────────────────────────────────────────────────────────
+    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button' };
+    function summary(e) {
+        const p = e.props || {};
+        if (e.kind === 'game') {
+            const g = state.game;
+            const how = e.code ? 'Your own code' : ((state.templates.find((t) => t.id === p.template) || {}).name || 'A template');
+            return `${how}${g && g.element === e.id ? ` · ${g.error ? 'stopped' : `${g.players} playing`}` : ''}`;
+        }
+        if (e.kind === 'text') return p.text;
+        if (e.kind === 'stat' || e.kind === 'meter') return `${p.label || ''} ${p.value ? `· ${p.value}` : ''}`.trim();
+        if (e.kind === 'image') { const a = state.assets.find((x) => x.id === p.asset); return a ? a.name : 'a picture'; }
+        if (e.kind === 'button') return `${p.label} · ${p.action === 'game.owner' ? 'an owner tool' : 'a move for viewers'}`;
+        return '';
+    }
+    function render() {
+        const list = $('[data-se-list]');
+        list.textContent = '';
+        if (!state.elements.length) list.append(el('p', 'se-empty', { text: 'Nothing yet. Add a game or a live count below.' }));
+        for (const e of state.elements) {
+            const row = el('div', 'se-item' + (e.enabled ? '' : ' is-off'));
+            const badge = el('span', `se-kind se-kind-${e.kind}`, { text: KIND_WORDS[e.kind] || e.kind });
+            const words = el('div', 'se-item-words');
+            words.append(el('strong', '', { text: e.name }), el('span', 'se-item-sub', { text: summary(e) }));
+            const sw = toggle(e.enabled, `${e.name}: on your stage`, async (on) => { await save(e, { enabled: on }); });
+            const edit = el('button', 'se-btn', { type: 'button', text: 'Edit' });
+            edit.addEventListener('click', () => openSheet(e));
+            const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove ${e.name}` });
+            rm.addEventListener('click', async () => {
+                if (!rm.dataset.sure) { rm.dataset.sure = '1'; rm.textContent = e.kind === 'game' ? 'Remove it and its players\' progress?' : 'Sure?'; return; }
+                try { await call('DELETE', `/elements/${e.id}`); await load(); reloadPreview(); } catch (err) { flash(err.message); }
+            });
+            row.append(badge, words, sw, edit, rm);
+            list.append(row);
+        }
+        renderAdd();
+        renderPictures();
+        const codes = $('[data-se-codes]');
+        if (codes) codes.href = `https://openvibe.codes/?prompt=${encodeURIComponent(codesBrief())}`;
+    }
+    function toggle(on, label, change) {
+        const b = el('button', 'se-switch', { type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-label': label });
+        b.append(el('span', 'se-knob'));
+        b.addEventListener('click', async () => {
+            const next = b.getAttribute('aria-checked') !== 'true';
+            b.setAttribute('aria-checked', String(next));
+            try { await change(next); } catch (err) { b.setAttribute('aria-checked', String(!next)); flash(err.message); }
+        });
+        return b;
+    }
+    async function save(e, patch) {
+        await call('PATCH', `/elements/${e.id}`, patch);
+        await load();
+    }
+
+    // ── Add ──────────────────────────────────────────────────────────────────────────────────────────────────────
+    const DEFAULTS = {
+        text: { name: 'Text', props: { text: '{game.hud.shrimp} shrimp in the tank', size: 1, align: 'left', background: true }, place: { overlay: { x: 0.03, y: 0.18, w: 0.4, h: 0.09 } } },
+        stat: { name: 'Stat', props: { label: 'Players', value: 'game.players', unit: '' }, place: { overlay: { x: 0.78, y: 0.18, w: 0.19, h: 0.13 } } },
+        meter: { name: 'Meter', props: { label: 'Food', value: 'game.hud.food', min: 0, max: 50 }, place: { overlay: { x: 0.03, y: 0.84, w: 0.3, h: 0.1 } } },
+        image: { name: 'Image', props: { asset: '', alt: '', fit: 'contain' }, place: { overlay: { x: 0.8, y: 0.75, w: 0.17, h: 0.2 } } },
+        button: { name: 'Button', props: { label: 'Drop food', action: 'game.owner', name: 'food', args: {}, who: 'owner' }, place: { overlay: { x: 0.03, y: 0.18, w: 0.2, h: 0.09 } } },
+    };
+    function renderAdd() {
+        const box = $('[data-se-add]');
+        box.textContent = '';
+        const hasGame = state.elements.some((e) => e.kind === 'game');
+        const chip = (label, words, fn) => { const b = el('button', 'se-add-chip', { type: 'button' }); b.append(el('strong', '', { text: label }), el('span', '', { text: words })); b.addEventListener('click', fn); box.append(b); };
+        if (!hasGame) {
+            for (const t of state.templates) chip(t.name, t.words, async () => { try { await call('POST', '/elements', { kind: 'game', name: t.name, props: { template: t.id } }); await load(); reloadPreview(); flash(`${t.name} is on your stage.`); } catch (err) { flash(err.message); } });
+            chip('Your own game', 'Start from Shrimp Quest\'s code and make it yours.', async () => {
+                try {
+                    const tpl = await call('GET', '/templates/shrimp-quest');
+                    const made = await call('POST', '/elements', { kind: 'game', name: 'My game', props: { template: 'shrimp-quest' }, code: tpl.code });
+                    await load(); reloadPreview();
+                    openSheet(state.elements.find((e) => e.id === made.element.id), 'code');
+                } catch (err) { flash(err.message); }
+            });
+        }
+        for (const kind of ['text', 'stat', 'meter', 'image', 'button']) {
+            const k = state.catalog.find((c) => c.kind === kind);
+            chip(KIND_WORDS[kind], k ? k.words : '', () => openSheet({ kind, ...JSON.parse(JSON.stringify(DEFAULTS[kind])), visible: 'everyone', enabled: true }, null, true));
+        }
+    }
+
+    // ── Pictures ─────────────────────────────────────────────────────────────────────────────────────────────────
+    function renderPictures() {
+        const box = $('[data-se-pictures]');
+        box.textContent = '';
+        const grid = el('div', 'se-pics');
+        for (const a of state.assets) {
+            const card = el('figure', 'se-pic');
+            card.append(el('img', '', { src: a.url, alt: '', loading: 'lazy' }));
+            const cap = el('figcaption');
+            cap.append(el('span', '', { text: a.name }), el('small', '', { text: `${a.width}×${a.height} · ${Math.ceil(a.size / 1024)} KB` }));
+            const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove ${a.name}` });
+            rm.addEventListener('click', async () => { try { await call('DELETE', `/assets/${a.id}`); await load(); } catch (err) { flash(err.message); } });
+            card.append(cap, rm);
+            grid.append(card);
+        }
+        box.append(grid, uploadButton('Upload a picture', async () => { await load(); }));
+    }
+    function uploadButton(label, done) {
+        const wrap = el('label', 'se-btn se-upload');
+        const input = el('input', '', { type: 'file', accept: 'image/png,image/webp,image/gif', 'data-ov-native': '' });
+        wrap.append(input, el('span', '', { text: label }));
+        input.addEventListener('change', async () => {
+            const f = input.files && input.files[0];
+            if (!f) return;
+            if (f.size > 1024 * 1024) { flash('That picture is over 1 MB.'); return; }
+            try { const r = await call('POST', `/assets?name=${encodeURIComponent(f.name)}`, undefined, f); await done(r.asset); flash(`${f.name} is uploaded.`); } catch (err) { flash(err.message); }
+            input.value = '';
+        });
+        return wrap;
+    }
+
+    // ── The sheet ────────────────────────────────────────────────────────────────────────────────────────────────
+    let sheet = null;
+    function closeSheet() { if (sheet) { sheet.remove(); sheet = null; document.removeEventListener('keydown', onKey); } }
+    function onKey(e) { if (e.key === 'Escape') closeSheet(); }
+    function field(label, input, hint) {
+        const f = el('label', 'se-field');
+        f.append(el('span', 'se-label', { text: label }), input);
+        if (hint) f.append(el('small', 'se-hint', { text: hint }));
+        return f;
+    }
+    const textInput = (value, attrs = {}) => { const i = el('input', 'se-input', { type: 'text', ...attrs }); i.value = value == null ? '' : String(value); return i; };
+    const numInput = (value, min, max, step) => { const i = el('input', 'se-input se-num', { type: 'number', min: String(min), max: String(max), step: String(step) }); i.value = String(value); return i; };
+    function chips(options, value, onPick, label) {
+        const row = el('div', 'se-chips', { role: 'radiogroup', 'aria-label': label });
+        for (const [v, words] of options) {
+            const b = el('button', 'se-chip', { type: 'button', role: 'radio', 'aria-checked': String(v === value), text: words });
+            b.addEventListener('click', () => { for (const x of row.children) x.setAttribute('aria-checked', String(x === b)); onPick(v); });
+            row.append(b);
+        }
+        return row;
+    }
+    const BINDINGS = [['game.players', 'players'], ['game.hud.shrimp', 'shrimp in the tank'], ['game.hud.food', 'food'], ['game.hud.biggest', 'the biggest'], ['robot.battery.percent', 'battery']];
+    function bindingField(label, value, set) {
+        const i = textInput(value, { placeholder: 'game.hud.food', spellcheck: 'false', autocapitalize: 'off' });
+        i.addEventListener('input', () => set(i.value.trim()));
+        const f = field(label, i, 'A live value: what your game puts in its hud, the players, or the robot\'s telemetry.');
+        const row = el('div', 'se-chips');
+        for (const [b, words] of BINDINGS) { const c = el('button', 'se-chip is-small', { type: 'button', text: words }); c.addEventListener('click', () => { i.value = b; set(b); }); row.append(c); }
+        f.append(row);
+        return f;
+    }
+    function openSheet(e, tab = null, isNew = false) {
+        closeSheet();
+        const draft = JSON.parse(JSON.stringify({ name: e.name, props: e.props || {}, place: e.place || {}, visible: e.visible || 'everyone', enabled: e.enabled !== false }));
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `${isNew ? 'Add' : 'Edit'} ${KIND_WORDS[e.kind] || e.kind}` });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: `${isNew ? 'Add' : 'Edit'}: ${KIND_WORDS[e.kind] || e.kind}` }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const bodyBox = el('div', 'se-sheet-body');
+        const err = el('p', 'se-error', { role: 'alert' });
+        err.hidden = true;
+        const name = textInput(draft.name, { maxlength: '60' });
+        name.addEventListener('input', () => { draft.name = name.value; });
+        bodyBox.append(field('Name', name));
+        const p = draft.props;
+        if (e.kind === 'game') return openGame(e, draft, tab, card, head, bodyBox, err);
+        if (e.kind === 'text') {
+            const t = el('textarea', 'se-input', { rows: '2', maxlength: '280' }); t.value = p.text || '';
+            t.addEventListener('input', () => { p.text = t.value; });
+            bodyBox.append(field('Words', t, 'Live values go in braces: {game.hud.shrimp}, {game.players}, {robot.battery.percent}.'));
+            bodyBox.append(field('Size', chips([[0.8, 'Small'], [1, 'Medium'], [1.4, 'Large'], [2, 'Huge']], p.size || 1, (v) => { p.size = v; }, 'Size')));
+            bodyBox.append(field('Align', chips([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], p.align || 'left', (v) => { p.align = v; }, 'Align')));
+            const bg = el('div', 'se-row'); bg.append(el('span', 'se-label', { text: 'Dark backing' }), toggle(p.background !== false, 'Dark backing', (v) => { p.background = v; }));
+            bodyBox.append(bg);
+        }
+        if (e.kind === 'stat' || e.kind === 'meter') {
+            const label = textInput(p.label, { maxlength: '40' }); label.addEventListener('input', () => { p.label = label.value; });
+            bodyBox.append(field('Label', label), bindingField('Value', p.value, (v) => { p.value = v; }));
+            if (e.kind === 'stat') { const u = textInput(p.unit, { maxlength: '12' }); u.addEventListener('input', () => { p.unit = u.value; }); bodyBox.append(field('Unit', u)); }
+            else {
+                const lo = numInput(p.min ?? 0, -1e9, 1e9, 1); lo.addEventListener('input', () => { p.min = Number(lo.value); });
+                const hi = numInput(p.max ?? 100, -1e9, 1e9, 1); hi.addEventListener('input', () => { p.max = Number(hi.value); });
+                const r = el('div', 'se-pair'); r.append(field('Empty at', lo), field('Full at', hi)); bodyBox.append(r);
+            }
+        }
+        if (e.kind === 'image') {
+            const grid = el('div', 'se-pics is-pick', { role: 'radiogroup', 'aria-label': 'Picture' });
+            const fill = () => {
+                grid.textContent = '';
+                for (const a of state.assets) {
+                    const b = el('button', 'se-pic-pick', { type: 'button', role: 'radio', 'aria-checked': String(a.id === p.asset), 'aria-label': a.name });
+                    b.append(el('img', '', { src: a.url, alt: '' }));
+                    b.addEventListener('click', () => { p.asset = a.id; for (const c of grid.children) c.setAttribute('aria-checked', String(c === b)); });
+                    grid.append(b);
+                }
+                if (!state.assets.length) grid.append(el('p', 'se-empty', { text: 'Upload a picture first.' }));
+            };
+            fill();
+            bodyBox.append(field('Picture', grid), uploadButton('Upload one', async (a) => { await load(); p.asset = a.id; fill(); }));
+            const alt = textInput(p.alt, { maxlength: '120' }); alt.addEventListener('input', () => { p.alt = alt.value; });
+            bodyBox.append(field('Describe it', alt, 'For screen readers.'), field('Fit', chips([['contain', 'Whole picture'], ['cover', 'Fill the box']], p.fit || 'contain', (v) => { p.fit = v; }, 'Fit')));
+        }
+        if (e.kind === 'button') {
+            const label = textInput(p.label, { maxlength: '40' }); label.addEventListener('input', () => { p.label = label.value; });
+            const name2 = textInput(p.name, { maxlength: '32', spellcheck: 'false', autocapitalize: 'off' }); name2.addEventListener('input', () => { p.name = name2.value.trim(); });
+            const ownerTools = el('div', 'se-chips');
+            for (const [n, w] of [['food', 'Drop food'], ['clear_food', 'Clear food'], ['reset', 'Reset']]) { const c = el('button', 'se-chip is-small', { type: 'button', text: w }); c.addEventListener('click', () => { p.name = n; name2.value = n; if (!label.value) { label.value = w; p.label = w; } }); ownerTools.append(c); }
+            bodyBox.append(field('Words on it', label), field('What it does', chips([['game.owner', 'An owner tool'], ['game.input', 'A move for viewers']], p.action, (v) => { p.action = v; p.who = v === 'game.owner' ? 'owner' : 'everyone'; }, 'What it does')));
+            const nf = field('Tool or move', name2, 'The game\'s own name for it: food, reset, jump …'); nf.append(ownerTools); bodyBox.append(nf);
+        }
+        bodyBox.append(field('Who sees it', chips([['everyone', 'Everyone'], ['signed_in', 'Signed in'], ['owner', 'You and your Mods']], draft.visible, (v) => { draft.visible = v; }, 'Who sees it')));
+        bodyBox.append(placeBox(e, draft));
+        const actions = el('div', 'se-actions');
+        const go = el('button', 'se-btn is-primary', { type: 'button', text: isNew ? 'Add to the stage' : 'Save' });
+        go.addEventListener('click', async () => {
+            go.disabled = true; err.hidden = true;
+            try {
+                if (isNew) await call('POST', '/elements', { kind: e.kind, ...draft });
+                else await call('PATCH', `/elements/${e.id}`, draft);
+                closeSheet(); await load(); flash(isNew ? 'Added. It is live on your stage.' : 'Saved.');
+            } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
+        });
+        actions.append(go);
+        card.append(head, bodyBox, err, actions);
+        show(card);
+        return undefined;
+    }
+    function show(card) {
+        sheet.append(card);
+        sheet.addEventListener('click', (ev) => { if (ev.target === sheet) closeSheet(); });
+        $('[data-se-sheet]').append(sheet);
+        document.addEventListener('keydown', onKey);
+        const first = card.querySelector('input, textarea, button.se-chip, button.se-btn');
+        if (first) first.focus();
+    }
+
+    /** Place: the element's box on a 16:9 picture of the video; drag it, resize it from its corner. */
+    function placeBox(e, draft) {
+        const o = draft.place.overlay = { x: 0.03, y: 0.04, w: 0.25, h: 0.1, ...(draft.place.overlay || {}) };
+        const f = el('div', 'se-field');
+        f.append(el('span', 'se-label', { text: 'Place on the video' }));
+        const box = el('div', 'se-place', { 'aria-label': 'Drag to move; drag the corner to resize' });
+        for (const other of state.elements) {
+            if (other.id === e.id || other.kind === 'game' || !other.place || !other.place.overlay) continue;
+            const g = el('div', 'se-place-other', { title: other.name });
+            const q = other.place.overlay;
+            Object.assign(g.style, { left: `${q.x * 100}%`, top: `${q.y * 100}%`, width: `${q.w * 100}%`, height: `${q.h * 100}%` });
+            box.append(g);
+        }
+        const me = el('div', 'se-place-me', { tabindex: '0', role: 'slider', 'aria-label': `${draft.name}: where it sits`, 'aria-valuetext': '' });
+        const grip = el('span', 'se-place-grip', { 'aria-hidden': 'true' });
+        me.append(el('span', '', { text: draft.name || '' }), grip);
+        box.append(me);
+        const paint = () => {
+            Object.assign(me.style, { left: `${o.x * 100}%`, top: `${o.y * 100}%`, width: `${o.w * 100}%`, height: `${o.h * 100}%` });
+            me.setAttribute('aria-valuetext', `${Math.round(o.x * 100)}% from the left, ${Math.round(o.y * 100)}% from the top, ${Math.round(o.w * 100)}% wide`);
+        };
+        paint();
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        let drag = null;
+        me.addEventListener('pointerdown', (ev) => {
+            const r = box.getBoundingClientRect();
+            drag = { resize: ev.target === grip, sx: ev.clientX, sy: ev.clientY, o: { ...o }, w: r.width, h: r.height };
+            me.setPointerCapture(ev.pointerId); ev.preventDefault();
+        });
+        me.addEventListener('pointermove', (ev) => {
+            if (!drag) return;
+            const dx = (ev.clientX - drag.sx) / drag.w; const dy = (ev.clientY - drag.sy) / drag.h;
+            if (drag.resize) { o.w = clamp(drag.o.w + dx, 0.04, 1 - o.x); o.h = clamp(drag.o.h + dy, 0.03, 1 - o.y); }
+            else { o.x = clamp(drag.o.x + dx, 0, 1 - o.w); o.y = clamp(drag.o.y + dy, 0, 1 - o.h); }
+            paint();
+        });
+        const end = () => { drag = null; };
+        me.addEventListener('pointerup', end); me.addEventListener('pointercancel', end);
+        me.addEventListener('keydown', (ev) => {
+            const step = ev.shiftKey ? 0.05 : 0.01;
+            const mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+            if (!mv) return;
+            ev.preventDefault();
+            o.x = clamp(o.x + mv[0], 0, 1 - o.w); o.y = clamp(o.y + mv[1], 0, 1 - o.h); paint();
+        });
+        f.append(box, el('small', 'se-hint', { text: 'Drag it; drag its corner to size it. Arrow keys move it too.' }));
+        const sw = el('div', 'se-row');
+        sw.append(el('span', 'se-label', { text: 'Over the video on Live' }), toggle(draft.place.on_stream !== false, 'Over the video on Live', (v) => { draft.place.on_stream = v; }));
+        f.append(sw);
+        return f;
+    }
+
+    // ── A game: Rules, Look, Code ────────────────────────────────────────────────────────────────────────────────
+    function openGame(e, draft, tab, card, head, bodyBox, err) {
+        const p = draft.props;
+        p.settings = { max_players: 40, tap_ms: 250, guests: true, ...(p.settings || {}) };
+        p.styles = p.styles || {};
+        const tabs = el('div', 'se-tabs', { role: 'tablist' });
+        const panes = {};
+        const pick = (name) => { for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.tab === name)); for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== name; };
+        for (const [k, w] of [['rules', 'Rules'], ['look', 'Look'], ['code', 'Code']]) {
+            const b = el('button', 'se-tab', { type: 'button', role: 'tab', 'data-tab': k, text: w });
+            b.addEventListener('click', () => pick(k));
+            tabs.append(b);
+            panes[k] = el('div', 'se-pane', { role: 'tabpanel' });
+        }
+        // Rules
+        const players = numInput(p.settings.max_players, 1, 200, 1); players.addEventListener('input', () => { p.settings.max_players = Number(players.value); });
+        const pace = numInput(p.settings.tap_ms, 100, 10000, 50); pace.addEventListener('input', () => { p.settings.tap_ms = Number(pace.value); });
+        const guests = el('div', 'se-row'); guests.append(el('span', 'se-label', { text: 'Guests play too (signed out; their progress is not kept)' }), toggle(p.settings.guests !== false, 'Guests play too', (v) => { p.settings.guests = v; }));
+        const reset = el('button', 'se-btn is-quiet', { type: 'button', text: 'Start the world again' });
+        reset.addEventListener('click', async () => {
+            if (!reset.dataset.sure) { reset.dataset.sure = '1'; reset.textContent = 'Everyone leaves the game (progress is kept). Sure?'; return; }
+            try { await call('POST', '/reset'); flash('The world starts again.'); reset.textContent = 'Done'; } catch (ex) { flash(ex.message); }
+        });
+        panes.rules.append(el('div', 'se-pair'), guests, reset);
+        panes.rules.firstChild.append(field('Players at once', players), field('Fastest taps (ms apart)', pace));
+        // Look: a sprite sheet for each style the game names.
+        const styleNames = [...new Set([...((state.game && state.game.element === e.id && state.game.meta && state.game.meta.styles) || []), ...Object.keys(p.styles)])];
+        if (!styleNames.length) styleNames.push('red', 'blue', 'gold');
+        panes.look.append(el('p', 'se-sub', { text: 'Each style can have a sprite sheet: one row per animation, frames left to right, all one size, facing right. A style without one is drawn for you.' }));
+        for (const name of styleNames) panes.look.append(styleCard(name, p));
+        // Code
+        const code = el('textarea', 'se-input se-code', { rows: '18', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'The game\'s code' });
+        code.value = e.code || '';
+        // What the box held when it opened (its own code, or the template's): only a change from that is saved as code.
+        let base = e.code || '';
+        const codeNote = el('p', 'se-sub', { role: 'status' });
+        if (!e.code) {
+            codeNote.textContent = 'This game runs its template. Make it yours: change the code below and save.';
+            call('GET', `/templates/${encodeURIComponent(p.template || 'shrimp-quest')}`).then((t) => { if (!code.value) { code.value = t.code; base = t.code; } }).catch(() => {});
+        }
+        const tryIt = el('button', 'se-btn', { type: 'button', text: 'Try it' });
+        tryIt.addEventListener('click', async () => {
+            codeNote.textContent = 'Trying it in the sandbox…';
+            try { const r = await call('POST', '/check', { code: code.value }); codeNote.textContent = r.ok ? `It works: ${r.meta && r.meta.name ? r.meta.name : 'the game'} loaded, took a join, a tap and food, and drew ${r.view.sprites.length} sprite(s).` : `Not yet: ${r.error}`; } catch (ex) { codeNote.textContent = ex.message; }
+        });
+        const back = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to the template' });
+        back.addEventListener('click', async () => { try { await call('PATCH', `/elements/${e.id}`, { code: null }); closeSheet(); await load(); reloadPreview(); flash('Back to the template.'); } catch (ex) { flash(ex.message); } });
+        const codeActions = el('div', 'se-actions is-left'); codeActions.append(tryIt, ...(e.code ? [back] : []));
+        panes.code.append(code, codeNote, codeActions, el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        bodyBox.append(tabs, ...Object.values(panes));
+        pick(tab || 'rules');
+        const actions = el('div', 'se-actions');
+        const go = el('button', 'se-btn is-primary', { type: 'button', text: 'Save' });
+        go.addEventListener('click', async () => {
+            go.disabled = true; err.hidden = true;
+            const body = { name: draft.name, props: p, visible: draft.visible };
+            const changedCode = !!code.value.trim() && code.value !== base;
+            if (changedCode) body.code = code.value;
+            try { await call('PATCH', `/elements/${e.id}`, body); closeSheet(); await load(); reloadPreview(); flash(changedCode ? 'Saved: the new code is running.' : 'Saved.'); } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
+        });
+        actions.append(go);
+        card.append(head, bodyBox, err, actions);
+        show(card);
+    }
+    function styleCard(name, p) {
+        const s = p.styles[name] = { frame_w: 64, frame_h: 64, faces: 'right', anims: { idle: { row: 0, frames: 1, fps: 6 }, swim: { row: 1, frames: 1, fps: 10 } }, ...(p.styles[name] || {}) };
+        s.anims = { idle: { row: 0, frames: 1, fps: 6 }, swim: { row: 1, frames: 1, fps: 10 }, ...(s.anims || {}) };
+        const card = el('div', 'se-style');
+        card.append(el('strong', 'se-style-name', { text: name }));
+        const prev = el('canvas', 'se-style-prev', { width: '160', height: '120', 'aria-hidden': 'true' });
+        const sheetPick = el('div', 'se-pics is-pick is-small', { role: 'radiogroup', 'aria-label': `${name}: sprite sheet` });
+        const fill = () => {
+            sheetPick.textContent = '';
+            const none = el('button', 'se-chip is-small', { type: 'button', role: 'radio', 'aria-checked': String(!s.asset), text: 'Drawn for you' });
+            none.addEventListener('click', () => { s.asset = null; fill(); });
+            sheetPick.append(none);
+            for (const a of state.assets) {
+                const b = el('button', 'se-pic-pick', { type: 'button', role: 'radio', 'aria-checked': String(a.id === s.asset), 'aria-label': a.name });
+                b.append(el('img', '', { src: a.url, alt: '' }));
+                b.addEventListener('click', () => { s.asset = a.id; if (!s.frame_w || s.frame_w === 64) { s.frame_w = a.width; s.frame_h = a.height; } fill(); fields(); });
+                sheetPick.append(b);
+            }
+        };
+        const nums = el('div', 'se-style-nums');
+        const fields = () => {
+            nums.textContent = '';
+            const n = (label, get, set, min, max) => { const i = numInput(get(), min, max, 1); i.addEventListener('input', () => set(Number(i.value))); return field(label, i); };
+            nums.append(n('Frame width', () => s.frame_w, (v) => { s.frame_w = v; }, 1, 4096), n('Frame height', () => s.frame_h, (v) => { s.frame_h = v; }, 1, 4096));
+            for (const a of ['idle', 'swim']) {
+                nums.append(n(`${a}: row`, () => s.anims[a].row, (v) => { s.anims[a].row = v; }, 0, 63), n(`${a}: frames`, () => s.anims[a].frames, (v) => { s.anims[a].frames = v; }, 1, 64), n(`${a}: per second`, () => s.anims[a].fps, (v) => { s.anims[a].fps = v; }, 0, 60));
+            }
+            nums.append(field('Faces', chips([['right', 'Right'], ['left', 'Left']], s.faces || 'right', (v) => { s.faces = v; }, 'Faces')));
+        };
+        fill(); fields();
+        card.append(prev, sheetPick, uploadButton('Upload a sheet', async (a) => { await load(); s.asset = a.id; s.frame_w = a.width; s.frame_h = a.height; fill(); fields(); }), nums);
+        animate(prev, s, name);
+        return card;
+    }
+    /** The style's idle animation, from its sheet, while the sheet is open. */
+    function animate(c, s, name) {
+        const g = c.getContext('2d');
+        const img = new Image();
+        let src = '';
+        let drawn = false;
+        const tick = (t) => {
+            if (!c.isConnected) return;
+            const a = s.asset && state.assets.find((x) => x.id === s.asset);
+            if (!a && drawn) { requestAnimationFrame(tick); return; }
+            g.clearRect(0, 0, c.width, c.height);
+            drawn = false;
+            if (a) {
+                if (src !== a.url) { src = a.url; img.src = a.url; }
+                if (img.complete && img.naturalWidth) {
+                    const an = s.anims.idle || { row: 0, frames: 1, fps: 0 };
+                    const f = an.frames > 1 && an.fps > 0 ? Math.floor(t / 1000 * an.fps) % an.frames : 0;
+                    const k = Math.min(c.width / s.frame_w, c.height / s.frame_h);
+                    g.drawImage(img, f * s.frame_w, an.row * s.frame_h, s.frame_w, s.frame_h, (c.width - s.frame_w * k) / 2, (c.height - s.frame_h * k) / 2, s.frame_w * k, s.frame_h * k);
+                }
+            } else if (window.OVStage && window.OVStage.preview) {
+                // No sheet: the shrimp the game draws in this style's colour (public/stage-view.js).
+                window.OVStage.preview(c, name, s);
+                drawn = true;
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    }
+
+    function codesBrief() {
+        return `Make a game for my OpenVibe stream's stage (robot ${ID}): it runs over my live video and every viewer plays it together. `
+            + 'The game API, the view and sprite sheets are at https://openvibe.bot/docs/stage; start from the Shrimp Quest template (stage_template shrimp-quest). '
+            + 'Try it with stage_game_check, then save it with stage_element_save. My idea: ';
+    }
+    let flashTimer = 0;
+    function flash(text) {
+        let t = document.querySelector('.se-flash');
+        if (!t) { t = el('p', 'se-flash', { role: 'status' }); document.body.append(t); }
+        t.textContent = text;
+        clearTimeout(flashTimer);
+        flashTimer = setTimeout(() => t.remove(), 3500);
+    }
+
+    load();
+})();

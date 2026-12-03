@@ -1,0 +1,136 @@
+'use strict';
+/**
+ * The stage as tools for the person's own agent, on Bot's one /mcp endpoint beside the crowd mixers (server/crowd/mcp.js
+ * mounts them). The owner, 12-03: "plug in an AI or tell your AI agent to add shit onto your stream". Only the robot's
+ * owner; an agent with a read grant reaches the read tools, the rest need read and write.
+ *
+ *   stage                 read   a robot's stage: its elements (a game with its code), pictures, the catalog, the game
+ *                                templates and how its game is running (players, the last error)
+ *   stage_template        read   a template's code (Shrimp Quest): the example to copy
+ *   stage_game_check      read   try a game's code in the sandbox: does it load, take a join, a tap and an owner tool,
+ *                                and answer a view
+ *   stage_element_save    write  add an element or change one (a game's new code is tried first, and starts a new world)
+ *   stage_element_remove  write, destructive
+ *   stage_tool            write  use the game's owner tool (food, reset, remove …), as the owner would from the overlay
+ */
+const { BotError } = require('../util');
+const { KINDS } = require('./catalog');
+const { present, ELEMENT_ID, MAX_CODE } = require('./store');
+const { TEMPLATES, templateCode } = require('./games');
+
+const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const ROBOT = { type: 'string', pattern: '^rob_[0-9A-Za-z_-]{4,60}$', description: 'The robot (from robots).' };
+const ELEMENT = { type: 'string', pattern: ELEMENT_ID.source, description: 'The element (from stage).' };
+const tool = (name, title, description, properties = {}, { required = [], annotations = READ } = {}) => ({
+    name, title, description,
+    inputSchema: { type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false },
+    annotations: { title, ...annotations },
+});
+
+const INSTRUCTIONS = 'The stage is what the person shows on their stream: elements drawn over the video on OpenVibe Live and in the robot\'s panel '
+    + `on OpenVibe Bot. Kinds: ${Object.keys(KINDS).join(', ')}. Place each with place.overlay { x, y, w, h } as shares of the video (0 to 1). `
+    + 'Text shows live values in {braces}: {game.hud.<name>}, {game.players}, {robot.<telemetry path>}. A button is { label, action: game.owner '
+    + '(an owner tool) or game.input (a viewer\'s move), name, args }. A game is JavaScript run on Bot in a sandbox (no network or files, 20 ms '
+    + 'a turn): module.exports = { meta: { name, tick_hz, styles }, init(world), join(world, player, args, save), leave(world, player), '
+    + 'input(world, player, { type, x, y }), owner(world, action, args), tick(world, dt, ctx), view(world) → { sprites: [{ id, style, anim, x, '
+    + 'y, size, flip, label }], dots: [{ x, y, r, color }], hud: {}, events: [] }, saves(world) → { [player id]: progress } }. Coordinates '
+    + 'are shares of the video. A handler returns a string to refuse in words. Read stage_template shrimp-quest first: it is the example. '
+    + 'Try code with stage_game_check before saving it. Bot keeps the rules: who may play, the tap pace, the player cap, time-outs.';
+
+const TOOLS = [
+    tool('stage', 'A robot\'s stage', 'Everything on one robot\'s stage: its elements (id, kind, name, props, place, who sees it; a game with its code), the pictures uploaded for it, the kinds of element, the game templates, and how its game is running (players, the last error).', { robot: ROBOT }, { required: ['robot'] }),
+    tool('stage_template', 'A game template', 'A template game\'s code, to read and copy: shrimp-quest is Shrimp Quest (spawn a shrimp, tap to swim, owner food, growth kept per account).', { template: { type: 'string', pattern: '^[a-z0-9-]{1,40}$', description: `One of: ${Object.keys(TEMPLATES).join(', ')}.` } }, { required: ['template'] }),
+    tool('stage_game_check', 'Try a game', 'Run a game\'s code once in the sandbox, without saving it: it must load, take a join, a tap and the owner tool food, and answer a view. Answers ok, its meta and the view, or the error in words.', { robot: ROBOT, code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The game: JavaScript setting module.exports.' } }, { required: ['robot', 'code'] }),
+    tool('stage_element_save', 'Save a stage element', 'Add an element to a robot\'s stage (no element), or change one (element). Every field is checked; a game\'s code is tried in the sandbox before it is saved, and new code starts a new world. Viewers see the change at once.', {
+        robot: ROBOT, element: ELEMENT,
+        kind: { type: 'string', pattern: `^(${Object.keys(KINDS).join('|')})$`, description: `A new element's kind: ${Object.keys(KINDS).join(', ')}.` },
+        name: { type: 'string', minLength: 1, maxLength: 60, description: 'A short name.' },
+        props: { type: 'object', description: 'What it shows or does; per kind: game { template, settings: { max_players, tap_ms, guests }, styles }, text { text, size, color, align, background }, stat { label, value, unit }, meter { label, value, min, max }, image { asset, alt, fit }, button { label, action, name, args, who }.' },
+        place: { type: 'object', description: 'Where: { overlay: { x, y, w, h, z }, panel: { order, show }, on_stream } (shares of the video).' },
+        visible: { type: 'string', pattern: '^(everyone|signed_in|owner)$', description: 'Who sees it.' },
+        enabled: { type: 'boolean', description: 'Off hides it without removing it.' },
+        code: { type: 'string', maxLength: MAX_CODE, description: 'A game\'s own code (else its template\'s).' },
+    }, { required: ['robot'], annotations: WRITE }),
+    tool('stage_element_remove', 'Remove a stage element', 'Take an element off a robot\'s stage (a game\'s kept progress goes with it).', { robot: ROBOT, element: ELEMENT }, { required: ['robot', 'element'], annotations: { ...WRITE, destructiveHint: true, idempotentHint: true } }),
+    tool('stage_tool', 'Use a game\'s owner tool', 'Do what the owner does from the overlay: drop food (args { x, y, count } or none for a random spot), clear_food, remove (args { player }), reset, or the game\'s own tool.', {
+        robot: ROBOT, action: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$', description: 'The tool: food, clear_food, remove, reset, …' }, args: { type: 'object', description: 'The tool\'s arguments.' },
+    }, { required: ['robot', 'action'], annotations: WRITE }),
+];
+
+function createStageMcp({ domain, stageGames }) {
+    async function ownRobot(me, id) {
+        const robot = await domain.robots.get(String(id || ''));
+        if (!robot || robot.owner_subject !== me) throw new BotError(404, 'bot.robot_not_found', 'You have no robot with that id: robots lists yours.');
+        return robot;
+    }
+    const ready = () => { if (!domain.stage || !stageGames) throw new BotError(503, 'bot.stage_unavailable', 'The stage is not available here.'); };
+    const RUN = {
+        async stage(me, a) {
+            ready();
+            const robot = await ownRobot(me, a.robot);
+            return {
+                robot: robot.id, public: !!robot.embed_public,
+                elements: (await domain.stage.list(robot.id)).map((e) => present(e, { code: true })),
+                pictures: await domain.stage.assets(robot.id),
+                kinds: Object.entries(KINDS).map(([kind, k]) => ({ kind, words: k.words, props: k.props })),
+                templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
+                game: stageGames.running(robot.id),
+                ...(robot.embed_public ? {} : { note: 'This robot is not public, so only its members see the stage: turn on "Show on your stream" on OpenVibe Bot.' }),
+            };
+        },
+        async stage_template(me, a) {
+            const code = templateCode(a.template);
+            if (!code) throw new BotError(404, 'bot.template_not_found', `There is no template ${a.template}: stage lists them.`);
+            return { template: a.template, name: TEMPLATES[a.template].name, code };
+        },
+        async stage_game_check(me, a) {
+            ready();
+            await ownRobot(me, a.robot);
+            return stageGames.check(String(a.code || ''));
+        },
+        async stage_element_save(me, a) {
+            ready();
+            const robot = await ownRobot(me, a.robot);
+            const body = {};
+            for (const k of ['kind', 'name', 'props', 'place', 'visible', 'enabled', 'code']) if (a[k] !== undefined) body[k] = a[k];
+            if (typeof body.code === 'string') {
+                body.code = body.code.replace(/\r\n?/g, '\n');
+                const c = await stageGames.check(body.code);
+                if (!c.ok) return { saved: false, error: `Not saved: ${c.error}` };
+            }
+            let e;
+            if (a.element) {
+                e = await domain.stage.update(robot.id, a.element, body);
+                if (!e) throw new BotError(404, 'bot.element_not_found', 'No such element on this robot\'s stage: stage lists them.');
+            } else {
+                if (!body.kind) return { saved: false, error: 'A new element needs its kind.' };
+                if (body.kind === 'game' && !body.code && !(body.props && TEMPLATES[body.props.template])) return { saved: false, error: `A game needs code or props.template (${Object.keys(TEMPLATES).join(', ')}).` };
+                e = await domain.stage.create(robot.id, me, body);
+            }
+            await stageGames.changed(robot.id);
+            return { saved: true, element: present(e, { code: true }), ...(robot.embed_public ? {} : { note: 'The robot is not public: only its members see this until the owner shows it on their stream.' }) };
+        },
+        async stage_element_remove(me, a) {
+            ready();
+            const robot = await ownRobot(me, a.robot);
+            if (!(await domain.stage.remove(robot.id, a.element))) throw new BotError(404, 'bot.element_not_found', 'No such element on this robot\'s stage.');
+            await stageGames.changed(robot.id);
+            return { removed: a.element };
+        },
+        async stage_tool(me, a) {
+            ready();
+            const robot = await ownRobot(me, a.robot);
+            if (!(await stageGames.attach(robot.id))) return { done: false, error: 'This stage has no game on.' };
+            const answer = await new Promise((resolve) => {
+                const r0 = stageGames.owner({ robotId: robot.id, role: 'owner', playerId: me }, { action: a.action, args: a.args || {} }, resolve);
+                if (!r0.ok) resolve(r0);
+                setTimeout(() => resolve({ ok: true, queued: true }), 3000).unref();
+            });
+            return answer.ok ? { done: true, action: a.action } : { done: false, error: answer.error };
+        },
+    };
+    return { tools: TOOLS, run: RUN, instructions: INSTRUCTIONS };
+}
+
+module.exports = { createStageMcp, STAGE_TOOLS: TOOLS };

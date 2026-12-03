@@ -72,7 +72,10 @@ function replayView(r) {
         moved_on: (r.custom && r.custom.moving) || 0, failed_ticks: r.failed || 0, average_push: own, mixed_average_push: mixed };
 }
 
-function createCrowdMcp({ domain, crowdManage, verify }) {
+function createCrowdMcp({ domain, crowdManage, verify, extra = null }) {
+    // Other tools on the same endpoint (the stage: server/stage/mcp.js), each with its own runner.
+    const tools = extra ? [...TOOLS, ...extra.tools] : TOOLS;
+    const instructions = extra && extra.instructions ? `${INSTRUCTIONS} ${extra.instructions}` : INSTRUCTIONS;
     const asResult = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false });
     const asError = (message) => ({ content: [{ type: 'text', text: message }], isError: true });
 
@@ -122,8 +125,9 @@ function createCrowdMcp({ domain, crowdManage, verify }) {
         },
     };
 
+    const run = extra ? { ...RUN, ...extra.run } : RUN;
     async function call(who, params) {
-        const def = TOOLS.find((t) => t.name === String(params && params.name));
+        const def = tools.find((t) => t.name === String(params && params.name));
         if (!def) return { error: { code: mcp.ERRORS.invalidParams, message: `No tool named ${String(params && params.name)}.` } };
         const me = who && /^usr_/.test(String(who.subject_id || '')) ? String(who.subject_id) : null;
         if (!me) return { result: asError('OpenVibe Bot works on the person\'s own robots: connect OpenVibe Bot on the Apps page (https://openvibe.network/apps), or call with their own sign-in.') };
@@ -132,8 +136,8 @@ function createCrowdMcp({ domain, crowdManage, verify }) {
         if (bad) return { result: asError(bad) };
         // An agent acting for the person (a delegated token) changes things only with a write grant; the person may.
         const scope = isDelegated(who) ? String((who.delegated && who.delegated.scope) || who.scope || 'read') : 'write';
-        if (!def.annotations.readOnlyHint && scope !== 'write') return { result: asError('This changes a robot\'s crowd mixers, and this agent may only read: give it read and write in OpenVibe Bot on the Apps page (https://openvibe.network/apps).') };
-        try { return { result: asResult(await RUN[def.name](me, args)) }; } catch (err) {
+        if (!def.annotations.readOnlyHint && scope !== 'write') return { result: asError('This changes a robot, and this agent may only read: give it read and write in OpenVibe Bot on the Apps page (https://openvibe.network/apps).') };
+        try { return { result: asResult(await run[def.name](me, args)) }; } catch (err) {
             if (err instanceof BotError || (err && err.status && err.status < 500)) return { result: asError(err.detail || err.message) };
             throw err;
         }
@@ -155,13 +159,13 @@ function createCrowdMcp({ domain, crowdManage, verify }) {
         if (!Object.prototype.hasOwnProperty.call(body, 'id') || method.startsWith('notifications/')) return res.status(202).end();
         switch (method) {
             case 'initialize':
-                return reply({ protocolVersion: mcp.legacyVersion(params.protocolVersion), capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS });
+                return reply({ protocolVersion: mcp.legacyVersion(params.protocolVersion), capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions });
             case 'server/discover':
-                return reply(mcp.discoverResult({ serverInfo: SERVER_INFO, capabilities: { tools: { listChanged: false } }, instructions: INSTRUCTIONS }));
+                return reply(mcp.discoverResult({ serverInfo: SERVER_INFO, capabilities: { tools: { listChanged: false } }, instructions }));
             case 'ping':
                 return reply(modern ? mcp.complete({}) : {});
             case 'tools/list':
-                return reply(modern ? mcp.listResult('tools', TOOLS, { cacheScope: 'public' }) : { tools: TOOLS });
+                return reply(modern ? mcp.listResult('tools', tools, { cacheScope: 'public' }) : { tools });
             case 'tools/call': {
                 const header = String(req.get('authorization') || '');
                 const who = /^Bearer\s+\S/i.test(header) ? await verify(header.replace(/^Bearer\s+/i, '').trim()) : null;
@@ -176,7 +180,7 @@ function createCrowdMcp({ domain, crowdManage, verify }) {
         }
     }
 
-    return { tools: TOOLS, handler };
+    return { tools, handler };
 }
 
 module.exports = { createCrowdMcp, TOOLS };
