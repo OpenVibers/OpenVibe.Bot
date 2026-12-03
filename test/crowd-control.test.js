@@ -184,7 +184,7 @@ const { boot, check, done } = require('./helpers/app');
         const list = await (await fetch(`${t.base}/panel/${robot.id}/crowd`, { headers: { Accept: 'application/json', ...cookie(alex) } })).json();
         assert.strictEqual(list.guests, true);
         const guest = list.people.find((x) => x.guest);
-        assert.ok(guest && guest.name === 'A guest' && /^guest:/.test(guest.subject), 'a guest is listed without a name or address');
+        assert.ok(guest && /^Guest \d+$/.test(guest.name) && /^guest:/.test(guest.subject), 'a guest is listed without a name or address, numbered');
         assert.strictEqual((await post('kick', alex, { subject: guest.subject })).status, 200);
         g.send({ type: 'command', id: 'g3', kind: 'drive', value: { throttle: 0.7 } });
         assert.strictEqual((await g.waitFor((m) => m.type === 'command_result' && m.id === 'g3')).code, 'bot.crowd_kicked');

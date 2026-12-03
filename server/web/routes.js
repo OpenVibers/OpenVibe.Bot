@@ -1377,7 +1377,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             res.json({ guests: hub ? hub.crowdGuests(robot.id) : false, embed_public: !!robot.embed_public, people: list.map((p) => {
                 const n = names.get(p.who) || {};
                 const guest = p.who.startsWith('guest:');
-                return { subject: p.who, guest, username: n.username || null, name: guest ? 'A guest' : (n.display_name || n.username || null), inputs: p.inputs, seconds_ago: Math.max(0, Math.round((now - p.at) / 1000)) };
+                const guestName = guest ? (hub && hub.guestName ? hub.guestName(robot.id, p.who) : 'A guest') : null;
+                return { subject: p.who, guest, username: n.username || null, name: guest ? guestName : (n.display_name || n.username || null), inputs: p.inputs, seconds_ago: Math.max(0, Math.round((now - p.at) / 1000)) };
             }) });
         } catch (e) { crowdError(res, next, e); }
     });

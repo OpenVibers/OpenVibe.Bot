@@ -75,9 +75,10 @@ function createApp(opts = {}) {
     const meter = opts.meter !== undefined ? opts.meter : createAiMeter({ config, fetchImpl, log });
     // "Your turn" notifications through Network (app bot); none without Bot's OAuth client, and a test passes its own.
     const notifier = opts.notifier !== undefined ? opts.notifier : (config.oauth.clientSecret ? createNotifier(config, { fetchImpl }) : null);
-    const hub = opts.hub || createRealtime({ config, keys, userAuth, log, now, networkSend, meter, notifier });
-    const nodes = opts.nodes || createNodePrincipals(config, { fetchImpl });
+    // Made before the hub: the play-by-play names a person whose sign-in carried no name (a Live stream's Drive ticket).
     const identity = opts.identity || createIdentity(config, { fetchImpl });
+    const hub = opts.hub || createRealtime({ config, keys, userAuth, log, now, networkSend, meter, notifier, identity });
+    const nodes = opts.nodes || createNodePrincipals(config, { fetchImpl });
     const openre = opts.openre !== undefined ? opts.openre : createOpenRe(config, { fetchImpl });
     // Webhooks are made first: the domain writes their deliveries in the transaction that emits each event.
     const webhooks = createWebhooks({ db, post: createWebhookPoster({ userAgent: 'OpenVibe.Bot' }), now, log, tickMs: config.automation.webhookTickMs });

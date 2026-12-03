@@ -282,7 +282,8 @@ function describeAction(kind, value) {
         return name ? `moves ${name.slice(0, 24)}` : 'moves a part';
     }
     if (kind === 'headlight') return v.on ? 'headlight on' : 'headlight off';
-    if (kind === 'say') return v.skip ? 'skips the speech' : 'speaks';
+    // A channel's !sound on the robot's speaker (12-03) is "plays !airhorn", not speech.
+    if (kind === 'say') return v.skip ? 'skips the speech' : /^![\w-]{1,40}$/.test(String(v.text || '')) ? `plays ${v.text}` : 'speaks';
     if (kind === 'button') return `presses ${String(v.name || 'a button').slice(0, 24)}${v.state === 'up' ? ' (up)' : ''}`;
     if (kind === 'setting') return `sets ${String(v.name || 'a setting').slice(0, 24)}`;
     if (kind === 'display') return 'shows on the screen';
@@ -313,7 +314,7 @@ function simView(sim) {
 /** How long a restart waits for every client's close in reply to its 1012 before it drops the rest (11-12). */
 const CLOSE_HANDSHAKE_MS = 600;
 
-function createRealtime({ config, keys, userAuth, log = console, now = () => Date.now(), networkSend = null, meter = null, notifier = null }) {
+function createRealtime({ config, keys, userAuth, log = console, now = () => Date.now(), networkSend = null, meter = null, notifier = null, identity = null }) {
     let domain = null;
     const tickets = createControlTickets({ now });   // the embedded panel's Drive (server/control-tickets.js)
     const deviceConns = new Map();     // device_id → conn
@@ -1208,6 +1209,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (conn.robotId && conn.robotId !== robotId) unsubscribe(conn);
         conn.robotId = robotId; conn.role = role;
         subscribe(conn);
+        if (!nameOf(conn)) learnName(conn.subject);   // named before their first line, most of the time
         const profileRow = await getProfile(domain.db, robot.profile_id, robot.profile_version);
         const profile = profileRow ? profileRow.profile : null;
         // A socket opened with a ticket gets the next one, for its reconnect (the one it used is spent).
@@ -1361,7 +1363,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (!skip && !say.audio.includes(mime)) return { result: 'refused', code: 'bot.invalid_input', reason: `the robot plays ${say.audio.join(', ')}` };
         const cmdId = prefixedId('cmd', now());
         const value = skip ? { text: 'skip', skip: true } : { text, audio_b64: audio, mime };
-        noteAction(robotId, { subject: null, name: skip ? 'Chat' : from ? `${from} (chat TTS)` : 'Chat TTS', role: 'chat', kind: 'say', value });
+        const sound = !skip && /^![\w-]{1,40}$/.test(String(text || ''));
+        noteAction(robotId, { subject: null, name: skip ? 'Chat' : from ? `${from} (${sound ? 'chat' : 'chat TTS'})` : sound ? 'Chat' : 'Chat TTS', role: 'chat', kind: 'say', value });
         if (!send(device.ws, { v: 1, type: 'command', seq: nextSeq(device), ts: now(), id: cmdId, ref: id, kind: 'say', value, deadline_ms: now() + SPEECH_DEADLINE_MS, operator: { subject: null, role: 'system' }, robot_id: robotId })) {
             return { result: 'refused', code: 'bot.device_offline', reason: 'the robot is offline' };
         }
@@ -1639,7 +1642,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             // A guest is a random id for this socket's life, never an address or anything that names them.
             if (!conn.guestId) conn.guestId = `guest:${prefixedId('g', now()).slice(-12)}`;
             const r = crowd.input(conn.robotId, { who: conn.guestId, axes: msg.value });
-            if (r.accepted) noteAction(conn.robotId, { subject: conn.guestId, name: 'A guest', role: 'crowd', kind: 'drive', value: msg.value });
+            if (r.accepted) noteAction(conn.robotId, { subject: conn.guestId, name: guestName(conn.robotId, conn.guestId), role: 'crowd', kind: 'drive', value: msg.value });
             return sendFrame(conn, 'command_result', r.accepted ? { id: cid, result: 'mixed', steering: r.steering } : { id: cid, result: 'refused', code: r.code, reason: r.reason });
         }
         return sendError(conn, 'bot.read_only', 'this socket only watches; sign in on openvibe.bot to control');
@@ -1934,12 +1937,63 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     function nameOf(conn) {
         const p = conn && conn.principal;
         if (p && (p.name || p.username)) return String(p.name || p.username).slice(0, 40);
-        if (p && p.kind === 'guest') return 'A guest';
-        if (conn && conn.guestId) return 'A guest';
-        return null;
+        if (p && p.kind === 'guest') return guestName(conn.robotId, p.subject || conn.guestId);
+        if (conn && conn.guestId) return guestName(conn.robotId, conn.guestId);
+        const known = knownName(conn && conn.subject);
+        return known || null;
+    }
+    // A sign-in without a name (12-03, Maticus: the stream controls' lines read "Someone" while the .bot panel's named
+    // him): a Live stream's Drive ticket and a service acting for a person carry only the subject. Network names them
+    // (identity.names, cached there five minutes); the lines already written for them are filled in and sent again.
+    const NAME_TTL_MS = 10 * 60 * 1000;
+    const NAME_RETRY_MS = 60 * 1000;
+    const names = new Map();       // subject → { name, at } (name null: Network did not answer; asked again after a minute)
+    const naming = new Set();
+    // Guests have no name, but each is told apart on a robot: "Guest 1", "Guest 2" in the order they first act (the owner
+    // times out the one acting up, not "A guest" among five). The number lasts as long as the guest's id (the socket's
+    // life, or a held place's token); it is never an address or anything that names them.
+    const guestNumbers = new Map();   // robot_id → { seq, ids: Map(guest id → n) }
+    function guestName(robotId, id) {
+        if (!id) return 'A guest';
+        let book = guestNumbers.get(robotId || '');
+        if (!book) { book = { seq: 0, ids: new Map() }; guestNumbers.set(robotId || '', book); }
+        let n = book.ids.get(id);
+        if (!n) {
+            if (book.ids.size >= 500) book.ids.delete(book.ids.keys().next().value);
+            n = ++book.seq;
+            book.ids.set(id, n);
+        }
+        return `Guest ${n}`;
+    }
+    function knownName(subject) {
+        const hit = subject ? names.get(subject) : null;
+        return hit && hit.name && now() - hit.at < NAME_TTL_MS ? hit.name : null;
+    }
+    function learnName(subject) {
+        if (!identity || typeof subject !== 'string' || !/^usr_/.test(subject) || naming.has(subject)) return;
+        const hit = names.get(subject);
+        if (hit && now() - hit.at < (hit.name ? NAME_TTL_MS : NAME_RETRY_MS)) return;
+        naming.add(subject);
+        Promise.resolve().then(() => identity.names([subject])).then((found) => {
+            const p = found && found.get(subject);
+            const name = p ? String(p.display_name || p.username || '').slice(0, 40) || null : null;
+            if (names.size >= 2000 && !names.has(subject)) names.delete(names.keys().next().value);
+            names.set(subject, { name, at: now() });
+            if (!name) return;
+            for (const [robotId, list] of playByPlay) {
+                let filled = false;
+                for (const e of list) if (e.subject === subject && !e.name) { e.name = name; filled = true; }
+                if (filled) queuePlayByPlay(robotId);
+            }
+        }).catch((e) => {
+            names.set(subject, { name: null, at: now() });
+            log.warn(`[Bot] play-by-play: no name for a person: ${e.message}`);
+        }).finally(() => naming.delete(subject));
     }
     function noteAction(robotId, { subject, name, role, kind, value, what }) {
         if (!robotId) return;
+        if (!name) name = knownName(subject);
+        if (!name) learnName(subject);
         const words = what || describeAction(kind, value);
         let list = playByPlay.get(robotId);
         if (!list) { list = []; playByPlay.set(robotId, list); }
@@ -2128,6 +2182,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         },
         /** A one-time ticket for the embedded panel's Drive (POST /panel/:id/ticket), or null. */
         issueControlTicket(principal, robotId) { return tickets.issue(principal, robotId); },
+        /** A guest's name on a robot ("Guest 2"), the same one the play-by-play shows. */
+        guestName(robotId, id) { return guestName(robotId, id); },
         /** Crowd control: the last tick's telemetry for a robot (people steering, the pull, the style), or null. */
         crowdTelemetry(robotId) { return crowd.telemetry(robotId); },
         /** Crowd control, for the owner and Mods: who holds a recent drive, newest first ([{ who, at, inputs }]). */
