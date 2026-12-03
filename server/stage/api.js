@@ -25,7 +25,13 @@ const { TEMPLATES, templateCode } = require('./games');
 const MAX_ASSET = 1024 * 1024;
 const MAX_SIDE = 4096;
 
-function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
+/**
+ * Mounted twice: on /api/v1 (prefix /robots/:id/stage; a token, a service, an agent) and on Bot's own pages (prefix
+ * /panel/:id/stage/api; the owner's session cookie, every change from this site only: guard). Same calls, same checks.
+ */
+function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = '/robots/:id/stage', guard = [] }) {
+    const P = prefix;
+    const m = [...(Array.isArray(manage) ? manage : [manage]), ...guard];
     const store = domain.stage;
     const ready = () => { if (!store || !stageGames) fail(503, 'bot.stage_unavailable', 'the stage is not available here'); };
 
@@ -41,7 +47,7 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
         }
     }
 
-    r.get('/robots/:id/stage', wrap(async (req, res) => {
+    r.get(P, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         const list = await store.list(robot.id);
@@ -53,14 +59,14 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
             game: stageGames.running(robot.id),
         });
     }));
-    r.get('/robots/:id/stage/templates/:tid', wrap(async (req, res) => {
+    r.get(`${P}/templates/:tid`, wrap(async (req, res) => {
         ready();
         await owner(req, req.params.id);
         const code = templateCode(req.params.tid);
         if (!code) fail(404, 'bot.template_not_found', `no template ${req.params.tid}`);
         res.json({ id: req.params.tid, name: TEMPLATES[req.params.tid].name, code });
     }));
-    r.post('/robots/:id/stage/elements', manage, wrap(async (req, res) => {
+    r.post(`${P}/elements`, ...m, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         const body = req.body || {};
@@ -69,7 +75,7 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
         await stageGames.changed(robot.id);
         res.status(201).json({ element: present(made, { code: true }) });
     }));
-    r.patch('/robots/:id/stage/elements/:eid', manage, wrap(async (req, res) => {
+    r.patch(`${P}/elements/:eid`, ...m, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         const had = await store.get(robot.id, req.params.eid);
@@ -79,19 +85,19 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
         await stageGames.changed(robot.id);
         res.json({ element: present(updated, { code: true }) });
     }));
-    r.delete('/robots/:id/stage/elements/:eid', manage, wrap(async (req, res) => {
+    r.delete(`${P}/elements/:eid`, ...m, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         if (!(await store.remove(robot.id, req.params.eid))) fail(404, 'bot.element_not_found', 'no such element on this robot\'s stage');
         await stageGames.changed(robot.id);
         res.status(204).end();
     }));
-    r.post('/robots/:id/stage/check', manage, wrap(async (req, res) => {
+    r.post(`${P}/check`, ...m, wrap(async (req, res) => {
         ready();
         await owner(req, req.params.id);
         res.json(await stageGames.check(String((req.body && req.body.code) || '')));
     }));
-    r.post('/robots/:id/stage/assets', manage, express.raw({ type: ['image/png', 'image/webp', 'image/gif'], limit: MAX_ASSET }), wrap(async (req, res) => {
+    r.post(`${P}/assets`, ...m, express.raw({ type: ['image/png', 'image/webp', 'image/gif'], limit: MAX_ASSET }), wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         const bytes = Buffer.isBuffer(req.body) ? req.body : null;
@@ -102,14 +108,14 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
         const name = String(req.query.name || 'picture').replace(/[^\w .()-]/g, '').slice(0, 80) || 'picture';
         res.status(201).json({ asset: await store.putAsset(robot.id, me(req), { name, mime: kind.mime, bytes, width: kind.width, height: kind.height }) });
     }));
-    r.delete('/robots/:id/stage/assets/:aid', manage, wrap(async (req, res) => {
+    r.delete(`${P}/assets/:aid`, ...m, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         if (!(await store.removeAsset(robot.id, req.params.aid))) fail(404, 'bot.asset_not_found', 'no such picture on this robot\'s stage');
         res.status(204).end();
     }));
     // The owner's tools from outside the overlay (an agent, a routine, the editor): the same queue the overlay uses.
-    r.post('/robots/:id/stage/actions', manage, wrap(async (req, res) => {
+    r.post(`${P}/actions`, ...m, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         const g = await stageGames.attach(robot.id);
@@ -123,7 +129,7 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames }) {
         if (!answer.ok) fail(409, 'bot.game_refused', answer.error || 'the game refused that');
         res.json({ ok: true, ...(answer.queued ? { queued: true } : {}) });
     }));
-    r.post('/robots/:id/stage/reset', manage, wrap(async (req, res) => {
+    r.post(`${P}/reset`, ...m, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         await stageGames.changed(robot.id, { reset: true });

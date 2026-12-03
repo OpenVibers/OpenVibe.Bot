@@ -55,7 +55,7 @@ const surface = require('./surface');
 const uiLayout = require('openvibe-sdk/ui-layout');
 const { createMachineScreen } = require('../machine-screen');
 const { createScreenShares } = require('../screen-shares');
-const { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage } = require('./docs');
+const { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage, renderStagePage } = require('./docs');
 const { renderSdCard } = require('./sd-card');
 const { checkProfile } = require('../profiles');
 const { renderHome, renderUpdates, HOME_CSP } = require('./home');
@@ -72,7 +72,7 @@ const SITE_TAGLINE = 'An open control panel for robots';
 // Every public GET page, for the sitemap. The interactive pages (/robots, /pair/, /panel/) need a session and
 // are Disallowed in robots.txt; the API and sign-in are not pages, and neither is /install (a 302 to the installer
 // script: a sitemap that lists a redirect wastes the crawl on it).
-const PUBLIC_PAGES = ['/', '/try', '/robots', '/models', '/docs', '/docs/drivers', '/docs/profiles', '/docs/automation', '/docs/computers', '/updates', '/terms', '/privacy', '/dmca'];
+const PUBLIC_PAGES = ['/', '/try', '/robots', '/models', '/docs', '/docs/stage', '/docs/drivers', '/docs/profiles', '/docs/automation', '/docs/computers', '/updates', '/terms', '/privacy', '/dmca'];
 // The public pages an AI crawler can read, for /llms.txt and /llms-full.txt (llmstxt.org). Same pages as the
 // sitemap minus /install (a 302 to the installer script, not a page); no signed-in or per-robot page, nothing
 // under the API or /internal. `note` is the one-line llms.txt entry, `text` the page's full text in llms-full.txt,
@@ -129,6 +129,11 @@ const LLMS_PAGES = [
         text: 'How a robot on OpenVibe.Bot moves without anyone at the controls, through the same gate as a person (limits, cooldowns, audit). GET /api/v1/me answers a person\'s account ID (subject, username, display_name); a robot\'s answer carries owner_subject, effective_limits (max_speed, max_turn, max_command_ms, heartbeat_ms) and limits_source. POST /api/v1/robots/:id/commission lets its owner raise max_speed and max_turn above the profile default, up to the profile ceiling, and POST /robots/:id/uncommission returns to the defaults; only the owner as a person may do either. Steps are plain lines checked against the robot\'s profile: forward, back, left and right for seconds at a speed, stop, wait, say, face, show, an actuator or camera axis with a value and a hold time, and press for a button; held steps are re-sent inside the deadman window and a refused step stops the rest with its reason. Routines run steps as the owner on demand, every N minutes (at least 5), daily at a UTC time on chosen weekdays, or each time the robot comes online; one runs at a time; 60 steps, 60 seconds a step, 10 minutes in all. Webhooks send a robot\'s bot.robot.online, bot.robot.offline and bot.command.refused events to up to five https addresses, each with its own whsec_ secret shown once, signed like OpenVibe.Events deliveries (X-OpenVibe-Timestamp, X-OpenVibe-Signature-V2, checked with verifyDeliveryV2 from openvibe-sdk/events), to public addresses only, retried after 30 seconds, 2, 10, 30 and 120 minutes. The Your agent switch, off until the owner turns it on, lets the owner\'s OpenVibe.Actor agent see their robots and run steps on that one as the owner, never for anyone else; a steps call on Bot\'s API runs up to 20 steps and 30 seconds and answers done, or stopped with the reason.',
     },
     {
+        path: '/docs/stage', title: 'The stage: games and elements on your stream',
+        note: 'A game every viewer plays together, live counters, pictures and buttons on your stream, hosted by OpenVibe.Bot.',
+        text: 'How to put things on your stream with OpenVibe.Bot\'s stage: elements (game, text, stat, meter, image, button) drawn over your video on your OpenVibe.Live channel and over the camera in your robot\'s panel, placed as shares of the video, with live values in braces ({game.hud.name}, {game.players}, {robot.battery.percent}). A game is JavaScript (module.exports = { meta, init, join, leave, input, owner, tick, view, saves }) that Bot runs in a QuickJS sandbox (no network or files, 16 MB, 20 ms a turn) and draws for every viewer from one world: sprites eased between views, dots, a hud and events. Bot keeps who may play (signed in, guests while allowed), the tap pace, the player cap, time-outs, owner tools for the owner and Mods, and progress for signed-in players. Sprites are PNG sprite sheets with transparency, one row per animation. Shrimp Quest is the first game: spawn a shrimp, tap where it swims, eat the food the owner drops, grow. The API (GET and POST /api/v1/robots/:id/stage, elements, assets, actions) and the agent tools on POST /mcp (stage, stage_template, stage_game_check, stage_element_save, stage_element_remove, stage_tool).',
+    },
+    {
         path: '/docs/computers', title: 'Your computer for your agents',
         note: 'The Link\'s computer plugin: levels set on the computer, approvals there, the agent switch and the API.',
         text: 'How to let your agents use your own computer through the OpenVibe Link\'s computer plugin. Installed with --computer, it runs as your own account, never root, and its only folder is your home. The level is set on the computer only: observe (screenshots, listing and reading files), ask (programs and writes each approved on the computer with openvibe-link approve), trusted (inside its folders without asking) or full. Programs are argv, never a shell line, time-limited and output-capped. The local stop drops it to observe. The switch Let my agent use this computer on openvibe.link/machines lets your OpenVibe.Actor agent use it as you. Bot\'s machine commands take exec, fs and screen, and the computer\'s answer comes back in data.',
@@ -167,7 +172,7 @@ const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
 
-function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, releaseLastmod } = {}) {
+function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, releaseLastmod } = {}) {
     const r = express.Router();
     // The machines hub belongs to OpenVibe Link (owner, 11-09): every /machines path answers a 301 to Link's hub,
     // signed in or not, so nobody sees a sign-in bounce on the way. There is no page behind this path here any more.
@@ -244,6 +249,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/sim-view.js', asset('sim-view.js', 'application/javascript'));
     // The stage (server/stage): the one renderer of a stream's elements and game, in the overlay and in the panel.
     r.get('/panel/stage-view.js', asset('stage-view.js', 'application/javascript'));
+    r.get('/panel/stage-editor.js', asset('stage-editor.js', 'application/javascript'));   // the Stage page (server/stage/page.js)
     // A stage's uploaded pictures, by their sha256: the same bytes forever, so a year of cache; only what the bytes said
     // they were when they were checked (PNG, WebP, GIF), and nothing in them can run.
     r.get('/stage-assets/:id([0-9a-f]{64}).:ext(png|webp|gif)', async (req, res, next) => {
@@ -347,6 +353,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/docs/profiles', frameCsp, (req, res) => res.type('html').send(renderProfilesPage({ config })));
     r.get('/docs/automation', frameCsp, (req, res) => res.type('html').send(renderAutomationPage({ config })));
     r.get('/docs/computers', frameCsp, (req, res) => res.type('html').send(renderComputersPage({ config })));
+    r.get('/docs/stage', frameCsp, (req, res) => res.type('html').send(renderStagePage({ config })));
     r.post('/docs/profiles/validate', frameCsp, ...validateLimit, express.urlencoded({ extended: false, limit: '32kb' }), (req, res, next) => {
         try {
             if (!sameOrigin(req)) return res.status(403).type('text/plain').send('cross-site form posts are refused\n');
@@ -1338,6 +1345,38 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const local = role === 'owner' ? await domain.robots.localProfile(robot.id) : null;
         await sendPanel(req, res, robot, profile, role, 'page', true, { catalogueId: local ? local.source_profile_id : robot.profile_id });
     }));
+
+    // ── The Stage page (server/stage/page.js) and its calls: the stage's API again, with the owner's session ─────────
+    const stageOwner = async (req, id) => {
+        const me = requireUser(req);
+        const robot = await domain.robots.get(String(id || ''));
+        if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
+        if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner makes the stage');
+        return robot;
+    };
+    r.get('/panel/:id/stage', page(async (req, res) => {
+        const robot = await stageOwner(req, req.params.id);
+        const liveOrigin = (config.embed && config.embed.origins && config.embed.origins[0]) || null;
+        res.type('html').send(require('../stage/page').renderStageEditor({ robot, liveUrl: liveOrigin, isPublic: !!robot.embed_public }));
+    }));
+    if (stageGames) {
+        const stageJson = (fn) => async (req, res, next) => {
+            res.setHeader('Cache-Control', 'no-store');
+            try { await fn(req, res, next); } catch (e) {
+                if (e.status && e.code) return res.status(e.status).json({ code: e.code, detail: e.detail || e.code });
+                return next(e);
+            }
+            return undefined;
+        };
+        // A change comes from this site only (the session cookie is SameSite=Lax; this is the second fence).
+        const fromHere = (req, res, next) => {
+            const site = req.headers['sec-fetch-site'];
+            if (!sameOrigin(req) || (site && site !== 'same-origin')) return res.status(403).json({ code: 'bot.forbidden', detail: 'the stage is changed from openvibe.bot itself' });
+            return next();
+        };
+        require('../stage/api').stageRoutes(r, { domain, owner: stageOwner, manage, wrap: stageJson, me: (req) => requireUser(req).subject, stageGames,
+            prefix: '/panel/:id/stage/api', guard: [fromHere, express.json({ limit: '64kb' })] });
+    }
 
     // The embed's Drive (server/control-tickets.js): the popup page, first-party, signs in if it must and then mints a
     // ticket for the panel that opened it. Someone with no way onto the robot is told so here, not at the socket.

@@ -241,7 +241,9 @@ function createApp(opts = {}) {
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
     // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the
     // person's own or a delegated one naming Bot; never a cookie, so no page's session can be ridden here.
-    const crowdMcp = require('./crowd/mcp').createCrowdMcp({ domain, crowdManage: require('./crowd/manage').createCrowdManage({ domain, hub }), verify: (t) => userAuth.verifyForMcp(t) });
+    // …and the stage's tools on the same endpoint (server/stage/mcp.js): the person's agent puts things on their stream.
+    const crowdMcp = require('./crowd/mcp').createCrowdMcp({ domain, crowdManage: require('./crowd/manage').createCrowdManage({ domain, hub }), verify: (t) => userAuth.verifyForMcp(t),
+        extra: require('./stage/mcp').createStageMcp({ domain, stageGames }) });
     app.post('/mcp', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); crowdMcp.handler(req, res).catch(next); });
     app.all('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json({ error: 'POST a JSON-RPC request.' }));
     // ── The legal pages: Terms, Privacy and DMCA on openvibe.bot itself (openvibe-shared/legal). ──
@@ -253,7 +255,7 @@ function createApp(opts = {}) {
     app.use(viewerMiddleware(userAuth));
     // Crowd mixers shared on OpenVibe.Design's gallery and copied from it (plan §H2 stage 3).
     const mixerGallery = opts.mixerGallery || require('./crowd/gallery').createMixerGallery({ config, fetchImpl, log });
-    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
+    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json and the Markdown twins of the
     // public pages. Only the manifest and a twin request reach it — the layer renders every page signed out,
     // and the site's own routes answer every browser.

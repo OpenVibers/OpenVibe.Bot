@@ -48,3 +48,9 @@
 }
 /* Design rule 201 (the owner, 11-14): a page starts within 12 px of the bar, 8 px on a phone. */
 @media (max-width: 640px) { .docs-wrap { padding-top: 8px; } }
+/* The stage page's kinds (12-03): a table that scrolls on its own on a phone, never the page. */
+.docs-main .table-scroll { overflow-x: auto; margin: 10px 0 14px; }
+.docs-main table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 0.95em; }
+.docs-main th, .docs-main td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border, #1f2d47); }
+.docs-main th { font-weight: 700; }
+.docs-main td code { white-space: normal; overflow-wrap: anywhere; }

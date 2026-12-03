@@ -404,15 +404,17 @@
         sheet.append(row, go);
         chrome.append(sheet);
     }
-    function preview(c, name) {
+    function preview(c, name) { previewWith(c, name, gameStyles()[name]); }
+    function previewWith(c, name, st) {
         const pg = c.getContext('2d');
-        const st = gameStyles()[name];
         const img = st && st.asset ? image(st.asset) : null;
         const paint = () => {
             const keep = g; g = pg;
             pg.clearRect(0, 0, c.width, c.height);
-            if (img && img.complete && img.naturalWidth) drawSheet(img, st, 'idle', 0, 60, 40, 80, false);
-            else drawShrimp(60, 44, 80, colorOf(name, st), 0.4, false, false);
+            // Fitted to the canvas, whatever its size (the picker's 120 × 80, the Stage page's 160 × 120).
+            const L = Math.min(c.width * 0.66, c.height * 1.0);
+            if (img && img.complete && img.naturalWidth) drawSheet(img, st, 'idle', 0, c.width / 2, c.height / 2, L, false);
+            else drawShrimp(c.width / 2, c.height * 0.55, L, colorOf(name, st), 0.4, false, false);
             g = keep;
         };
         if (img && !img.complete) img.addEventListener('load', paint, { once: true });
@@ -543,5 +545,6 @@
         }
     }
 
-    win.OVStage = { connect(fn) { send = fn; }, onFrame, _state: () => ({ frame, sprites, playing, box }) };
+    // preview(canvas, style name, style): a style as the game draws it (the Stage page's Look tab shows it before a sheet).
+    win.OVStage = { connect(fn) { send = fn; }, onFrame, preview: (c, name, st) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st); } finally { frame = keep; } }, _state: () => ({ frame, sprites, playing, box }) };
 })();

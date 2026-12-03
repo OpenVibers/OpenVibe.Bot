@@ -1,0 +1,35 @@
+'use strict';
+/**
+ * The Stage page (/panel/:id/stage): where a robot's owner makes what their stream shows (design
+ * ~/openvibe/research-2026-12-03/stage.md). The page is a shell; public/stage-editor.js builds it from the stage's own
+ * calls (server/stage/api.js, mounted at /panel/:id/stage/api with the owner's session) and shows the stage live, in
+ * the robot's own overlay over a stand-in for the video.
+ */
+const { page, esc } = require('../web/render');
+
+function renderStageEditor({ robot, liveUrl = null, isPublic = false }) {
+    const id = esc(robot.id);
+    const body = `<main id="main" class="stage-editor" data-stage-editor data-robot="${id}"${liveUrl ? ` data-live="${esc(liveUrl)}"` : ''}>
+<header class="se-head">
+<a class="se-back" href="/panel/${id}">${esc(robot.name)}</a>
+<h1>Stage</h1>
+<p class="se-lede">What your viewers see and play over your stream: a game everyone plays together, live counts, pictures, buttons.</p>
+${isPublic ? '' : `<p class="se-warn" role="status">Only this robot's members see the stage until you show it on your stream (in the robot's settings).</p>`}
+</header>
+<section class="se-preview" aria-label="Live preview">
+<div class="se-screen"><iframe title="Your stage, live" src="/panel/${id}/embed?mode=overlay&amp;video=0" loading="lazy"></iframe></div>
+<p class="se-hint">Live: this is your stage as viewers get it. Play it here, drop food, try your buttons.${liveUrl ? ` <a href="${esc(liveUrl)}" rel="noopener">Open your channel</a>` : ''}</p>
+</section>
+<section class="se-block" aria-labelledby="se-on"><h2 id="se-on">On your stage</h2><div class="se-list" data-se-list><p class="se-empty">Loading…</p></div></section>
+<section class="se-block" aria-labelledby="se-add"><h2 id="se-add">Add</h2><div class="se-add" data-se-add></div></section>
+<section class="se-block" aria-labelledby="se-pics"><h2 id="se-pics">Pictures</h2><p class="se-sub">Sprite sheets and images: PNG, WebP or GIF, up to 1 MB.</p><div class="se-pictures" data-se-pictures></div></section>
+<section class="se-block se-ai" aria-labelledby="se-ai"><h2 id="se-ai">Make it with AI</h2>
+<p>Your agent has the stage as tools: ask it "put a high-score board top right" or "make a game where viewers race crabs". <a href="/docs/stage">How games work</a></p>
+<p><a class="se-btn" data-se-codes href="https://openvibe.codes/" rel="noopener">Make a game with Codes</a></p></section>
+<div class="se-sheet-host" data-se-sheet></div>
+</main>`;
+    // stage-view.js first: the Look tab draws each style as the game does.
+    return page(`Stage · ${robot.name}`, body, { scripts: ['/panel/stage-view.js', '/panel/stage-editor.js'], bodyClass: 'stage-editor-body', robots: 'noindex' });
+}
+
+module.exports = { renderStageEditor };
