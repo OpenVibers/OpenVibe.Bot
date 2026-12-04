@@ -80,6 +80,44 @@ function createStageStore({ db, now = () => Date.now() }) {
         .then((rows) => rows.map((r) => ({ revision: r.revision, size: r.size, saved_at: iso(new Date(r.saved_at).getTime()) })));
     const version = (elementId, revision) => db.maybe('SELECT revision, code, size, saved_at FROM stage_code_versions WHERE element_id = $1 AND revision = $2', [elementId, revision]);
 
+    /**
+     * Copy another robot's stage here (its owner's call, checked by the API): every element (a game's code with it) and
+     * the pictures and sounds of that robot, references between elements moved to the new ids. replace: this stage's own
+     * elements go first. → { elements, assets } copied.
+     */
+    async function copyFrom(fromRobot, toRobot, subject, { replace = false } = {}) {
+        const src = await list(fromRobot);
+        if (!src.length) throw new BotError(404, 'bot.nothing_to_copy', 'that robot\'s stage is empty');
+        return db.tx(async (q) => {
+            if (replace) await q.query('DELETE FROM stage_elements WHERE robot_id = $1', [toRobot]);
+            const have = await q.maybe('SELECT count(*)::int AS n FROM stage_elements WHERE robot_id = $1', [toRobot]);
+            if ((have ? have.n : 0) + src.length > MAX_ELEMENTS) throw new BotError(409, 'bot.too_many_elements', `a stage holds at most ${MAX_ELEMENTS} elements: replace instead, or remove some first`);
+            if (src.some((e) => e.kind === 'game')) {
+                const games = await q.maybe("SELECT count(*)::int AS n FROM stage_elements WHERE robot_id = $1 AND kind = 'game'", [toRobot]);
+                if (games && games.n) throw new BotError(409, 'bot.one_game', 'this stage has a game already: replace it, or remove it first');
+            }
+            const ids = new Map(src.map((e, i) => [e.id, prefixedId('stg', now() + i)]));
+            const move = (v) => {
+                let text = JSON.stringify(v);
+                for (const [a, b] of ids) text = text.split(a).join(b);
+                return JSON.parse(text);
+            };
+            const at = iso(now());
+            for (const e of src) {
+                await q.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, created_by, created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+                [ids.get(e.id), toRobot, e.kind, e.name, JSON.stringify(move(e.props || {})), JSON.stringify(move(e.place || {})), e.visible, e.enabled, e.code || null, subject || null, at]);
+            }
+            const before = await q.maybe('SELECT count(*)::int AS n FROM stage_assets WHERE robot_id = $1', [toRobot]);
+            const room = Math.max(0, MAX_ASSETS - (before ? before.n : 0));
+            const copied = await q.exec(`INSERT INTO stage_assets (robot_id, id, name, mime, bytes, width, height, size, created_by, created_at)
+                SELECT $2, a.id, a.name, a.mime, a.bytes, a.width, a.height, a.size, $3, $4 FROM stage_assets a
+                WHERE a.robot_id = $1 AND NOT EXISTS (SELECT 1 FROM stage_assets b WHERE b.robot_id = $2 AND b.id = a.id)
+                ORDER BY a.created_at LIMIT $5 ON CONFLICT (robot_id, id) DO NOTHING`, [fromRobot, toRobot, subject || null, at, room]);
+            return { elements: src.length, assets: Number(copied) || 0 };
+        });
+    }
+
     async function remove(robotId, id) {
         if (!ELEMENT_ID.test(String(id || ''))) return false;
         return (await db.exec('DELETE FROM stage_elements WHERE id = $1 AND robot_id = $2', [id, robotId])) > 0;
@@ -145,7 +183,7 @@ function createStageStore({ db, now = () => Date.now() }) {
         return true;
     }
 
-    return { versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
+    return { copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };
