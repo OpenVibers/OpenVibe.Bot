@@ -79,7 +79,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
             owner = await open('/control', { headers: { Authorization: `Bearer ${t.network.signUser(alex)}` } });
             owner.send({ type: 'join', robot_id: robot.id });
             const st = await owner.waitFor((m) => m.type === 'stage' && m.game);
-            assert.deepStrictEqual([st.game.name, st.game.styles, st.tools, st.owner, st.game.running], ['Shrimp Quest', ['red', 'blue', 'gold'], true, true, true]);
+            assert.deepStrictEqual([st.game.name, st.game.styles.map((x) => x.key), st.tools, st.owner, st.game.running], ['Shrimp Quest', ['red', 'blue', 'gold'], true, true, true]);
+            assert.deepStrictEqual(st.game.styles[0], { key: 'red', label: 'Red', color: '#e0533f' }, 'its characters, from its options');
             assert.strictEqual(st.elements.length, 2);
             assert.strictEqual(st.elements.find((e) => e.kind === 'game').code, undefined, 'a viewer never gets the code');
         });

@@ -30,12 +30,15 @@
     const sprites = new Map();   // id → { from, to, at, s }
     let dots = [];
     let hud = {};
+    let boards = {};
     let lastViewAt = 0;
     let interval = 100;
     let playing = false;
     let dropMode = false;
     let raf = 0;
     let robotState = null;
+    let you = null;              // this viewer's own line of the view: { hud, actions }
+    let pageAspect = null;       // the stream's own shape, from the page around the overlay (Live's player)
     const images = new Map();    // asset id → HTMLImageElement
     const effects = [];          // bubbles, rings and words that fade
     const pending = new Map();   // request id → what it was
@@ -90,7 +93,7 @@
         if (!layer) return;
         const r = layer.getBoundingClientRect();
         const video = overlayMode ? null : layer.parentElement && layer.parentElement.querySelector('video');
-        const aspect = video && video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+        const aspect = pageAspect || (video && video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9);
         let w = r.width; let h = w / aspect;
         if (h > r.height) { h = r.height; w = h * aspect; }
         box = { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h };
@@ -125,11 +128,12 @@
         if (m.game) {
             interval = 1000 / (m.game.tick_hz || 10);
             playing = !!m.game.playing;
-            if (m.game.view) applyView({ view: m.game.view, n: m.game.n });
+            if (m.game.view) applyView({ view: m.game.view, n: m.game.n, you: m.game.you || null });
             for (const st of Object.values(gameStyles())) if (st.asset) image(st.asset);
         } else { sprites.clear(); dots = []; }
         renderElements();
         renderChrome();
+        renderYou();
         hitOn();
         size();
         loop();
@@ -163,6 +167,8 @@
         for (const id of [...sprites.keys()]) if (!seen.has(id)) sprites.delete(id);
         dots = v.dots || [];
         hud = v.hud || {};
+        boards = v.boards || {};
+        if (m.you !== undefined || m.view) { const was = JSON.stringify(you); you = m.you || null; if (JSON.stringify(you) !== was) renderYou(); }
         lastViewAt = t;
         if (frame && frame.you && !playing && sprites.has(frame.you)) { playing = true; renderChrome(); }
         if (motion() !== 'off') for (const e of v.events || []) effect(e);
@@ -175,6 +181,7 @@
         if (!m.ok) { if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return; }
         if (was === 'join') { playing = true; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
         if (was === 'leave') { playing = false; renderChrome(); }
+        if (was === 'move') toast('Done');
     }
     function ask(type, body, what) {
         if (!send) return false;
@@ -231,8 +238,14 @@
             }
             const st = styles[s.style];
             const img = st && st.asset ? images.get(st.asset) : null;
+            if (s.glow && motion() !== 'off') {
+                const r = L * (0.75 + 0.08 * Math.sin(secs * 3 + hash(s.id)));
+                const grad = g.createRadialGradient(X(p.x), Y(p.y), L * 0.1, X(p.x), Y(p.y), r);
+                grad.addColorStop(0, `${s.glow}88`); grad.addColorStop(1, `${s.glow}00`);
+                g.fillStyle = grad; g.beginPath(); g.arc(X(p.x), Y(p.y), r, 0, Math.PI * 2); g.fill();
+            } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6, 0, Math.PI * 2); g.stroke(); }
             if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y), L, s.flip);
-            else drawShrimp(X(p.x), Y(p.y), L, colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', s.flip);
+            else drawShrimp(X(p.x), Y(p.y), L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', s.flip);
             if (s.label) names.push({ text: s.label, x: X(p.x), y: Y(p.y) - L * 0.55, mine });
         }
         // Names last, above every shrimp, and never on top of each other (each one that would overlap moves up).
@@ -328,6 +341,7 @@
             // One +1 at a spot at a time: a shoal eating together shows one, not a pile.
             if (!effects.some((w) => w.kind === 'word' && t - w.at < 500 && Math.abs(w.x - e.x) < 0.04 && Math.abs(w.y - e.y) < 0.04)) effects.push({ kind: 'word', text: '+1', x: e.x, y: e.y, at: t, life: 1000 });
         } else if (e.type === 'food') effects.push({ kind: 'ring', x: e.x, y: e.y, color: 'rgba(255,220,160,0.9)', at: t, life: 700 });
+        else if (e.type === 'upgrade') { effects.push({ kind: 'ring', x: e.x, y: e.y, color: 'rgba(160,220,255,0.95)', at: t, life: 900 }); if (e.text) effects.push({ kind: 'word', text: e.text, x: e.x, y: e.y, at: t, life: 1400 }); }
         else effects.push({ kind: 'ring', x: e.x, y: e.y, color: 'rgba(255,255,255,0.8)', at: t, life: 600 });
         if (effects.length > 120) effects.splice(0, effects.length - 120);
     }
@@ -387,6 +401,7 @@
             bar.append(drop, rand, people);
         }
         if (bar.childNodes.length) chrome.append(bar);
+        renderYou();   // the chrome was rebuilt: this viewer's own card with it
     }
     function openPicker() {
         const game = frame && frame.game;
@@ -400,17 +415,17 @@
         head.append(x);
         sheet.append(head);
         if (!game.can_play) { sheet.append(el('p', 'stage-note', { text: 'Sign in on this page to play.' })); chrome.append(sheet); return; }
-        const styles = game.styles.length ? game.styles : ['default'];
+        const styles = (game.styles.length ? game.styles : ['default']).map((s) => (typeof s === 'string' ? { key: s, label: s } : s));
         const row = el('div', 'stage-styles', { role: 'radiogroup', 'aria-label': 'Style' });
-        let pick = styles[0];
+        let pick = styles[0].key;
         const tiles = [];
-        for (const name of styles) {
-            const b = el('button', 'stage-style', { type: 'button', role: 'radio', 'aria-checked': String(name === pick), 'aria-label': name });
+        for (const st of styles) {
+            const b = el('button', 'stage-style', { type: 'button', role: 'radio', 'aria-checked': String(st.key === pick), 'aria-label': st.label });
             const c = el('canvas', 'stage-style-pic', { width: '120', height: '80', 'aria-hidden': 'true' });
-            b.append(c, el('span', '', { text: name.replace(/[-_]/g, ' ') }));
-            b.addEventListener('click', () => { pick = name; for (const tb of tiles) tb.setAttribute('aria-checked', String(tb === b)); });
+            b.append(c, el('span', '', { text: String(st.label).replace(/[-_]/g, ' ') }));
+            b.addEventListener('click', () => { pick = st.key; for (const tb of tiles) tb.setAttribute('aria-checked', String(tb === b)); });
             tiles.push(b); row.append(b);
-            preview(c, name);
+            previewWith(c, st.key, { ...(gameStyles()[st.key] || {}), ...(st.color && !(gameStyles()[st.key] || {}).color ? { color: st.color } : {}) });
         }
         const go = el('button', 'stage-go', { type: 'button', text: 'Join' });
         go.addEventListener('click', () => { go.disabled = true; ask('stage_input', { input: { type: 'join', style: pick } }, 'join'); });
@@ -484,6 +499,62 @@
         });
         return f;
     }
+    // ── This viewer's own line: their numbers, and the moves the game offers them (Shrimp Quest's upgrades) ──────────
+    function renderYou() {
+        if (!chrome) return;
+        let card = chrome.querySelector('.stage-you');
+        const game = frame && frame.game;
+        if (!game || !playing || !you || (!Object.keys(you.hud || {}).length && !(you.actions || []).length)) { if (card) card.remove(); return; }
+        if (!card) { card = el('div', 'stage-you', { 'data-bot-hit': '' }); chrome.append(card); }
+        card.textContent = '';
+        const labels = game.you_labels || {};
+        const keys = Object.keys(labels).length ? Object.keys(labels) : Object.keys(you.hud || {}).slice(0, 4);
+        const stats = el('span', 'stage-you-stats');
+        stats.textContent = keys.filter((k) => you.hud && you.hud[k] !== undefined).map((k) => `${labels[k] || k} ${you.hud[k]}`).join(' · ');
+        card.append(stats);
+        if ((you.actions || []).length) {
+            const b = el('button', 'stage-chip is-primary', { type: 'button', text: game.actions_label || 'Your moves' });
+            b.addEventListener('click', openMoves);
+            card.append(b);
+        }
+        if (sheet && sheet.dataset.moves) openMoves();
+    }
+    function openMoves() {
+        closeSheet();
+        const game = frame && frame.game;
+        sheet = el('div', 'stage-sheet', { role: 'dialog', 'aria-label': (game && game.actions_label) || 'Your moves', 'data-bot-hit': '', 'data-moves': '1' });
+        const head = el('div', 'stage-sheet-head');
+        head.append(el('strong', '', { text: (game && game.actions_label) || 'Your moves' }));
+        const x = el('button', 'stage-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        sheet.append(head);
+        const list = el('div', 'stage-moves');
+        for (const a of (you && you.actions) || []) {
+            const b = el('button', 'stage-move', { type: 'button' });
+            if (!a.enabled) b.disabled = true;
+            b.append(el('strong', '', { text: a.label }), ...(a.words ? [el('span', '', { text: a.words })] : []));
+            b.addEventListener('click', () => { b.disabled = true; ask('stage_input', { input: { type: a.name, args: a.args || {} } }, 'move'); });
+            list.append(b);
+        }
+        if (!list.childNodes.length) list.append(el('p', 'stage-note', { text: 'Nothing to do right now.' }));
+        sheet.append(list);
+        chrome.append(sheet);
+    }
+    // The stream's own shape, from the page around the overlay (Live sends its video's size): taps then land where the
+    // finger is, whatever the stream's shape (a 4:3 tank, a phone held upright).
+    if (overlayMode) {
+        const main = doc.querySelector('#panel');
+        const parents = (main && main.dataset.parentOrigins ? main.dataset.parentOrigins.split(' ') : []).filter(Boolean);
+        win.addEventListener('message', (e) => {
+            if (e.source !== win.parent || !parents.includes(e.origin)) return;
+            const d = e.data || {};
+            if (d.type !== 'ov-bot-video') return;
+            const w = Number(d.width); const h = Number(d.height);
+            const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;
+            if (next !== pageAspect) { pageAspect = next; size(); }
+        });
+    }
     let toastTimer = 0;
     function toast(text) {
         if (!chrome) return;
@@ -498,6 +569,7 @@
     function valueOf(name) {
         if (name === 'game.players' || name === 'stage.players') return sprites.size;
         if (name.startsWith('game.hud.')) { const v = hud[name.slice(9)]; return v === undefined ? '' : v; }
+        if (name.startsWith('game.you.')) { const v = you && you.hud ? you.hud[name.slice(9)] : undefined; return v === undefined ? '' : v; }
         if (name.startsWith('robot.') && robotState) {
             let v = robotState.telemetry || robotState;
             for (const k of name.slice(6).split('.')) v = v && typeof v === 'object' ? v[k] : undefined;
@@ -519,6 +591,7 @@
             if (e.kind === 'text') { node.dataset.text = p.text; node.style.setProperty('--stage-size', String(p.size || 1)); node.style.textAlign = p.align || 'left'; node.classList.toggle('has-bg', p.background !== false); }
             if (e.kind === 'stat') { node.append(el('span', 'stage-stat-label', { text: p.label || '' }), el('strong', 'stage-stat-value'), el('span', 'stage-stat-unit', { text: p.unit || '' })); }
             if (e.kind === 'meter') { node.append(el('span', 'stage-stat-label', { text: p.label || '' }), el('span', 'stage-meter-track')); node.lastChild.append(el('span', 'stage-meter-fill')); }
+            if (e.kind === 'leaderboard') { if (p.title) node.append(el('span', 'stage-stat-label', { text: p.title })); node.append(el('ol', 'stage-board')); }
             if (e.kind === 'image') { const img = el('img', '', { alt: p.alt || '', src: `/stage-assets/${p.asset}.png`, decoding: 'async' }); img.style.objectFit = p.fit || 'contain'; node.append(img); }
             if (e.kind === 'button') {
                 if (p.who === 'owner' && !frame.tools) continue;
@@ -550,6 +623,19 @@
             const p = e.props || {};
             if (e.kind === 'text') node.textContent = fill(p.text);
             if (e.kind === 'stat') { const v = node.querySelector('.stage-stat-value'); if (v) v.textContent = String(valueOf(p.value)); }
+            if (e.kind === 'leaderboard') {
+                const ol = node.querySelector('.stage-board');
+                if (ol) {
+                    ol.textContent = '';
+                    const rows = (boards[p.board] || []).slice(0, p.rows || 5);
+                    for (const r of rows) {
+                        const li = el('li', frame && frame.you && r.player === frame.you ? 'is-you' : '');
+                        li.append(el('span', 'stage-board-name', { text: r.name }), el('span', 'stage-board-value', { text: `${r.value}${p.value_label ? ` ${p.value_label}` : ''}` }));
+                        ol.append(li);
+                    }
+                    if (!rows.length) ol.append(el('li', 'stage-board-empty', { text: 'Nobody yet' }));
+                }
+            }
             if (e.kind === 'meter') {
                 const n = Number(valueOf(p.value));
                 const k = Number.isFinite(n) ? clamp((n - p.min) / (p.max - p.min), 0, 1) : 0;

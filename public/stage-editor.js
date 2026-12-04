@@ -345,11 +345,19 @@
         });
         panes.rules.append(el('div', 'se-pair'), guests, reset);
         panes.rules.firstChild.append(field('Players at once', players), field('Fastest taps (ms apart)', pace));
+        // The game's own options (its meta.options): drawn from its schema, grouped, each kept as set.
+        const meta = state.game_meta || null;
+        p.options = p.options && typeof p.options === 'object' ? p.options : {};
+        if (meta && meta.options && meta.options.length) panes.rules.append(optionsEditor(meta.options, p.options, () => { lookRefresh(); }));
         // Look: a sprite sheet for each style the game names.
-        const styleNames = [...new Set([...((state.game && state.game.element === e.id && state.game.meta && state.game.meta.styles) || []), ...Object.keys(p.styles)])];
-        if (!styleNames.length) styleNames.push('red', 'blue', 'gold');
-        panes.look.append(el('p', 'se-sub', { text: 'Each style can have a sprite sheet: one row per animation, frames left to right, all one size, facing right. A style without one is drawn for you.' }));
-        for (const name of styleNames) panes.look.append(styleCard(name, p));
+        panes.look.append(el('p', 'se-sub', { text: 'Each shrimp (each style) can have a sprite sheet: one row per animation (idle, swim), frames left to right, all one size, facing right. A style without one is drawn for you in its colour.' }));
+        const lookList = el('div', 'se-looks');
+        panes.look.append(lookList);
+        function lookRefresh() {
+            lookList.textContent = '';
+            for (const st of stylesOf(p)) lookList.append(styleCard(st.key, p, st));
+        }
+        lookRefresh();
         // Code
         const code = el('textarea', 'se-input se-code', { rows: '18', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'The game\'s code' });
         code.value = e.code || '';
@@ -384,11 +392,117 @@
         card.append(head, bodyBox, err, actions);
         show(card);
     }
-    function styleCard(name, p) {
+    /** The game's characters: its list option marked styles (as edited now), else its meta's styles, else the old three. */
+    function stylesOf(p) {
+        const meta = state.game_meta || {};
+        const f = (meta.options || []).find((x) => x.type === 'list' && x.styles);
+        if (f) {
+            const rows = Array.isArray(p.options && p.options[f.key]) ? p.options[f.key] : f.default || [];
+            const out = rows.filter((r) => r && r.key).map((r) => ({ key: String(r.key).toLowerCase().replace(/[^a-z0-9_-]/g, ''), label: r.label || r.key, color: r.color }));
+            if (out.length) return out;
+        }
+        const names = (meta.styles && meta.styles.length ? meta.styles : Object.keys(p.styles || {}));
+        return (names.length ? names : ['red', 'blue', 'gold']).map((k) => ({ key: k, label: k }));
+    }
+
+    // ── A game's options, from its schema (server/stage/catalog.js cleanOptionSchema) ────────────────────────────
+    const SWATCHES = ['#e0533f', '#e0843f', '#e0b43f', '#4fbf6a', '#3fbfb0', '#3f7fe0', '#9a6fe0', '#e06fae', '#e8e4dc', '#c98a4b', '#3a3a40', '#ffffff'];
+    function optionInput(f, get, set) {
+        const v = get();
+        if (f.type === 'number' || f.type === 'integer') {
+            const i = numInput(v ?? f.default ?? f.min, f.min, f.max, f.step || (f.type === 'integer' ? 1 : 0.01));
+            i.addEventListener('input', () => { const n = Number(i.value); if (Number.isFinite(n)) set(f.type === 'integer' ? Math.round(n) : n); });
+            if (!f.unit) return i;
+            const w = el('span', 'se-unit'); w.append(i, el('small', '', { text: f.unit })); return w;
+        }
+        if (f.type === 'boolean') return toggle(v ?? f.default ?? false, f.label, (on) => { set(on); });
+        if (f.type === 'text') { const i = textInput(v ?? f.default ?? '', { maxlength: String(f.max_length || 40) }); i.addEventListener('input', () => set(i.value)); return i; }
+        if (f.type === 'choice') return chips(f.choices.map((c) => [c.value, c.label]), v ?? f.default, (x) => set(x), f.label);
+        if (f.type === 'color') {
+            const w = el('div', 'se-colors');
+            const hex = textInput(v ?? f.default ?? '#ffffff', { maxlength: '7', spellcheck: 'false', 'aria-label': `${f.label}: hex` });
+            const dot = el('span', 'se-color-now', { 'aria-hidden': 'true' });
+            const paint = (c) => { dot.style.background = /^#[0-9a-fA-F]{6}$/.test(c) ? c : 'transparent'; };
+            paint(hex.value);
+            hex.addEventListener('input', () => { if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) { set(hex.value); paint(hex.value); } });
+            const row = el('div', 'se-swatches', { role: 'radiogroup', 'aria-label': f.label });
+            for (const c of SWATCHES) {
+                const b = el('button', 'se-swatch', { type: 'button', role: 'radio', 'aria-checked': String(c === hex.value), 'aria-label': c });
+                b.style.background = c;
+                b.addEventListener('click', () => { hex.value = c; set(c); paint(c); for (const x of row.children) x.setAttribute('aria-checked', String(x === b)); });
+                row.append(b);
+            }
+            w.append(row, dot, hex);
+            return w;
+        }
+        return el('span');
+    }
+    function optionsEditor(schema, values, changed) {
+        const box = el('div', 'se-options');
+        box.append(el('h3', 'se-options-title', { text: 'Game options' }));
+        const groups = new Map();
+        for (const f of schema) { const g = f.group || 'Options'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
+        for (const [gname, fields] of groups) {
+            const sec = el('fieldset', 'se-group');
+            sec.append(el('legend', '', { text: gname }));
+            for (const f of fields) {
+                if (f.type === 'list') { sec.append(listEditor(f, values, changed)); continue; }
+                const input = optionInput(f, () => values[f.key], (v) => { values[f.key] = v; changed(); });
+                if (f.type === 'boolean') { const r = el('div', 'se-row'); r.append(el('span', 'se-label', { text: f.label }), input); sec.append(r); if (f.help) sec.append(el('small', 'se-hint', { text: f.help })); }
+                else sec.append(field(f.label, input, f.help));
+            }
+            box.append(sec);
+        }
+        const reset = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to the game\'s defaults' });
+        reset.addEventListener('click', () => {
+            if (!reset.dataset.sure) { reset.dataset.sure = '1'; reset.textContent = 'Every option back to its default. Sure?'; return; }
+            for (const k of Object.keys(values)) delete values[k];
+            const fresh = optionsEditor(schema, values, changed);
+            box.replaceWith(fresh); changed();
+        });
+        box.append(reset);
+        return box;
+    }
+    function listEditor(f, values, changed) {
+        const wrap = el('div', 'se-field');
+        wrap.append(el('span', 'se-label', { text: f.label }));
+        if (f.help) wrap.append(el('small', 'se-hint', { text: f.help }));
+        if (!Array.isArray(values[f.key])) values[f.key] = JSON.parse(JSON.stringify(f.default || []));
+        const rows = values[f.key];
+        const list = el('div', 'se-list-rows');
+        const add = el('button', 'se-btn', { type: 'button', text: 'Add one' });
+        const paint = () => {
+            list.textContent = '';
+            rows.forEach((row, i) => {
+                const card = el('div', 'se-list-row');
+                for (const x of f.fields) {
+                    const input = optionInput(x, () => row[x.key], (v) => { row[x.key] = v; changed(); });
+                    card.append(x.type === 'boolean' ? (() => { const r = el('div', 'se-row'); r.append(el('span', 'se-label', { text: x.label }), input); return r; })() : field(x.label, input));
+                }
+                const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove ${row.label || row.key || i + 1}` });
+                rm.disabled = rows.length <= (f.min_items || 0);
+                rm.addEventListener('click', () => { rows.splice(i, 1); paint(); changed(); });
+                card.append(rm);
+                list.append(card);
+            });
+            add.disabled = rows.length >= (f.max_items || 6);
+        };
+        add.addEventListener('click', () => {
+            const row = {};
+            for (const x of f.fields) row[x.key] = x.default !== undefined ? x.default : (x.type === 'number' || x.type === 'integer' ? x.min : x.type === 'boolean' ? false : '');
+            if (f.styles) { row.key = `style${rows.length + 1}`; if ('label' in row) row.label = `Shrimp ${rows.length + 1}`; }
+            rows.push(row); paint(); changed();
+        });
+        paint();
+        wrap.append(list, add);
+        return wrap;
+    }
+
+    function styleCard(name, p, st = null) {
         const s = p.styles[name] = { frame_w: 64, frame_h: 64, faces: 'right', anims: { idle: { row: 0, frames: 1, fps: 6 }, swim: { row: 1, frames: 1, fps: 10 } }, ...(p.styles[name] || {}) };
         s.anims = { idle: { row: 0, frames: 1, fps: 6 }, swim: { row: 1, frames: 1, fps: 10 }, ...(s.anims || {}) };
         const card = el('div', 'se-style');
-        card.append(el('strong', 'se-style-name', { text: name }));
+        card.append(el('strong', 'se-style-name', { text: (st && st.label) || name }));
         const prev = el('canvas', 'se-style-prev', { width: '160', height: '120', 'aria-hidden': 'true' });
         const sheetPick = el('div', 'se-pics is-pick is-small', { role: 'radiogroup', 'aria-label': `${name}: sprite sheet` });
         const fill = () => {
@@ -415,7 +529,7 @@
         };
         fill(); fields();
         card.append(prev, sheetPick, uploadButton('Upload a sheet', async (a) => { await load(); s.asset = a.id; s.frame_w = a.width; s.frame_h = a.height; fill(); fields(); }), nums);
-        animate(prev, s, name);
+        animate(prev, { ...s, color: s.color || (st && st.color) || undefined }, name);
         return card;
     }
     /** The style's idle animation, from its sheet, while the sheet is open. */
