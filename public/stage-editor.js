@@ -55,7 +55,7 @@
     }
 
     // ── The list ─────────────────────────────────────────────────────────────────────────────────────────────────
-    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', rule: 'Rule', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll' };
+    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', rule: 'Rule', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll', deck: 'Viewer Deck' };
     const TIMER_WORDS = { countdown: 'Countdown', stopwatch: 'Stopwatch', clock: 'Clock' };
     function summary(e) {
         const p = e.props || {};
@@ -74,6 +74,7 @@
         if (e.kind === 'ticker') return p.text;
         if (e.kind === 'shape') return p.fill_to ? `${p.fill} to ${p.fill_to}` : p.fill;
         if (e.kind === 'poll') return `${p.question} · ${(p.choices || []).length} answers`;
+        if (e.kind === 'deck') return `${p.title || 'Your Live elements'} · ${p.only && p.only.length ? `${p.only.length} of them` : 'all of them'}`;
         if (e.kind === 'rule') return ruleWords(p);
         return '';
     }
@@ -124,6 +125,7 @@
         leaderboard: { name: 'Biggest ever', props: { board: 'biggest', title: 'Biggest ever', rows: 5, value_label: 'x' }, place: { overlay: { x: 0.74, y: 0.2, w: 0.23, h: 0.32 } } },
         timer: { name: 'Countdown', props: { mode: 'countdown', to: '', label: 'Feeding in', done: 'Feeding time!' }, place: { overlay: { x: 0.03, y: 0.04, w: 0.22, h: 0.13 } } },
         goal: { name: 'Goal', props: { label: 'Shrimp in the tank', value: 'game.hud.shrimp', target: 20, unit: '' }, place: { overlay: { x: 0.35, y: 0.04, w: 0.3, h: 0.12 } } },
+        deck: { name: 'Viewer Deck', props: { title: '', layout: 'row', only: [], notes: false }, place: { overlay: { x: 0.02, y: 0.62, w: 0.46, h: 0.2 } } },
         ticker: { name: 'Ticker', props: { text: '{game.hud.shrimp} shrimp in the tank · tap the water to swim · {game.hud.food} pellets left', speed: 1 }, place: { overlay: { x: 0, y: 0.9, w: 1, h: 0.08 } } },
         shape: { name: 'Band', props: { fill: '#000000', fill_to: '', opacity: 0.4 }, place: { overlay: { x: 0, y: 0.86, w: 1, h: 0.14, z: 0 } } },
         rule: { name: 'Feeding time', props: { trigger: { type: 'every', minutes: 30 }, actions: [{ do: 'tool', name: 'food', args: {} }], note: '' }, place: {} },
@@ -160,9 +162,9 @@
             text: 'Words with live values', stat: 'One live number, big', meter: 'A bar from a live value', goal: 'Progress to a target',
             timer: 'Countdown, stopwatch, clock', ticker: 'Words that scroll across', leaderboard: 'A game\'s ranking',
             poll: 'Viewers vote, live', button: 'A tool or a move to press', image: 'A picture you uploaded', shape: 'A band or box of colour',
-            rule: 'Every few minutes, or when…',
+            rule: 'Every few minutes, or when…', deck: 'Your Live elements, pressed over the stream',
         };
-        const GROUPS = [['Show', ['text', 'stat', 'goal', 'meter', 'timer', 'ticker', 'leaderboard']], ['Let viewers act', ['poll', 'button']],
+        const GROUPS = [['Show', ['text', 'stat', 'goal', 'meter', 'timer', 'ticker', 'leaderboard']], ['Let viewers act', ['poll', 'button', 'deck']],
             ['Decorate', ['image', 'shape']], ['By itself', ['rule']]];
         for (const [title, kinds] of GROUPS) {
             const have = kinds.filter((kind) => state.catalog.some((c) => c.kind === kind));
@@ -585,6 +587,14 @@
             const u = textInput(p.unit, { maxlength: '12' }); u.addEventListener('input', () => { p.unit = u.value; });
             const r = el('div', 'se-pair'); r.append(field('Goal', t), field('Unit', u)); bodyBox.append(r);
             bodyBox.append(colorField('Bar colour', () => p.color, (v) => { p.color = v || ''; }, { clear: 'Its own' }));
+        }
+        if (kind === 'deck') {
+            bodyBox.append(el('p', 'se-hint', { text: 'Your OpenVibe.Live channel\'s elements (its Viewer Deck: buttons, channel points), over the stream. Live draws what each viewer may press and does the press as them; turn the deck on and make elements on Live. It shows on Live only.' }));
+            text('Title', 'title', 40);
+            bodyBox.append(field('Lay them out', chips([['row', 'In a row'], ['column', 'In a column']], p.layout || 'row', (v) => { p.layout = v; }, 'Lay them out')));
+            const notes = el('div', 'se-row');
+            notes.append(el('span', 'se-label', { text: 'Show why a button cannot be pressed' }), toggle(p.notes === true, 'Show why a button cannot be pressed', (on) => { p.notes = on; }));
+            bodyBox.append(notes);
         }
         if (kind === 'ticker') {
             const t = el('textarea', 'se-input', { rows: '2', maxlength: '280' }); t.value = p.text || '';

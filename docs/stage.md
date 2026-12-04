@@ -482,11 +482,18 @@ on a robot. A shared game is a listing of `bot.stage-game@1`:
 ## Other stage elements
 
 Beside the game, a stage holds `text`, `stat`, `meter`, `image`, `button`, `leaderboard`, `timer`, `goal`, `ticker`,
-`shape`, `poll` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
+`shape`, `poll`, `deck` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
 values in braces: `{game.hud.<name>}`, `{game.you.<name>}` (each viewer's own), `{game.players}`,
 `{robot.battery.percent}`, `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
-rule runs your tools on a timer, daily, or when a value crosses a line. The whole list is on
-https://openvibe.bot/docs/stage.
+rule runs your tools on a timer, daily, or when a value crosses a line.
+
+A `deck` element puts the robot's OpenVibe.Live channel's own elements on the stream: its Viewer Deck of buttons and
+channel points.
+- Props: `{ title, layout: row | column, only: [Live element ids] (empty: all), notes }`.
+- Live draws what each viewer may press and does the press as them.
+- It shows on Live only. On a small video it becomes one sideways row.
+
+The whole list is on https://openvibe.bot/docs/stage.
 
 ## API
 
