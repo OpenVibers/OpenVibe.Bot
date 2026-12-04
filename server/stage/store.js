@@ -20,6 +20,7 @@ const MAX_ASSETS = 60;
 // Bot's API reads JSON bodies up to 64 KB (app.js): a game's code, escaped, stays under it.
 const MAX_CODE = 40000;
 const MAX_SAVE = 4096;
+const VERSIONS = 20;   // a game's earlier code versions kept
 const MAX_WORLD = 256 * 1024;
 const ELEMENT_ID = /^stg_[0-9A-Za-z_-]{6,64}$/;
 const ASSET_ID = /^[0-9a-f]{64}$/;
@@ -54,18 +55,30 @@ function createStageStore({ db, now = () => Date.now() }) {
     }
 
     /** A change: the revision moves by one when a game's code changes (its world starts again from init). */
-    async function update(robotId, id, body = {}) {
+    async function update(robotId, id, body = {}, subject = null) {
         const had = await get(robotId, id);
         if (!had) return null;
         const c = cleanElement(body, true, had);
         const code = codeOf(body, had.kind);
         const codeChanged = code !== undefined && code !== had.code;
+        // The code this change replaces is kept (the last VERSIONS a game), so it can be seen and restored.
+        if (codeChanged && had.code) {
+            await db.query(`INSERT INTO stage_code_versions (element_id, revision, code, size, saved_by, saved_at) VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (element_id, revision) DO NOTHING`, [id, had.revision, had.code, had.code.length, subject || null, iso(now())]);
+            await db.query(`DELETE FROM stage_code_versions WHERE element_id = $1 AND revision NOT IN
+                (SELECT revision FROM stage_code_versions WHERE element_id = $1 ORDER BY revision DESC LIMIT ${VERSIONS})`, [id]);
+        }
         await db.query(`UPDATE stage_elements SET name = $3, props = $4, place = $5, visible = $6, enabled = $7,
             code = CASE WHEN $8 THEN $9 ELSE code END, revision = revision + CASE WHEN $8 THEN 1 ELSE 0 END, updated_at = $10
             WHERE id = $1 AND robot_id = $2`,
         [id, robotId, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, codeChanged, code === undefined ? null : code, iso(now())]);
         return get(robotId, id);
     }
+
+    /** A game's earlier versions, newest first: { revision, size, saved_at } (no code), or one with its code. */
+    const versions = (elementId) => db.many('SELECT revision, size, saved_at FROM stage_code_versions WHERE element_id = $1 ORDER BY revision DESC', [elementId])
+        .then((rows) => rows.map((r) => ({ revision: r.revision, size: r.size, saved_at: iso(new Date(r.saved_at).getTime()) })));
+    const version = (elementId, revision) => db.maybe('SELECT revision, code, size, saved_at FROM stage_code_versions WHERE element_id = $1 AND revision = $2', [elementId, revision]);
 
     async function remove(robotId, id) {
         if (!ELEMENT_ID.test(String(id || ''))) return false;
@@ -132,7 +145,7 @@ function createStageStore({ db, now = () => Date.now() }) {
         return true;
     }
 
-    return { list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
+    return { versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };

@@ -561,7 +561,12 @@ curl -X POST 'https://openvibe.bot/api/v1/robots/rob_…/stage/assets?name=red-s
 
 # Drop food, as the owner would from the overlay
 curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/actions -H "Authorization: Bearer $TOKEN" \\
-  -H 'Content-Type: application/json' -d '{"action":"food","args":{"count":5}}'`;
+  -H 'Content-Type: application/json' -d '{"action":"food","args":{"count":5}}'
+
+# A game's earlier code (each change keeps the code it replaced, the last 20), one of them, and a restore
+curl https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions -H "Authorization: Bearer $TOKEN"
+curl https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions/3 -H "Authorization: Bearer $TOKEN"
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions/3/restore -H "Authorization: Bearer $TOKEN"`;
 
 function renderStagePage({ config }) {
     const kinds = [

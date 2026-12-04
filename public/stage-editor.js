@@ -722,7 +722,34 @@
         const back = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to the template' });
         back.addEventListener('click', async () => { try { await call('PATCH', `/elements/${e.id}`, { code: null }); closeSheet(); await load(); reloadPreview(); flash('Back to the template.'); } catch (ex) { flash(ex.message); } });
         const codeActions = el('div', 'se-actions is-left'); codeActions.append(tryIt, ...(e.code ? [back] : []));
-        panes.code.append(code, codeNote, codeActions, el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        // Earlier versions: what each change replaced (the last 20); Look puts one in the box, Restore makes it the game.
+        const hist = el('details', 'se-more se-history');
+        hist.append(el('summary', '', { text: 'Earlier versions' }));
+        const hbody = el('div', 'se-more-body');
+        hist.append(hbody);
+        hist.addEventListener('toggle', async () => {
+            if (!hist.open || hbody.dataset.loaded) return;
+            hbody.dataset.loaded = '1';
+            hbody.textContent = '';
+            try {
+                const r = await call('GET', `/elements/${e.id}/versions`);
+                if (!r.versions.length) { hbody.append(el('p', 'se-hint', { text: 'None yet: each time you save new code, the code it replaces is kept here.' })); return; }
+                for (const v of r.versions) {
+                    const row = el('div', 'se-version');
+                    row.append(el('span', 'se-version-words', { text: `Version ${v.revision} · ${Math.max(1, Math.round(v.size / 1024))} KB · ${new Date(v.saved_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` }));
+                    const look = el('button', 'se-btn is-quiet', { type: 'button', text: 'Look' });
+                    look.addEventListener('click', async () => { try { const x = await call('GET', `/elements/${e.id}/versions/${v.revision}`); code.value = x.code; codeNote.textContent = `Version ${v.revision} is in the box: Try it, then Save to use it.`; code.focus(); } catch (ex) { flash(ex.message); } });
+                    const restore = el('button', 'se-btn', { type: 'button', text: 'Restore' });
+                    restore.addEventListener('click', async () => {
+                        if (!restore.dataset.sure) { restore.dataset.sure = '1'; restore.textContent = 'Restore it? A new world'; return; }
+                        try { await call('POST', `/elements/${e.id}/versions/${v.revision}/restore`); closeSheet(); await load(); reloadPreview(); flash(`Version ${v.revision} is your game again.`); } catch (ex) { flash(ex.message); }
+                    });
+                    row.append(look, restore);
+                    hbody.append(row);
+                }
+            } catch (ex) { hbody.append(el('p', 'se-error', { text: ex.message })); }
+        });
+        panes.code.append(code, codeNote, codeActions, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
         bodyBox.append(tabs, ...Object.values(panes));
         pick(tab || 'rules');
         const actions = el('div', 'se-actions');

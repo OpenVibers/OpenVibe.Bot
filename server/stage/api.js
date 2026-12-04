@@ -89,9 +89,38 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         const had = await store.get(robot.id, req.params.eid);
         if (!had) fail(404, 'bot.element_not_found', 'no such element on this robot\'s stage');
         await checkGame(req.body || {}, had);
-        const updated = await store.update(robot.id, had.id, req.body || {});
+        const updated = await store.update(robot.id, had.id, req.body || {}, me(req));
         await stageGames.changed(robot.id);
         res.json({ element: present(updated, { code: true }) });
+    }));
+    // A game's code history: the versions its changes replaced (the last 20), one with its code, and a restore (the old
+    // code becomes the newest version, checked like any new code; the code it replaces is kept too).
+    r.get(`${P}/elements/:eid/versions`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const el = await store.get(robot.id, req.params.eid);
+        if (!el || el.kind !== 'game') fail(404, 'bot.not_found', 'no such game on this stage');
+        res.json({ element: el.id, revision: el.revision, versions: await store.versions(el.id) });
+    }));
+    r.get(`${P}/elements/:eid/versions/:rev`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const el = await store.get(robot.id, req.params.eid);
+        const v = el && el.kind === 'game' ? await store.version(el.id, Number(req.params.rev) || 0) : null;
+        if (!v) fail(404, 'bot.not_found', 'no such version');
+        res.json({ element: el.id, revision: v.revision, size: v.size, code: v.code });
+    }));
+    r.post(`${P}/elements/:eid/versions/:rev/restore`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const el = await store.get(robot.id, req.params.eid);
+        const v = el && el.kind === 'game' ? await store.version(el.id, Number(req.params.rev) || 0) : null;
+        if (!v) fail(404, 'bot.not_found', 'no such version');
+        const c = await stageGames.check(v.code);
+        if (!c.ok) fail(422, 'bot.game_failed', c.error);
+        const saved = await store.update(robot.id, el.id, { code: v.code }, me(req));
+        await stageGames.changed(robot.id, { reset: true });
+        res.json({ element: present(saved, { code: true }), restored: v.revision });
     }));
     // A rule's "Run it now" (the Stage page, an agent): its actions at once, as on its time → each one's answer.
     r.post(`${P}/elements/:eid/run`, ...m, wrap(async (req, res) => {
