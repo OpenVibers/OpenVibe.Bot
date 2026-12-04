@@ -37,6 +37,8 @@ const MAX_CALLS = 200;
 
 const TEMPLATES = Object.freeze({
     'shrimp-quest': { name: 'Shrimp Quest', file: path.join(__dirname, 'templates', 'shrimp-quest.js'), words: 'Viewers spawn a shrimp, tap where it swims, and grow by eating the food you drop.' },
+    'shrimp-race': { name: 'Shrimp Race', file: path.join(__dirname, 'templates', 'shrimp-race.js'), words: 'Viewers pick a racer and tap to swim it across; the first over the line wins the round. Wins are kept.' },
+    'pixel-board': { name: 'Pixel Board', file: path.join(__dirname, 'templates', 'pixel-board.js'), words: 'Everyone paints a board of lights over the stream together, one dot at a time.' },
 });
 const templateCode = (name) => { const t = TEMPLATES[name]; return t ? fs.readFileSync(t.file, 'utf8') : null; };
 
@@ -279,6 +281,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             actions_label: (g.meta && g.meta.actions) || 'Your moves', you_labels: (g.meta && g.meta.you) || {},
             ...(viewer.playerId && g.players0 && g.players0[viewer.playerId] ? { you: g.players0[viewer.playerId] } : {}),
             join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
+            picker: (g.meta && g.meta.picker) || 'sprite',
             running: !!g.timer && !g.error, ...(tools && g.error ? { error: g.error } : {}), ...(tools && !g.error && g.lastError ? { last_error: g.lastError } : {}),
             settings: g.settings, can_play: viewer.signedIn || g.settings.guests, playing: !!(viewer.playerId && g.players.has(viewer.playerId)),
             view: g.lastView, n: g.viewSeq,
@@ -487,6 +490,8 @@ function metaOf(meta, fallbackName) {
         styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, 12) : [],
         join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
         tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
+        // How the join picker shows the styles: drawn as the game draws them, or as plain colours (a paint game).
+        picker: m.picker === 'swatch' ? 'swatch' : 'sprite',
         options: cleanOptionSchema(m.options),
         actions: typeof m.actions === 'string' ? m.actions.slice(0, 30) : 'Your moves',
         you: Object.fromEntries(Object.entries(m.you && typeof m.you === 'object' ? m.you : {}).filter(([k, v]) => /^[A-Za-z0-9_]{1,32}$/.test(k) && typeof v === 'string').slice(0, 8).map(([k, v]) => [k, v.slice(0, 24)])),
