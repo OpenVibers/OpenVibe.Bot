@@ -116,7 +116,7 @@
         // but never the bottom strip, where the player keeps its own controls.
         Object.assign(hit.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${Math.max(0, box.h * (overlayMode ? 0.86 : 1))}px` });
         placeElements();
-        if (frame && frame.tools && isNarrow() !== narrowNow) renderChrome();   // turned: the tools fold or unfold
+        if (frame && frame.game && isNarrow() !== narrowNow) renderChrome();   // turned: the phone's way or the computer's
         else fitBar();
         draw();
     }
@@ -311,9 +311,11 @@
                 grad.addColorStop(0, `${s.glow}88`); grad.addColorStop(1, `${s.glow}00`);
                 g.fillStyle = grad; g.beginPath(); g.arc(X(p.x), Y(p.y), r, 0, Math.PI * 2); g.fill();
             } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6, 0, Math.PI * 2); g.stroke(); }
+            if (s.dim) g.globalAlpha = 0.4;   // its viewer is away: faded, not labelled "(away)"
             if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y), L, s.flip);
             else drawShrimp(X(p.x), Y(p.y), L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', s.flip);
-            if (s.label) names.push({ text: s.label, x: X(p.x), y: Y(p.y) - L * 0.55, mine });
+            g.globalAlpha = 1;
+            if (s.label) names.push({ text: s.label, x: X(p.x), y: Y(p.y) - L * 0.55, mine, dim: !!s.dim });
         }
         // Names last, above every shrimp, and never on top of each other (each one that would overlap moves up).
         const px = clamp(Math.round(box.h * 0.026), 10, 15);
@@ -327,8 +329,13 @@
                 if (!hitRect) break;
                 y = hitRect.y - px - 2;
             }
-            placed.push({ x: n.x, y, w });
-            label(n.text, n.x, y, n.mine);
+            // Inside the picture: a name by the edge slides in rather than being cut off.
+            const x = clamp(n.x, box.x + w / 2 + 2, box.x + box.w - w / 2 - 2);
+            y = Math.max(box.y + px + 4, y);
+            placed.push({ x, y, w });
+            if (n.dim) g.globalAlpha = 0.55;
+            label(n.text, x, y, n.mine);
+            g.globalAlpha = 1;
         }
         for (let i = effects.length - 1; i >= 0; i--) {
             const e = effects[i];
@@ -488,6 +495,8 @@
             bar.append(play);
         } else if (!game.can_play && !frame.tools) {
             bar.append(el('span', 'stage-chip', { text: 'Sign in to play' }));
+        } else if (playing && isNarrow()) {
+            // A phone: Leave, your numbers, the moves and sound wait in the You chip's sheet (renderYou).
         } else if (playing) {
             const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave' });
             leave.addEventListener('click', () => ask('stage_input', { input: { type: 'leave' } }, 'leave'));
@@ -512,7 +521,9 @@
                 bar.append(drop, rand, people);
             }
         }
-        if (Object.keys(soundsOf()).length) bar.append(soundChip());
+        narrowNow = isNarrow();
+        if (layer) layer.classList.toggle('is-narrow', narrowNow);
+        if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
         if (bar.childNodes.length) { chrome.append(bar); fitBar(); }
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
     }
@@ -641,6 +652,18 @@
         if (!chrome) return;
         let card = chrome.querySelector('.stage-you');
         const game = frame && frame.game;
+        let me = chrome.querySelector('.stage-me');
+        if (game && playing && isNarrow()) {
+            // A phone: one small chip, your first number on it; the rest in its sheet.
+            if (card) card.remove();
+            if (!me) { me = el('button', 'stage-chip stage-me', { type: 'button', 'data-bot-hit': '', 'aria-haspopup': 'dialog' }); me.addEventListener('click', openYou); chrome.append(me); }
+            const labels = game.you_labels || {};
+            const k = Object.keys(labels).find((x) => you && you.hud && you.hud[x] !== undefined);
+            me.textContent = k ? `You · ${labels[k]} ${you.hud[k]}` : 'You';
+            if (sheet && sheet.dataset.you) openYou();
+            return;
+        }
+        if (me) me.remove();
         if (!game || !playing || !you || (!Object.keys(you.hud || {}).length && !(you.actions || []).length)) { if (card) card.remove(); return; }
         if (!card) { card = el('div', 'stage-you', { 'data-bot-hit': '' }); chrome.append(card); }
         card.textContent = '';
@@ -655,6 +678,52 @@
             card.append(b);
         }
         if (sheet && sheet.dataset.moves) openMoves();
+    }
+    /** Your shrimp on a phone: your numbers, the game's moves for you, sound, and Leave. */
+    function openYou() {
+        const keepScroll = sheet && sheet.dataset.you ? sheet.scrollTop : 0;
+        closeSheet();
+        const game = frame && frame.game;
+        if (!game) return;
+        sheet = el('div', 'stage-sheet', { role: 'dialog', 'aria-label': game.name || 'You', 'data-bot-hit': '', 'data-you': '1' });
+        const head = el('div', 'stage-sheet-head');
+        head.append(el('strong', '', { text: game.name || 'You' }));
+        const x = el('button', 'stage-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        sheet.append(head);
+        const labels = game.you_labels || {};
+        const keys = (Object.keys(labels).length ? Object.keys(labels) : Object.keys((you && you.hud) || {}).slice(0, 4)).filter((k) => you && you.hud && you.hud[k] !== undefined);
+        if (keys.length) {
+            const tiles = el('div', 'stage-tiles');
+            for (const k of keys) {
+                const t = el('div', 'stage-tile');
+                t.append(el('strong', '', { text: String(you.hud[k]) }), el('span', '', { text: labels[k] || k }));
+                tiles.append(t);
+            }
+            sheet.append(tiles);
+        }
+        const acts = (you && you.actions) || [];
+        if (acts.length) {
+            sheet.append(el('p', 'stage-sheet-sub', { text: game.actions_label || 'Your moves' }));
+            const list = el('div', 'stage-moves');
+            for (const a of acts) {
+                const b = el('button', 'stage-move', { type: 'button' });
+                if (!a.enabled) b.disabled = true;
+                b.append(el('strong', '', { text: a.label }), ...(a.words ? [el('span', '', { text: a.words })] : []));
+                b.addEventListener('click', () => { b.disabled = true; ask('stage_input', { input: { type: a.name, args: a.args || {} } }, 'move'); });
+                list.append(b);
+            }
+            sheet.append(list);
+        }
+        const foot = el('div', 'stage-sheet-foot');
+        if (Object.keys(soundsOf()).length) foot.append(soundChip());
+        const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave the game' });
+        leave.addEventListener('click', () => { closeSheet(); ask('stage_input', { input: { type: 'leave' } }, 'leave'); });
+        foot.append(leave);
+        sheet.append(foot);
+        chrome.append(sheet);
+        sheet.scrollTop = keepScroll;
     }
     function openMoves() {
         closeSheet();
@@ -937,6 +1006,12 @@
         }
         placeElements();
         paintBindings();
+        // On a phone, an element that grows as its values fill in (a leaderboard's rows) is laid out again.
+        if (unstackWatch) unstackWatch.disconnect();
+        if (typeof ResizeObserver === 'function') {
+            unstackWatch = new ResizeObserver(() => { if (box.w > 0 && box.w < 560) placeElements(); });
+            for (const node of elsBox.children) unstackWatch.observe(node);
+        }
         for (const id of Object.keys(polls)) paintPoll(id);
         paintTimers();
     }
@@ -950,6 +1025,32 @@
             if (node._el && node._el.kind === 'poll') node.classList.toggle('is-compact', phone || (o.h || 0.08) * box.h < 64 + 40 * ((node._el.props.choices || []).length));
             Object.assign(node.style, { left: `${box.x + (o.x || 0) * box.w}px`, top: `${box.y + (o.y || 0) * box.h}px`, width: `${(o.w || 0.2) * box.w}px`, minHeight: `${(o.h || 0.08) * box.h}px`, zIndex: String(2 + (o.z || 0)) });
             node.style.setProperty('--stage-h', `${box.h}px`);
+        }
+        if (phone) unstack();
+    }
+    /**
+     * A phone's video is small and an element's words keep a readable size, so elements placed for a big screen grow
+     * past their boxes and land on each other (a count over a leaderboard). Each one the owner gave no phone place of
+     * its own steps down below the ones above it that it would cover (shapes and the game are backgrounds: never moved,
+     * never in the way).
+     */
+    let unstackWatch = null;
+    function unstack() {
+        const nodes = [...elsBox.children].filter((n) => n._el && !n.hidden && n._el.kind !== 'shape');
+        const rects = nodes.map((n) => ({ n, r: n.getBoundingClientRect(), own: !!(n._el.place && n._el.place.phone) }))
+            .sort((a, c) => a.r.top - c.r.top || a.r.left - c.r.left);
+        const done = [];
+        for (const it of rects) {
+            let top = it.r.top;
+            if (!it.own) {
+                for (let pass = 0; pass < 4; pass++) {
+                    const hit = done.find((d) => d.left < it.r.right - 2 && d.right > it.r.left + 2 && d.top < top + it.r.height - 2 && d.bottom > top + 2);
+                    if (!hit) break;
+                    top = hit.bottom + 4;
+                }
+                if (top !== it.r.top) it.n.style.top = `${parseFloat(it.n.style.top) + (top - it.r.top)}px`;
+            }
+            done.push({ left: it.r.left, right: it.r.right, top, bottom: top + it.r.height });
         }
     }
     function paintBindings() {

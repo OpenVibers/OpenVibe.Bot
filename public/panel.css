@@ -1656,3 +1656,14 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .se-sound-words strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .se-sound-card { gap: 10px; }
 .se-style-name.is-plain { text-transform: none; }
+/* The stage on a phone (an overlay under 560 px): smaller chips, one You chip, its sheet's tiles. */
+.stage-layer.is-narrow .stage-chip { min-height: 36px; padding: 0 12px; font-size: 13px; }
+@media (pointer: coarse) { .stage-layer.is-narrow .stage-chip { min-height: 40px; } }
+.stage-me { position: absolute; left: 8px; bottom: calc(14% + 6px); max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stage-layer:not(.is-overlay) .stage-me { bottom: 8px; }
+.stage-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.stage-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.07); min-width: 0; }
+.stage-tile strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.stage-tile span { font-size: 12px; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage-sheet-sub { margin: 4px 0 8px; font-size: 13px; font-weight: 700; opacity: 0.85; }
+.stage-sheet-foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin-top: 12px; }
