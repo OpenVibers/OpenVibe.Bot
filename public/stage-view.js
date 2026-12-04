@@ -116,6 +116,8 @@
         // but never the bottom strip, where the player keeps its own controls.
         Object.assign(hit.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${Math.max(0, box.h * (overlayMode ? 0.86 : 1))}px` });
         placeElements();
+        if (frame && frame.tools && isNarrow() !== narrowNow) renderChrome();   // turned: the tools fold or unfold
+        else fitBar();
         draw();
     }
 
@@ -387,6 +389,41 @@
     // ── The game's chrome: Play, the picker, the owner's tools ───────────────────────────────────────────────────
     let sheet = null;
     function closeSheet() { if (sheet) { sheet.remove(); sheet = null; } }
+    /**
+     * Over a stream the stage's buttons share the picture with the robot's own controls (Bot's overlay: the stick, the
+     * look pad, their buttons). The bar sits in the widest free stretch beside them, at its own height; on a phone it
+     * wrapped into a second row under the joystick. Measured, so any arrangement the owner made is kept clear.
+     */
+    function fitBar() {
+        if (!overlayMode || !chrome || !layer) return;
+        const bar = chrome.querySelector('.stage-bar');
+        if (!bar) return;
+        bar.classList.remove('is-fitted');
+        Object.assign(bar.style, { left: '', width: '', maxWidth: '' });
+        const L = layer.getBoundingClientRect();
+        if (!L.width) return;
+        const others = [...doc.querySelectorAll('[data-bot-hit]')].filter((x) => !layer.contains(x) && !x.hidden && x.getClientRects().length > 0);   // drawn (fixed ones too)
+        const fit = () => {
+            const b = bar.getBoundingClientRect();
+            // A control counts when it reaches 8 px into the bar's band (the top corner's buttons only graze it).
+            const blocks = others.map((x) => x.getBoundingClientRect()).filter((r) => r.width && r.height && r.bottom > b.top + 8 && r.top < b.top + Math.max(b.height, 96) - 8 && r.width < L.width * 0.9);
+            if (!blocks.some((r) => r.right > b.left && r.left < b.right)) return false;
+            // The free stretches across the layer, between the controls at the bar's height; the widest one wins.
+            const edges = blocks.map((r) => [Math.max(0, r.left - L.left), Math.min(L.width, r.right - L.left)]).sort((a, c) => a[0] - c[0]);
+            let best = [0, 0]; let from = 0;
+            for (const [a, c] of [...edges, [L.width, L.width]]) {
+                if (a - from > best[1] - best[0]) best = [from, a];
+                from = Math.max(from, c);
+            }
+            const w = best[1] - best[0] - 16;
+            if (w < 120) return false;
+            bar.classList.add('is-fitted');
+            Object.assign(bar.style, { left: `${best[0] + 8}px`, width: `${w}px`, maxWidth: `${w}px` });
+            return true;
+        };
+        // Twice: a narrower bar may wrap taller and meet a control lower down.
+        if (fit()) fit();
+    }
     function renderChrome() {
         if (!chrome) return;
         chrome.textContent = '';
@@ -408,14 +445,48 @@
         if (frame.tools) {
             const drop = el('button', 'stage-chip' + (dropMode ? ' is-on' : ''), { type: 'button', 'aria-pressed': String(dropMode), text: dropMode ? 'Tap to drop food' : 'Food here' });
             drop.addEventListener('click', () => { dropMode = !dropMode; renderChrome(); });
-            const rand = el('button', 'stage-chip', { type: 'button', text: 'Food' });
-            rand.addEventListener('click', () => ask('stage_owner', { action: 'food', args: {} }));
-            const people = el('button', 'stage-chip', { type: 'button', text: 'Players' });
-            people.addEventListener('click', openPlayers);
-            bar.append(drop, rand, people);
+            narrowNow = isNarrow();
+            if (narrowNow && !dropMode) {
+                // A phone's video is small: the owner's tools wait behind one chip, so the bar stays a line.
+                const tools = el('button', 'stage-chip', { type: 'button', text: 'Tools', 'aria-haspopup': 'dialog' });
+                tools.addEventListener('click', openTools);
+                bar.append(tools);
+            } else if (narrowNow) {
+                bar.append(drop);
+            } else {
+                const rand = el('button', 'stage-chip', { type: 'button', text: 'Food' });
+                rand.addEventListener('click', () => ask('stage_owner', { action: 'food', args: {} }));
+                const people = el('button', 'stage-chip', { type: 'button', text: 'Players' });
+                people.addEventListener('click', openPlayers);
+                bar.append(drop, rand, people);
+            }
         }
-        if (bar.childNodes.length) chrome.append(bar);
+        if (bar.childNodes.length) { chrome.append(bar); fitBar(); }
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
+    }
+    let narrowNow = false;
+    const isNarrow = () => !!(overlayMode && layer && layer.getBoundingClientRect().width < 560);
+    /** The owner's tools on a phone: food where they tap, food at random, the players. */
+    function openTools() {
+        closeSheet();
+        sheet = el('div', 'stage-sheet', { role: 'dialog', 'aria-label': 'Tools', 'data-bot-hit': '' });
+        const head = el('div', 'stage-sheet-head');
+        head.append(el('strong', '', { text: 'Tools' }));
+        const x = el('button', 'stage-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const list = el('div', 'stage-moves');
+        const item = (label, words, fn) => {
+            const b = el('button', 'stage-move', { type: 'button' });
+            b.append(el('strong', '', { text: label }), el('span', '', { text: words }));
+            b.addEventListener('click', fn);
+            list.append(b);
+        };
+        item('Food here', 'Tap the water where it should fall', () => { dropMode = true; closeSheet(); renderChrome(); });
+        item('Food', 'A handful, anywhere', () => { closeSheet(); ask('stage_owner', { action: 'food', args: {} }); });
+        item('Players', 'Who is playing; remove or time out', () => { openPlayers(); });
+        sheet.append(head, list);
+        chrome.append(sheet);
     }
     function openPicker() {
         const game = frame && frame.game;

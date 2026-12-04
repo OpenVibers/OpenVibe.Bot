@@ -1639,3 +1639,5 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .se-pics img.is-strip, .se-pic-pick img.is-strip { object-fit: cover; object-position: left center; }
 .se-style .se-chips .se-btn { white-space: nowrap; }
 .stage-poll-chat { opacity: 0.85; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Beside the robot's own controls (stage-view.js fitBar): in the free stretch, wrapping there, not centred over them. */
+.stage-layer.is-overlay .stage-bar.is-fitted { transform: none; justify-content: center; }
