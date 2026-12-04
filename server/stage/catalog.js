@@ -44,6 +44,10 @@ const KINDS = Object.freeze({
     shape: { label: 'Shape', words: 'A box, a frame or a band of colour, to lay things out on.', props: ['fill', 'fill_to', 'opacity'] },
     rule: { label: 'Rule', words: 'Something the stage does by itself: every few minutes, at a time each day, or when a number crosses a line.', overlay: 'none', props: ['trigger', 'actions', 'note'] },
     poll: { label: 'Poll', words: 'A question viewers vote on, counted live on the stream.', props: ['question', 'choices', 'who', 'results', 'chat'] },
+    // Your own element (12-04, "a modular, moddable system"): its code is HTML (with <style> and <script>) drawn in a
+    // sealed frame (server/stage/mod.js): no network, no cookies, nothing of the page around it; it gets the live values
+    // it names and may press only the game actions its owner allows.
+    mod: { label: 'Custom', words: 'Your own HTML, CSS and script, drawn in a sealed box over the stream: it gets the live values you name and can press the game actions you allow; it reaches nothing on the network.', props: ['title', 'values', 'presses'] },
     // Live's own Elements (the Viewer Deck: buttons, channel points) over the stream. Live hands the overlay the deck and
     // does every press as the viewer (OpenVibe.Live public/js/bot-embed.js); off Live it shows nothing.
     deck: { label: 'Viewer Deck', words: 'Your OpenVibe.Live channel\'s elements (its Viewer Deck: buttons, channel points), pressed over the stream. On Live only.', props: ['title', 'layout', 'only', 'notes'] },
@@ -321,6 +325,13 @@ function cleanKindProps(kind, p) {
         const min = num(p.min, -1e9, 1e9, 0); const max = num(p.max, -1e9, 1e9, 100);
         if (max <= min) throw bad('a meter\'s max must be above its min');
         return { label: str(p.label, 'label', 40), value: binding(p.value, 'value') || '', min, max, color: COLOR.test(String(p.color || '')) ? p.color : '' };
+    }
+    if (kind === 'mod') {
+        const values = Array.isArray(p.values) ? p.values : [];
+        if (values.length > 12) throw bad('a custom element reads at most 12 live values');
+        const presses = Array.isArray(p.presses) ? p.presses : [];
+        if (presses.length > 8 || presses.some((x) => !NAME.test(String(x || '')))) throw bad('a custom element may press at most 8 of the game\'s actions, each a short name');
+        return { title: str(p.title, 'title', 80), values: [...new Set(values.map((v, i) => binding(v, `values[${i}]`)).filter(Boolean))], presses: [...new Set(presses.map(String))] };
     }
     if (kind === 'image') {
         if (!ASSET.test(String(p.asset || ''))) throw bad('an image needs an uploaded asset');

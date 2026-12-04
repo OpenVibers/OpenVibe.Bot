@@ -294,6 +294,30 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             return res.json({ pieces });
         } catch (e) { return next(e); }
     });
+    // A custom stage element's sealed frame (12-04; server/stage/mod.js): its HTML as a sandboxed document with no
+    // network, for whoever may see the stage (a member, or anyone when it is on the stream); an owner-only element for
+    // its owner, a signed-in one for the signed in.
+    const MOD_ELEMENT = /^stg_[0-9A-Za-z_-]{6,64}$/;
+    r.get('/stage/mod/:robot/:element', async (req, res, next) => {
+        try {
+            const none = () => res.status(404).type('text/plain').send('no such element');
+            if (!domain || !TAPE_ROBOT.test(String(req.params.robot || '')) || !MOD_ELEMENT.test(String(req.params.element || ''))) return none();
+            const robot = await domain.robots.get(req.params.robot).catch(() => null);
+            if (!robot) return none();
+            const e = await domain.stage.get(robot.id, req.params.element);
+            if (!e || e.kind !== 'mod' || !e.enabled) return none();
+            let role = req.viewer ? await memberRole(robot, req.viewer) : null;
+            if (!role && robot.embed_public) role = 'watcher';
+            if (!role || (e.visible === 'owner' && role !== 'owner') || (e.visible === 'signed_in' && !req.viewer)) return none();
+            const { modDocument, modCsp } = require('../stage/mod');
+            const ancestors = [...new Set(`${frameAncestors(config)} ${tapeOrigins.join(' ')}`.split(' ').filter(Boolean))].join(' ');
+            res.setHeader('Content-Security-Policy', modCsp({ origin: config.baseUrl, ancestors }));
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Referrer-Policy', 'no-referrer');
+            res.setHeader('Cache-Control', robot.embed_public && e.visible === 'everyone' ? 'public, max-age=300' : 'private, no-store');
+            return res.type('html').send(modDocument(e.code || '', { title: (e.props && e.props.title) || e.name }));
+        } catch (err) { return next(err); }
+    });
     // A game played by pretend viewers, played back in the stage's renderer (the Stage page's Try it hands it the
     // recording). A shell: it shows nothing until it is given one, and holds no robot's data.
     r.get('/stage/replay', (req, res) => {

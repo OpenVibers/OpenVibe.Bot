@@ -1359,6 +1359,11 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
 .stage-meter-track { display: block; height: 0.5em; border-radius: 999px; background: rgba(255, 255, 255, 0.22); overflow: hidden; }
 .stage-meter-fill { display: block; height: 100%; width: 0; background: var(--stage-color, #6fd3ff); border-radius: inherit; transition: width 0.3s ease; }
 .stage-image img { width: 100%; height: 100%; display: block; }
+/* A custom element's sealed frame (server/stage/mod.js): see-through over the video. Chrome paints a frame white when its
+   colour scheme and its document's differ, so both say light (the document sets it too). */
+.stage-mod { padding: 0; }
+.stage-mod-frame { width: 100%; height: 100%; display: block; border: 0; background: transparent; color-scheme: light; }
+.stage-mod.is-passive .stage-mod-frame { pointer-events: none; }
 .stage-button { overflow: visible; }
 .stage-chrome { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
 .stage-bar { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }

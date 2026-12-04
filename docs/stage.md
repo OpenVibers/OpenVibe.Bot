@@ -514,7 +514,7 @@ on a robot. A shared game is a listing of `bot.stage-game@1`:
 ## Other stage elements
 
 Beside the game, a stage holds `text`, `stat`, `meter`, `image`, `button`, `leaderboard`, `timer`, `goal`, `ticker`,
-`shape`, `poll`, `deck` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
+`shape`, `poll`, `deck`, `mod` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
 values in braces: `{game.hud.<name>}`, `{game.you.<name>}` (each viewer's own), `{game.players}`,
 `{robot.battery.percent}`, `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
 rule runs your tools on a timer, daily, or when a value crosses a line.
@@ -526,6 +526,25 @@ channel points.
 - It shows on Live only. On a small video it becomes one sideways row.
 
 The whole list is on https://openvibe.bot/docs/stage.
+
+## Your own element (kind `mod`)
+
+When no kind draws what you want, write it: a `mod` element's `code` is HTML with its own `<style>` and `<script>`
+(up to 40,000 characters), drawn in a sealed box over the stream.
+- **Props:** `{ title, values: [up to 12 bindings], presses: [up to 8 game actions] }`.
+- **In the script:** `stage.on(fn)` calls `fn(values)` now and whenever one changes (`values['game.hud.food']`);
+  `stage.values` holds the latest; `stage.press('feed', { … })` presses one of `presses` as the viewer, like a button.
+  A `stagevalues` event on `window` carries the same values.
+- **Sealed:** it runs in a sandboxed frame with no network (`fetch`, sockets and forms are refused), no cookies and no
+  reach into the page around it. Pictures: `data:` URIs or the stage's own uploads (`/stage-assets/<id>.png`).
+- **Taps:** with no `presses`, taps pass through it to the video; with some, it takes the taps on its box.
+- New code is a new revision: viewers load it at once, and the last 20 versions are kept, as a game's are.
+
+```json
+{ "kind": "mod", "name": "Food gauge", "props": { "title": "Food gauge", "values": ["game.hud.food"], "presses": ["feed"] },
+  "place": { "overlay": { "x": 0.3, "y": 0.03, "w": 0.4, "h": 0.14 } },
+  "code": "<style>b{font:800 28px system-ui;color:#fff}</style><b id=n></b><button onclick=\"stage.press('feed')\">Feed</button><script>stage.on(function(v){n.textContent=v['game.hud.food']+' food'})</script>" }
+```
 
 ## API
 

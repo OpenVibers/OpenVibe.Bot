@@ -55,7 +55,23 @@
     }
 
     // ── The list ─────────────────────────────────────────────────────────────────────────────────────────────────
-    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', rule: 'Rule', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll', deck: 'Viewer Deck' };
+    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', rule: 'Rule', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll', deck: 'Viewer Deck', mod: 'Custom' };
+    // A custom element's first code (server/stage/mod.js): a live value drawn with its own look, ready to change.
+    const MOD_STARTER = `<style>
+  .box { display: flex; align-items: center; justify-content: center; height: 100%; gap: 8px;
+         font: 800 28px system-ui, sans-serif; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.5); }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #4ade80; animation: beat 1.2s infinite; }
+  @keyframes beat { 50% { transform: scale(1.4); opacity: .6; } }
+</style>
+<div class="box"><span class="dot"></span><span id="food">…</span></div>
+<script>
+  // stage.on(fn): fn(values) now and whenever a value you named changes.
+  stage.on(function (v) {
+    var food = v['game.hud.food'];
+    document.getElementById('food').textContent = (food == null ? '–' : food) + ' food';
+  });
+  // stage.press('feed') presses a game action, when you allow it below.
+</script>`;
     const TIMER_WORDS = { countdown: 'Countdown', stopwatch: 'Stopwatch', clock: 'Clock' };
     function summary(e) {
         const p = e.props || {};
@@ -73,6 +89,7 @@
         if (e.kind === 'goal') return `${p.label || p.value} · to ${p.target}${p.unit ? ` ${p.unit}` : ''}`;
         if (e.kind === 'ticker') return p.text;
         if (e.kind === 'shape') return p.fill_to ? `${p.fill} to ${p.fill_to}` : p.fill;
+        if (e.kind === 'mod') return `${p.title || 'Your own code'}${(p.values || []).length ? ` · ${(p.values || []).join(', ')}` : ''}`;
         if (e.kind === 'poll') return `${p.question} · ${(p.choices || []).length} answers`;
         if (e.kind === 'deck') return `${p.title || 'Your Live elements'} · ${p.only && p.only.length ? `${p.only.length} of them` : 'all of them'}`;
         if (e.kind === 'rule') return ruleWords(p);
@@ -128,6 +145,7 @@
         deck: { name: 'Viewer Deck', props: { title: '', layout: 'row', only: [], notes: false }, place: { overlay: { x: 0.02, y: 0.62, w: 0.46, h: 0.2 } } },
         ticker: { name: 'Ticker', props: { text: '{game.hud.shrimp} shrimp in the tank · tap the water to swim · {game.hud.food} pellets left', speed: 1 }, place: { overlay: { x: 0, y: 0.9, w: 1, h: 0.08 } } },
         shape: { name: 'Band', props: { fill: '#000000', fill_to: '', opacity: 0.4 }, place: { overlay: { x: 0, y: 0.86, w: 1, h: 0.14, z: 0 } } },
+        mod: { name: 'Custom', props: { title: 'Food, my way', values: ['game.hud.food'], presses: [] }, place: { overlay: { x: 0.35, y: 0.04, w: 0.3, h: 0.14 } } },
         rule: { name: 'Feeding time', props: { trigger: { type: 'every', minutes: 30 }, actions: [{ do: 'tool', name: 'food', args: {} }], note: '' }, place: {} },
         poll: { name: 'Poll', props: { question: 'What should the shrimp eat next?', choices: ['Pellets', 'Algae wafer', 'Blanched spinach'], who: 'everyone', results: 'live' }, place: { overlay: { x: 0.62, y: 0.3, w: 0.35, h: 0.42 } } },
     };
@@ -162,10 +180,11 @@
             text: 'Words with live values', stat: 'One live number, big', meter: 'A bar from a live value', goal: 'Progress to a target',
             timer: 'Countdown, stopwatch, clock', ticker: 'Words that scroll across', leaderboard: 'A game\'s ranking',
             poll: 'Viewers vote, live', button: 'A tool or a move to press', image: 'A picture you uploaded', shape: 'A band or box of colour',
+            mod: 'Your own HTML, CSS and script, sealed',
             rule: 'Every few minutes, or when…', deck: 'Your Live elements, pressed over the stream',
         };
         const GROUPS = [['Show', ['text', 'stat', 'goal', 'meter', 'timer', 'ticker', 'leaderboard']], ['Let viewers act', ['poll', 'button', 'deck']],
-            ['Decorate', ['image', 'shape']], ['By itself', ['rule']]];
+            ['Decorate', ['image', 'shape']], ['Make your own', ['mod']], ['By itself', ['rule']]];
         for (const [title, kinds] of GROUPS) {
             const have = kinds.filter((kind) => state.catalog.some((c) => c.kind === kind));
             if (!have.length) continue;
@@ -271,6 +290,7 @@
     function openSheet(e, tab = null, isNew = false) {
         closeSheet();
         const draft = JSON.parse(JSON.stringify({ name: e.name, props: e.props || {}, place: e.place || {}, visible: e.visible || 'everyone', enabled: e.enabled !== false }));
+        if (e.kind === 'mod') draft.code = e.code || (isNew ? MOD_STARTER : '');
         sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `${isNew ? 'Add' : 'Edit'} ${KIND_WORDS[e.kind] || e.kind}` });
         const card = el('div', 'se-sheet-card');
         const head = el('div', 'se-sheet-head');
@@ -334,6 +354,7 @@
             bodyBox.append(field('From chat', word, 'Typed in your channel\'s chat, it presses this button: an owner tool for you and your Mods, a move for anyone.'));
         }
         kindForm(e.kind, p, bodyBox);
+        if (e.kind === 'mod') modForm(draft, p, bodyBox);
         if (e.kind === 'rule') ruleForm(e, p, bodyBox, isNew);
         else {
             bodyBox.append(field('Who sees it', chips([['everyone', 'Everyone'], ['signed_in', 'Signed in'], ['owner', 'You and your Mods']], draft.visible, (v) => { draft.visible = v; }, 'Who sees it')));
@@ -536,6 +557,25 @@
         }
         return f;
     };
+    /** A custom element: what it is called, its code, the live values it is sent and the game actions it may press. */
+    function modForm(draft, p, bodyBox) {
+        const title = textInput(p.title, { maxlength: '80' }); title.addEventListener('input', () => { p.title = title.value; });
+        const code = el('textarea', 'se-input se-code', { rows: '14', spellcheck: 'false', autocapitalize: 'off', maxlength: '40000', 'aria-label': 'Its code' });
+        code.value = draft.code || '';
+        code.addEventListener('input', () => { draft.code = code.value; });
+        const list = (v) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+        const values = textInput((p.values || []).join(', '), { placeholder: 'game.hud.food, game.players', spellcheck: 'false', autocapitalize: 'off' });
+        values.addEventListener('input', () => { p.values = list(values.value).slice(0, 12); });
+        const presses = textInput((p.presses || []).join(', '), { placeholder: 'feed, jump', spellcheck: 'false', autocapitalize: 'off' });
+        presses.addEventListener('input', () => { p.presses = list(presses.value).slice(0, 8); });
+        bodyBox.append(
+            field('What it shows', title, 'For screen readers, and your list.'),
+            field('Its code', code, 'HTML with <style> and <script>, drawn in a sealed box: no network, nothing of the page around it. In the script, stage.on(fn) gets the values below; stage.press(name) presses an action you allow.'),
+            field('Live values it gets', values, 'Up to 12, as in a text: game.hud.food, game.players, poll.<id>.total, robot.battery.percent.'),
+            field('Game actions it may press', presses, 'Up to 8 of your game\'s moves. None: taps pass through it to the video.'),
+            el('p', 'se-hint', { text: 'Your agent can write one too: ask it for "a custom element that shows the food as a fish tank gauge".' }),
+        );
+    }
     function kindForm(kind, p, bodyBox) {
         const text = (label, key, max, hint) => { const i = textInput(p[key], { maxlength: String(max) }); i.addEventListener('input', () => { p[key] = i.value; }); bodyBox.append(field(label, i, hint)); return i; };
         if (kind === 'leaderboard') {

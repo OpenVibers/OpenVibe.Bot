@@ -47,7 +47,10 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'results: live|after } that viewers vote on over the stream, its count bound as {poll.<element id>.total} and {poll.<element id>.leader}. '
     + 'A rule is never drawn: { trigger: { type: every, minutes } | { type: daily, at: "HH:MM", tz } | { type: when, value: a binding, op, than, '
     + 'cooldown_s }, actions: up to 4 of { do: tool, name, args } (a game owner tool) | { do: poll, element, op: close|open|reset } | { do: show|hide, '
-    + 'element } }; it runs as the owner while the stage is open. A game keeps the code each change replaced (the last 20): '
+    + 'element } }; it runs as the owner while the stage is open. A mod (Custom) is your own HTML with <style> and <script> (code, up to 40,000 '
+    + 'characters) drawn in a sealed frame with no network: props { title, values: up to 12 bindings it is sent, presses: up to 8 game actions it may '
+    + 'press }; in it, stage.on(fn) calls fn(values) now and on every change, stage.values holds them, stage.press(name, args) presses an allowed '
+    + 'action; pictures as data: URIs or the stage\'s own /stage-assets/ files. A game keeps the code each change replaced (the last 20): '
     + 'GET /api/v1/robots/:id/stage/elements/:eid/versions, …/versions/:rev, POST …/versions/:rev/restore. '
     + 'A game\'s sounds: props.sounds { [event type]: { asset: an uploaded sound\'s id (MP3, OGG, WAV), ext, volume 0-1 } } for the moments its '
     + 'meta.events names. '
@@ -97,11 +100,11 @@ const TOOLS = [
         robot: ROBOT, element: ELEMENT,
         kind: { type: 'string', pattern: `^(${Object.keys(KINDS).join('|')})$`, description: `A new element's kind: ${Object.keys(KINDS).join(', ')}.` },
         name: { type: 'string', minLength: 1, maxLength: 60, description: 'A short name.' },
-        props: { type: 'object', description: 'What it shows or does; per kind: game { template, settings: { max_players, tap_ms, guests }, styles }, text { text, size, color, align, background }, stat { label, value, unit }, meter { label, value, min, max }, image { asset, alt, fit }, button { label, action, name, args, who }.' },
+        props: { type: 'object', description: 'What it shows or does; per kind: game { template, settings: { max_players, tap_ms, guests }, styles }, text { text, size, color, align, background }, stat { label, value, unit }, meter { label, value, min, max }, image { asset, alt, fit }, button { label, action, name, args, who }, mod { title, values, presses } (its HTML is code).' },
         place: { type: 'object', description: 'Where: { overlay: { x, y, w, h, z }, panel: { order, show }, on_stream } (shares of the video).' },
         visible: { type: 'string', pattern: '^(everyone|signed_in|owner)$', description: 'Who sees it.' },
         enabled: { type: 'boolean', description: 'Off hides it without removing it.' },
-        code: { type: 'string', maxLength: MAX_CODE, description: 'A game\'s own code (else its template\'s).' },
+        code: { type: 'string', maxLength: MAX_CODE, description: 'A game\'s own code (else its template\'s), or a mod\'s HTML (with <style> and <script>; stage.on, stage.values, stage.press).' },
     }, { required: ['robot'], annotations: WRITE }),
     tool('stage_element_remove', 'Remove a stage element', 'Take an element off a robot\'s stage (a game\'s kept progress goes with it).', { robot: ROBOT, element: ELEMENT }, { required: ['robot', 'element'], annotations: { ...WRITE, destructiveHint: true, idempotentHint: true } }),
     tool('stage_asset_add', 'Add a picture or sound', 'Put a picture (PNG, WebP or GIF, up to 4096 px a side and 1 MB) or a sound (MP3, OGG or WAV, up to 512 KB) on a robot\'s stage, from a public HTTPS link or as base64. Answers the asset: use its id in an image element, a game\'s styles (a sprite sheet) or its sounds.', {
