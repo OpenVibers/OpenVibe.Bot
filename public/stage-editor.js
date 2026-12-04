@@ -61,19 +61,16 @@
         list.textContent = '';
         if (!state.elements.length) list.append(el('p', 'se-empty', { text: 'Nothing yet. Add a game or a live count below.' }));
         for (const e of state.elements) {
+            // The row is the element: tap it to edit (Remove is in its sheet); its switch puts it on or off the stage.
             const row = el('div', 'se-item' + (e.enabled ? '' : ' is-off'));
+            const open = el('button', 'se-item-open', { type: 'button', 'aria-label': `Edit ${e.name}` });
             const badge = el('span', `se-kind se-kind-${e.kind}`, { text: KIND_WORDS[e.kind] || e.kind });
-            const words = el('div', 'se-item-words');
+            const words = el('span', 'se-item-words');
             words.append(el('strong', '', { text: e.name }), el('span', 'se-item-sub', { text: summary(e) }));
+            open.append(badge, words, el('span', 'se-item-go', { 'aria-hidden': 'true', text: '›' }));
+            open.addEventListener('click', () => openSheet(e));
             const sw = toggle(e.enabled, `${e.name}: on your stage`, async (on) => { await save(e, { enabled: on }); });
-            const edit = el('button', 'se-btn', { type: 'button', text: 'Edit' });
-            edit.addEventListener('click', () => openSheet(e));
-            const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove ${e.name}` });
-            rm.addEventListener('click', async () => {
-                if (!rm.dataset.sure) { rm.dataset.sure = '1'; rm.textContent = e.kind === 'game' ? 'Remove it and its players\' progress?' : 'Sure?'; return; }
-                try { await call('DELETE', `/elements/${e.id}`); await load(); reloadPreview(); } catch (err) { flash(err.message); }
-            });
-            row.append(badge, words, sw, edit, rm);
+            row.append(open, sw);
             list.append(row);
         }
         renderAdd();
@@ -116,7 +113,16 @@
         const box = $('[data-se-add]');
         box.textContent = '';
         const hasGame = state.elements.some((e) => e.kind === 'game');
-        const chip = (label, words, fn) => { const b = el('button', 'se-add-chip', { type: 'button' }); b.append(el('strong', '', { text: label }), el('span', '', { text: words })); b.addEventListener('click', fn); box.append(b); };
+        let group = box;
+        const section = (title) => {
+            const sec = el('div', 'se-add-group');
+            sec.append(el('h3', 'se-add-title', { text: title }));
+            group = el('div', 'se-add-grid');
+            sec.append(group);
+            box.append(sec);
+        };
+        const chip = (label, words, fn) => { const b = el('button', 'se-add-chip', { type: 'button', title: words }); b.append(el('strong', '', { text: label }), el('span', '', { text: words })); b.addEventListener('click', fn); group.append(b); };
+        if (!hasGame) section('A game');
         if (!hasGame) {
             for (const t of state.templates) chip(t.name, t.words, async () => { try { await call('POST', '/elements', { kind: 'game', name: t.name, props: { template: t.id } }); await load(); reloadPreview(); flash(`${t.name} is on your stage.`); } catch (err) { flash(err.message); } });
             chip('Your own game', 'Start from Shrimp Quest\'s code and make it yours.', async () => {
@@ -128,16 +134,28 @@
                 } catch (err) { flash(err.message); }
             });
         }
-        chip('From another robot', 'Copy a stage you made on another robot: its game, elements, rules, pictures and sounds.', openCopy);
-        for (const kind of ADD_ORDER) {
-            const k = state.catalog.find((c) => c.kind === kind);
-            if (!k) continue;
-            chip(KIND_WORDS[kind], k.words, () => {
-                const fresh = JSON.parse(JSON.stringify(DEFAULTS[kind]));
-                if (kind === 'timer') fresh.props.to = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3).toISOString();
-                openSheet({ kind, ...fresh, visible: 'everyone', enabled: true }, null, true);
-            });
+        const SHORT = {
+            text: 'Words with live values', stat: 'One live number, big', meter: 'A bar from a live value', goal: 'Progress to a target',
+            timer: 'Countdown, stopwatch, clock', ticker: 'Words that scroll across', leaderboard: 'A game\'s ranking',
+            poll: 'Viewers vote, live', button: 'A tool or a move to press', image: 'A picture you uploaded', shape: 'A band or box of colour',
+            rule: 'Every few minutes, or when…',
+        };
+        const GROUPS = [['Show', ['text', 'stat', 'goal', 'meter', 'timer', 'ticker', 'leaderboard']], ['Let viewers act', ['poll', 'button']],
+            ['Decorate', ['image', 'shape']], ['By itself', ['rule']]];
+        for (const [title, kinds] of GROUPS) {
+            const have = kinds.filter((kind) => state.catalog.some((c) => c.kind === kind));
+            if (!have.length) continue;
+            section(title);
+            for (const kind of have) {
+                chip(KIND_WORDS[kind], SHORT[kind] || state.catalog.find((c) => c.kind === kind).words, () => {
+                    const fresh = JSON.parse(JSON.stringify(DEFAULTS[kind]));
+                    if (kind === 'timer') fresh.props.to = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3).toISOString();
+                    openSheet({ kind, ...fresh, visible: 'everyone', enabled: true }, null, true);
+                });
+            }
         }
+        section('Copy');
+        chip('From another robot', 'A stage you made elsewhere', openCopy);
     }
 
     // ── Pictures and sounds ──────────────────────────────────────────────────────────────────────────────────────
@@ -305,6 +323,7 @@
                 closeSheet(); await load(); flash(isNew ? 'Added. It is live on your stage.' : 'Saved.');
             } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
         });
+        if (!isNew) actions.append(removeButton(e));
         actions.append(go);
         card.append(head, bodyBox, err, actions);
         show(card);
@@ -347,6 +366,15 @@
             } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
         });
         actions.append(go);
+    }
+    /** Remove, in an element's sheet: asks once more (a game takes its players' progress with it). */
+    function removeButton(e) {
+        const rm = el('button', 'se-btn is-quiet se-remove', { type: 'button', text: 'Remove', 'aria-label': `Remove ${e.name}` });
+        rm.addEventListener('click', async () => {
+            if (!rm.dataset.sure) { rm.dataset.sure = '1'; rm.textContent = e.kind === 'game' ? 'Remove it and its players\' progress?' : 'Remove it?'; return; }
+            try { await call('DELETE', `/elements/${e.id}`); closeSheet(); await load(); reloadPreview(); flash(`${e.name} is off your stage.`); } catch (err) { flash(err.message); }
+        });
+        return rm;
     }
     function show(card) {
         sheet.append(card);
@@ -857,12 +885,12 @@
         const go = el('button', 'se-btn is-primary', { type: 'button', text: 'Save' });
         go.addEventListener('click', async () => {
             go.disabled = true; err.hidden = true;
-            const body = { name: draft.name, props: p, visible: draft.visible };
+            const body = { name: draft.name, props: p, visible: draft.visible, place: draft.place };
             const changedCode = !!code.value.trim() && code.value !== base;
             if (changedCode) body.code = code.value;
             try { await call('PATCH', `/elements/${e.id}`, body); closeSheet(); await load(); reloadPreview(); flash(changedCode ? 'Saved: the new code is running.' : 'Saved.'); } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
         });
-        actions.append(go);
+        actions.append(removeButton(e), go);
         card.append(head, bodyBox, err, actions);
         show(card);
     }
