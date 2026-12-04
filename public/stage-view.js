@@ -40,6 +40,8 @@
     let box = { x: 0, y: 0, w: 0, h: 0 };   // the video's rectangle inside the layer, in CSS px
     let dpr = 1;
     const sprites = new Map();   // id → { from, to, at, s }
+    let leftHere = false;   // this page pressed Leave: a character left behind does not count as playing
+    const hasMine = () => sprites.has(frame.you) || [...sprites.values()].some((r) => r.s && r.s.player === frame.you);
     let dots = [];
     const shapeRecs = new Map(); // a shape with an id → { from, to, at, s } (eased like a sprite)
     let shapes = [];             // this view's shapes, in order
@@ -134,7 +136,7 @@
         placeElements();
         if (elsBox) for (const d of elsBox.querySelectorAll('.stage-deck')) d.classList.toggle('is-compact', box.w > 0 && box.w < 560);
         if (frame && frame.game && isNarrow() !== narrowNow) renderChrome();   // turned: the phone's way or the computer's
-        else fitBar();
+        else placeChrome();
         draw();
     }
 
@@ -234,7 +236,9 @@
         boards = v.boards || {};
         if (m.you !== undefined || m.view) { const was = JSON.stringify(you); you = m.you || null; if (JSON.stringify(you) !== was) renderYou(); }
         lastViewAt = t;
-        if (frame && frame.you && !playing && sprites.has(frame.you)) { playing = true; renderChrome(); }
+        // A character of yours is in the game (this page reloaded, or came back to a dropped connection): you are
+        // playing, and your next move puts you back in (Bot joins you again). Not after you pressed Leave here.
+        if (frame && frame.you && !playing && !leftHere && hasMine()) { playing = true; renderChrome(); }
         if (motion() !== 'off') for (const e of v.events || []) effect(e);
         for (const e of v.events || []) sound(e.type);
         paintBindings();
@@ -243,9 +247,13 @@
     function applyResult(m) {
         const was = pending.get(m.id);
         pending.delete(m.id);
-        if (!m.ok) { if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return; }
-        if (was === 'join') { playing = true; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
-        if (was === 'leave') { playing = false; renderChrome(); }
+        if (!m.ok) {
+            // Not in the game after all: show the picker, as a tap does before you join.
+            if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
+            if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return;
+        }
+        if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
+        if (was === 'leave') { playing = false; leftHere = true; renderChrome(); }
         if (was === 'move') toast('Done');
         if (was === 'vote') toast('Voted');
     }
@@ -395,7 +403,7 @@
             // A shrimp is about 7 % of the video's height at size 1, and never under 24 px (a phone's small video).
             const L = Math.max(24, 0.07 * box.h) * p.size;
             const mine = frame.you && (s.player === frame.you || s.id === frame.you);
-            if (mine) {
+            if (mine && s.ring !== false) {
                 g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 2;
                 g.beginPath(); g.ellipse(X(p.x), Y(p.y) + L * 0.18, L * 0.55, L * 0.16, 0, 0, Math.PI * 2); g.stroke();
             }
@@ -874,6 +882,33 @@
      * look pad, their buttons). The bar sits in the widest free stretch beside them, at its own height; on a phone it
      * wrapped into a second row under the joystick. Measured, so any arrangement the owner made is kept clear.
      */
+    /** Where the owner put the game's buttons (frame.game.controls): top, bottom, or a point each for the bar and your card. */
+    const controls = () => (frame && frame.game && frame.game.controls) || { bar: 'top' };
+    function placeChrome() {
+        if (!chrome || !layer) return;
+        const c = controls();
+        layer.classList.toggle('bar-bottom', c.bar === 'bottom');
+        const bar = chrome.querySelector('.stage-bar');
+        if (bar && c.bar && typeof c.bar === 'object') placeAt(bar, c.bar);
+        else if (bar) { bar.classList.remove('is-placed'); Object.assign(bar.style, { top: '', bottom: '', right: '', transform: '' }); fitBar(); }
+        for (const mine of chrome.querySelectorAll('.stage-you, .stage-me')) {
+            if (c.you) placeAt(mine, c.you);
+            else { mine.classList.remove('is-placed'); Object.assign(mine.style, { left: '', top: '', right: '', bottom: '', transform: '' }); }
+        }
+    }
+    /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
+    function placeAt(node, pt) {
+        node.classList.add('is-placed');
+        const L = layer.getBoundingClientRect();
+        if (!L.width || !L.height) return;
+        Object.assign(node.style, { left: '0px', top: '0px', right: 'auto', bottom: 'auto', transform: 'none', width: '', maxWidth: '' });
+        const r = node.getBoundingClientRect();
+        // Over a stream the bottom strip is the player's bar (Live keeps it above this layer): stop short of it.
+        const floor = overlayMode ? L.height * 0.86 : L.height;
+        const left = Math.max(6, Math.min(L.width - r.width - 6, pt.x * L.width - r.width / 2));
+        const top = Math.max(6, Math.min(floor - r.height - 6, pt.y * L.height - r.height / 2));
+        Object.assign(node.style, { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
+    }
     function fitBar() {
         if (!overlayMode || !chrome || !layer) return;
         const bar = chrome.querySelector('.stage-bar');
@@ -952,8 +987,9 @@
         narrowNow = isNarrow();
         if (layer) layer.classList.toggle('is-narrow', narrowNow);
         if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
-        if (bar.childNodes.length) { chrome.append(bar); fitBar(); }
+        if (bar.childNodes.length) chrome.append(bar);
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
+        placeChrome();
         renderPad();
     }
     let narrowNow = false;
@@ -1118,6 +1154,7 @@
             const labels = game.you_labels || {};
             const k = Object.keys(labels).find((x) => you && you.hud && you.hud[x] !== undefined);
             me.textContent = k ? `You · ${labels[k]} ${you.hud[k]}` : 'You';
+            if (controls().you) placeAt(me, controls().you);
             if (sheet && sheet.dataset.you) openYou();
             return;
         }
@@ -1135,6 +1172,7 @@
             b.addEventListener('click', openMoves);
             card.append(b);
         }
+        if (controls().you) placeAt(card, controls().you);
         if (sheet && sheet.dataset.moves) openMoves();
     }
     /** Your shrimp on a phone: your numbers, the game's moves for you, sound, and Leave. */

@@ -25,7 +25,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions, chatSlug, cleanArt, cleanTools, cleanEffects, cleanInput, KEYS } = require('./catalog');
+const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions, chatSlug, cleanArt, cleanTools, cleanEffects, cleanInput, cleanControls, KEYS } = require('./catalog');
 const { present } = require('./store');
 const { createStagePolls } = require('./polls');
 const { createStageRules } = require('./rules');
@@ -163,7 +163,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         }
         g = {
             robotId, element: el, settings: cleanSettings(el.props && el.props.settings), meta: null, options: {}, players0: {}, loaded: false, loading: null,
-            timer: null, busy: false, calls: [], taps: new Map(), keyAt: new Map(), players: new Map(), failures: 0, error: null, lastView: null,
+            timer: null, busy: false, calls: [], taps: new Map(), keyAt: new Map(), players: new Map(), came: new Map(), failures: 0, error: null, lastView: null,
             viewText: '', viewSeq: 0, lastStep: 0, lastSnapshot: now(), lastSaves: now(), savedText: new Map(), idleSince: 0,
         };
         games.set(robotId, g);
@@ -297,6 +297,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             ...(viewer.playerId && g.players0 && g.players0[viewer.playerId] ? { you: g.players0[viewer.playerId] } : {}),
             join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
             picker: (g.meta && g.meta.picker) || 'sprite',
+            controls: cleanControls((g.element.props && g.element.props.controls) || (g.meta && g.meta.controls) || {}),
             // The game's own: its characters' drawn art, what its events look like, how viewers play, and (for the
             // owner and Mods) its tools.
             art: (g.meta && g.meta.art) || {}, effects: (g.meta && g.meta.effects) || {}, input: (g.meta && g.meta.input) || cleanInput({}),
@@ -335,13 +336,23 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (!g.players.has(viewer.playerId) && g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
             g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
             const style = typeof (msg.input && msg.input.style) === 'string' ? msg.input.style.slice(0, 32) : '';
+            g.came.set(viewer.playerId, style);
+            if (g.came.size > 5000) g.came.delete(g.came.keys().next().value);
             const queue = (save) => g.calls.push({ call: { ref, fn: 'join', player, args: { style }, save }, reply });
             if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(queue, () => queue(null));
             else queue(null);
             return { ok: true, pending: true };
         }
-        if (!g.players.has(viewer.playerId)) return { ok: false, error: 'Join first.' };
-        if (type === 'leave') { g.players.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
+        // Back after a dropped connection (another tab, a phone asleep, a new network) or after Bot restarted: the game
+        // still has their character, so their first move puts them back in, as the character they had, and is played.
+        const back = !g.players.has(viewer.playerId);
+        if (back) {
+            if (type === 'leave') return { ok: true };
+            if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId)) return { ok: false, error: 'Join first.' };
+            if (g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
+        }
+        const push = (c) => (back ? rejoin(g, viewer, player, c) : g.calls.push(c));
+        if (type === 'leave') { g.players.delete(viewer.playerId); g.came.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
         if (type === 'key') {
             const raw = msg.input && typeof msg.input === 'object' ? msg.input : {};
             const key = String(raw.key || '');
@@ -353,7 +364,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                 g.keyAt.set(k, at);
                 if (g.keyAt.size > 5000) g.keyAt.delete(g.keyAt.keys().next().value);
             }
-            g.calls.push({ call: { ref, fn: 'input', player, input: { type: 'key', key, down } }, reply });
+            push({ call: { ref, fn: 'input', player, input: { type: 'key', key, down } }, reply });
             return { ok: true, pending: true };
         }
         const t = now();
@@ -366,8 +377,23 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         if (Number.isFinite(Number(raw.x))) clean.x = Math.min(1, Math.max(0, Number(raw.x)));
         if (Number.isFinite(Number(raw.y))) clean.y = Math.min(1, Math.max(0, Number(raw.y)));
         if (raw.args && typeof raw.args === 'object' && JSON.stringify(raw.args).length <= 500) clean.args = JSON.parse(JSON.stringify(raw.args));
-        g.calls.push({ call: { ref, fn: 'input', player, input: clean }, reply });
+        push({ call: { ref, fn: 'input', player, input: clean }, reply });
         return { ok: true, pending: true };
+    }
+    /** A character of theirs is in the game's last view (by its id or its player). */
+    function hasCharacter(g, playerId) {
+        const sprites = (g.lastView && g.lastView.sprites) || [];
+        return sprites.some((s) => s.player === playerId || s.id === playerId);
+    }
+    /** Join again (their kept progress, the character they picked last), then play the move that brought them back. */
+    function rejoin(g, viewer, player, next) {
+        g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
+        const go = (save) => {
+            g.calls.push({ call: { ref: `${++seq}`, fn: 'join', player, args: { style: g.came.get(viewer.playerId) || '' }, save } });
+            g.calls.push(next);
+        };
+        if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(go, () => go(null));
+        else go(null);
     }
 
     /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). */
@@ -386,8 +412,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                 .then(() => changed(g.robotId)).then(() => reply && reply({ ok: true }), (e) => reply && reply({ ok: false, error: e.message }));
             return { ok: true, pending: true };
         }
-        if (action === 'remove' && typeof args.player === 'string') g.players.delete(args.player);
-        if (action === 'reset') g.players.clear();
+        if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); }
+        if (action === 'reset') { g.players.clear(); g.came.clear(); }
         g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
         if (!g.timer && !g.error) start(g);
         return { ok: true, pending: true };
@@ -650,6 +676,8 @@ function metaOf(meta, fallbackName) {
         tools: Array.isArray(m.tools) ? cleanTools(m.tools) : (m.events && typeof m.events === 'object' && m.events.food ? cleanTools(LEGACY_TOOLS) : []),
         effects: cleanEffects(m.effects),
         input: cleanInput(m.input),
+        // Where its buttons sit unless the owner says otherwise (the game element's props.controls).
+        ...(m.controls ? { controls: cleanControls(m.controls) } : {}),
     };
 }
 // A game written before meta.tools (a copy of Shrimp Quest's code) that drops food keeps the food tools it had.
