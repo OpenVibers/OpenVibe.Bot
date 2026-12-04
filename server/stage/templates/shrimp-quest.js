@@ -28,6 +28,18 @@ const META = {
   tap: 'Tap to swim there',
   actions: 'Upgrades',
   events: { eat: 'A shrimp eats a pellet', food: 'Food drops in', upgrade: 'A shrimp gets an upgrade' },
+  // What each event looks like on every screen, and the owner's tools (the stage kit: any game declares its own).
+  effects: {
+    eat: [{ fx: 'bubbles', count: 5 }, { fx: 'word', text: '+1' }],
+    food: { fx: 'ring', color: '#ffdca0' },
+    upgrade: [{ fx: 'ring', color: '#a0dcff' }, { fx: 'word' }],
+  },
+  tools: [
+    { name: 'food', label: 'Food here', words: 'Tap the water where it should fall', tap: true },
+    { name: 'food', label: 'Food', words: 'A handful, anywhere' },
+    { name: 'shuffle', label: 'Stir the tank', words: 'Every shrimp swims somewhere new' },
+    { name: 'clear_food', label: 'Clear food', words: 'Every pellet goes', confirm: 'Clear every pellet?' },
+  ],
   you: { size: 'Size', pellets: 'Pellets', eaten: 'Eaten' },
   options: [
     { key: 'characters', type: 'list', styles: true, label: 'Shrimp to pick from', group: 'Shrimp', min_items: 1, max_items: 8,

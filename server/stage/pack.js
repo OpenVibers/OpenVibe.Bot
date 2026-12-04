@@ -7,16 +7,23 @@
  * format, so a stage made once can be shared, copied to another account, or remixed.
  *
  *   pack.json  { "format": "ov-stage-pack@1", "name": "…", "by": "…", "template": "shrimp-quest",
+ *                "game": "game.js",                       (its own code: the whole game, else the template's)
+ *                "options": { "speed": 0.3, … },            (the game's options, as the owner would set them)
  *                "characters": [{ "key", "label", "color", "sheet": "sheets/mecha.webp", "frame_w", "frame_h",
- *                                 "faces": "left" | "right", "anims": { "idle": { "row", "frames", "fps" }, … } }],
+ *                                 "faces": "left" | "right", "anims": { "idle": { "row", "frames", "fps" }, … },
+ *                                 or drawn: "body": "parts", "parts": [ … ], "look", "accent", "shape", "glyph" … }],
  *                "sounds": { "eat": { "file": "sounds/plop.wav", "volume": 0.6 } },
  *                "pictures": [{ "file": "art/sign.png", "name": "Sign" }] }
+ *
+ * The stage kit (12-03): a pack with game.js is a whole game anyone can share: code, art, sounds and settings.
  *
  * A small zip reader and writer (stored and deflate; no zip64), with limits: 64 files, 24 MB in all, 4 MB a file, no
  * path that climbs out. No dependency.
  */
 const zlib = require('zlib');
 const { BotError } = require('../util');
+const { cleanCharacter } = require('./catalog');
+const { MAX_CODE } = require('./store');
 
 const FORMAT = 'ov-stage-pack@1';
 const LIMITS = Object.freeze({ files: 64, total: 24 * 1024 * 1024, file: 4 * 1024 * 1024, zip: 16 * 1024 * 1024 });
@@ -125,7 +132,11 @@ function parsePack(files) {
             if (!KEY.test(a)) continue;
             anims[a] = { row: Math.round(num(v && v.row, 0, 63, 0)), frames: Math.round(num(v && v.frames, 1, 64, 1)), fps: num(v && v.fps, 0, 60, 8) };
         }
+        // Drawn (no sheet, or under one): its body, look, colours, markings, parts.
+        let drawn = {};
+        try { const d = cleanCharacter(c, { art: true }); delete d.color; delete d.faces; delete d.label; drawn = d; } catch { drawn = {}; }
         return {
+            drawn,
             key, label: str(c.label, 24) || key, color: COLOR.test(String(c.color || '')) ? c.color : '',
             sheet: c.sheet ? fileOf(c.sheet, `character ${key}`) : null,
             frame_w: Math.round(num(c.frame_w, 1, 4096, 64)), frame_h: Math.round(num(c.frame_h, 1, 4096, 64)),
@@ -138,8 +149,22 @@ function parsePack(files) {
         sounds[ev] = { file: fileOf(v.file, `sound ${ev}`), volume: num(v.volume, 0, 1, 0.8) };
     }
     const pictures = (Array.isArray(m.pictures) ? m.pictures : []).slice(0, 32).map((p, i) => ({ file: fileOf(p && p.file, `picture ${i + 1}`), name: str(p && p.name, 80) }));
-    if (!characters.length && !Object.keys(sounds).length && !pictures.length) throw bad('pack.json names no characters, sounds or pictures');
-    return { name: str(m.name, 80) || 'A pack', by: str(m.by, 80), template: str(m.template, 40), characters, sounds, pictures };
+    // The game's own code, and its options.
+    let code = null;
+    if (m.game != null) {
+        const f = fileOf(m.game, 'the game');
+        code = f.data.toString('utf8').replace(/\r\n?/g, '\n');
+        if (!code.trim()) throw bad('the game\'s file is empty');
+        if (code.length > MAX_CODE) throw bad(`a game is at most ${MAX_CODE} characters`);
+    }
+    let options = null;
+    if (m.options != null) {
+        if (typeof m.options !== 'object' || Array.isArray(m.options)) throw bad('options is an object: { "speed": 0.3, … }');
+        if (JSON.stringify(m.options).length > 8192) throw bad('a game\'s options are at most 8 KB');
+        options = JSON.parse(JSON.stringify(m.options));
+    }
+    if (!code && !options && !characters.length && !Object.keys(sounds).length && !pictures.length) throw bad('pack.json names no game, characters, sounds or pictures');
+    return { name: str(m.name, 80) || 'A pack', by: str(m.by, 80), template: str(m.template, 40), code, options, characters, sounds, pictures };
 }
 
 /**
@@ -150,6 +175,11 @@ function parsePack(files) {
 async function importPack({ store, stageGames, templates }, robotId, subject, zip, { mode = 'replace' } = {}) {
     const pack = parsePack(readZip(zip));
     const { keepAsset } = require('./api');
+    // A game's code is tried in the sandbox before anything is kept.
+    if (pack.code && stageGames && stageGames.check) {
+        const c = await stageGames.check(pack.code);
+        if (!c.ok) throw bad(`the pack's game does not run: ${c.error}`);
+    }
     const uploaded = new Map();
     const put = async (f, label) => {
         if (uploaded.has(f.name)) return uploaded.get(f.name);
@@ -166,16 +196,20 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
 
     let list = await store.list(robotId);
     let game = list.find((e) => e.kind === 'game');
-    if (!game && (pack.characters.length || Object.keys(pack.sounds).length)) {
-        const template = templates[pack.template] ? pack.template : 'shrimp-quest';
-        await store.create(robotId, subject, { kind: 'game', name: templates[template].name, props: { template } });
+    if (!game && (pack.code || pack.options || pack.characters.length || Object.keys(pack.sounds).length)) {
+        const template = templates[pack.template] ? pack.template : (pack.code ? '' : 'shrimp-quest');
+        await store.create(robotId, subject, { kind: 'game', name: pack.code ? pack.name : templates[template].name, props: { template }, ...(pack.code ? { code: pack.code } : {}) });
         list = await store.list(robotId);
         game = list.find((e) => e.kind === 'game');
+    } else if (game && pack.code && pack.code !== game.code) {
+        // The pack's game replaces the one running (its world starts again; the old code is kept in its versions).
+        game = await store.update(robotId, game.id, { code: pack.code, ...(templates[pack.template] ? { props: { ...(game.props || {}), template: pack.template } } : {}) }, subject);
     }
     if (game) {
         const props = JSON.parse(JSON.stringify(game.props || {}));
         props.styles = props.styles || {};
         props.options = props.options || {};
+        if (pack.options) props.options = mode === 'merge' ? { ...props.options, ...pack.options } : { ...pack.options };
         if (pack.characters.length) {
             // The game's own list of characters (its option marked styles), so its picker offers the pack's.
             const meta = stageGames && stageGames.metaFor ? await stageGames.metaFor(game).catch(() => null) : null;
@@ -187,7 +221,7 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
             }
             pack.characters.forEach((c, i) => {
                 const a = charAssets[i];
-                props.styles[c.key] = { asset: a ? a.id : null, frame_w: c.frame_w, frame_h: c.frame_h, faces: c.faces, anims: c.anims, ...(c.color ? { color: c.color } : {}) };
+                props.styles[c.key] = { asset: a ? a.id : null, frame_w: c.frame_w, frame_h: c.frame_h, faces: c.faces, anims: c.anims, ...(c.color ? { color: c.color } : {}), ...c.drawn };
             });
         }
         if (Object.keys(soundAssets).length) {
@@ -197,7 +231,7 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
         game = await store.update(robotId, game.id, { props }, subject);
     }
     if (stageGames && stageGames.changed) await stageGames.changed(robotId);
-    return { name: pack.name, characters: pack.characters.length, sounds: Object.keys(soundAssets).length, pictures: pack.pictures.length, assets: uploaded.size, element: game ? game.id : null };
+    return { name: pack.name, game: !!pack.code, characters: pack.characters.length, sounds: Object.keys(soundAssets).length, pictures: pack.pictures.length, assets: uploaded.size, element: game ? game.id : null };
 }
 
 /** A robot's stage as a pack: its game's characters (sheets and rows) and sounds, and its pictures. → zip bytes */
@@ -221,13 +255,16 @@ async function exportPack({ store, stageGames }, robot) {
     if (game) {
         const p = game.props || {};
         manifest.template = p.template || '';
+        if (game.code) { manifest.game = 'game.js'; files.push({ name: 'game.js', data: Buffer.from(game.code, 'utf8') }); }
+        if (p.options && Object.keys(p.options).length) manifest.options = p.options;
         const meta = stageGames && stageGames.metaFor ? await stageGames.metaFor(game).catch(() => null) : null;
         const listKey = meta && Array.isArray(meta.options) ? (meta.options.find((o) => o.type === 'list' && o.styles) || {}).key : null;
         const rows = listKey && Array.isArray((p.options || {})[listKey]) ? p.options[listKey] : Object.keys(p.styles || {}).map((key) => ({ key, label: key }));
         for (const r of rows) {
             const st = (p.styles || {})[r.key] || {};
             manifest.characters.push({ key: r.key, label: r.label || r.key, ...(r.color || st.color ? { color: r.color || st.color } : {}),
-                ...(st.asset ? { sheet: await fileFor(st.asset, 'sheets') } : {}), frame_w: st.frame_w || 64, frame_h: st.frame_h || 64, faces: st.faces || 'right', anims: st.anims || { idle: { row: 0, frames: 1, fps: 0 } } });
+                ...(st.asset ? { sheet: await fileFor(st.asset, 'sheets') } : {}), frame_w: st.frame_w || 64, frame_h: st.frame_h || 64, faces: st.faces || 'right', anims: st.anims || { idle: { row: 0, frames: 1, fps: 0 } },
+                ...Object.fromEntries(['body', 'look', 'accent', 'pattern', 'shape', 'glyph', 'eyes', 'parts', 'still'].filter((k) => st[k] != null).map((k) => [k, st[k]])) });
         }
         for (const [ev, s] of Object.entries(p.sounds || {})) { const f = await fileFor(s.asset, 'sounds'); if (f) manifest.sounds[ev] = { file: f, volume: s.volume }; }
     }

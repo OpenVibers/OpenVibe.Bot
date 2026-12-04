@@ -54,7 +54,7 @@ const maticus = () => pack({
         await check('a pack on an empty stage makes its game, with its characters to pick, their sheets, its sounds and pictures', async () => {
             const r = await send(alex, `${base(a)}/pack`, maticus());
             assert.strictEqual(r.status, 201, JSON.stringify(r.json));
-            assert.deepStrictEqual(r.json.imported, { name: 'Shrimp Quest by Maticus', characters: 2, sounds: 1, pictures: 1, assets: 4, element: r.json.imported.element });
+            assert.deepStrictEqual(r.json.imported, { name: 'Shrimp Quest by Maticus', game: false, characters: 2, sounds: 1, pictures: 1, assets: 4, element: r.json.imported.element });
             const game = r.json.elements.find((e) => e.kind === 'game');
             assert.strictEqual(game.props.template, 'shrimp-quest');
             assert.deepStrictEqual(game.props.options.characters.map((x) => [x.key, x.label]), [['mecha', 'Micro Mecha Lobster'], ['glass', 'Glass Opae Ula']], 'keys as the game keeps them: lowercase');

@@ -20,7 +20,13 @@
  *
  * The game is eased between views (each sprite from where it was toward where the last view put it over one tick), so ten
  * views a second move smoothly at the screen's own rate. A style with an uploaded sprite sheet draws its frames; one
- * without draws a shrimp of that colour (Shrimp Quest works before any art is uploaded).
+ * without is drawn: the shrimp, or any body of the art kit (public/stage-art.js: shapes, glyphs, vector parts), from the
+ * owner's Look or the game's own meta.art.
+ *
+ * The stage kit (12-03): nothing here belongs to one game. A game's frame names its tools (meta.tools: the owner's
+ * buttons, some placed by a tap), its effects (meta.effects: what each event looks like) and how it is played
+ * (meta.input: taps, aiming by holding and dragging, keys with a pad on touch screens). Shrimp Quest declares its food
+ * and bubbles like any other game.
  */
 (function () {
     const doc = document;
@@ -35,12 +41,14 @@
     let dpr = 1;
     const sprites = new Map();   // id → { from, to, at, s }
     let dots = [];
+    const shapeRecs = new Map(); // a shape with an id → { from, to, at, s } (eased like a sprite)
+    let shapes = [];             // this view's shapes, in order
     let hud = {};
     let boards = {};
     let lastViewAt = 0;
     let interval = 100;
     let playing = false;
-    let dropMode = false;
+    let armed = null;            // the owner's tool placed by a tap (meta.tools: tap), while it is armed
     let raf = 0;
     let robotState = null;
     let you = null;              // this viewer's own line of the view: { hud, actions }
@@ -94,6 +102,9 @@
         if (overlayMode) h.insertBefore(layer, h.firstChild); else h.append(layer);
         g = canvas.getContext('2d');
         canvas.addEventListener('pointerdown', onTap);
+        canvas.addEventListener('pointermove', onAim);
+        canvas.addEventListener('pointerup', endAim);
+        canvas.addEventListener('pointercancel', endAim);
         if (typeof ResizeObserver === 'function') new ResizeObserver(size).observe(layer);
         win.addEventListener('resize', size);
         size();
@@ -150,7 +161,7 @@
             playing = !!m.game.playing;
             if (m.game.view) applyView({ view: m.game.view, n: m.game.n, you: m.game.you || null });
             for (const st of Object.values(gameStyles())) if (st.asset) image(st.asset);
-        } else { sprites.clear(); dots = []; }
+        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); }
         renderElements();
         renderChrome();
         renderYou();
@@ -170,9 +181,28 @@
             try { win.parent.postMessage({ type: 'ov-bot-stage', robot_id: robot, game: true }, origin); } catch { /* not that origin */ }
         }
     }
+    /**
+     * Each character's look: the game's own art (meta.art) under the owner's (the Look tab, a pack). An owner's sheet
+     * wins whole; without one, the owner's drawn choices (body, look, colours, markings, parts) win field by field.
+     * color is the owner's alone (it beats the game's tint); artColor is the game's default.
+     */
+    const DRAWN = ['body', 'look', 'accent', 'pattern', 'shape', 'glyph', 'parts', 'eyes', 'still'];
+    function mergeStyle(a, o) {
+        if (!a) return o;
+        if (!o) return { ...a, color: null, artColor: a.color || null };
+        if (o.asset) return { ...a, ...o, artColor: a.color || null };
+        const m = { ...a, color: o.color || null, artColor: a.color || null };
+        for (const k of DRAWN) if (o[k] != null) m[k] = o[k];
+        return m;
+    }
     function gameStyles() {
         const ge = frame && frame.game ? (frame.elements || []).find((e) => e.id === frame.game.element) : null;
-        return (ge && ge.props && ge.props.styles) || {};
+        const own = (ge && ge.props && ge.props.styles) || {};
+        const art = (frame && frame.game && frame.game.art) || {};
+        if (!Object.keys(art).length) return own;
+        const out = {};
+        for (const k of new Set([...Object.keys(art), ...Object.keys(own)])) out[k] = mergeStyle(art[k], own[k]);
+        return out;
     }
     function applyView(m) {
         const v = m.view || {};
@@ -187,6 +217,17 @@
             sprites.set(s.id, { from: now, to: { x: s.x, y: s.y, size: s.size }, at: t, s, turn });
         }
         for (const id of [...sprites.keys()]) if (!seen.has(id)) sprites.delete(id);
+        // Shapes with an id glide from where they were, like sprites; the rest are drawn where they are.
+        const kept = new Set();
+        shapes = (v.shapes || []).map((s) => {
+            if (s.id == null) return { s };
+            kept.add(s.id);
+            const had = shapeRecs.get(s.id);
+            const rec = { from: had ? shapeAt(had, t) : { x: s.x, y: s.y }, to: { x: s.x, y: s.y }, at: t, s };
+            shapeRecs.set(s.id, rec);
+            return rec;
+        });
+        for (const id of [...shapeRecs.keys()]) if (!kept.has(id)) shapeRecs.delete(id);
         dots = v.dots || [];
         hud = v.hud || {};
         boards = v.boards || {};
@@ -280,6 +321,24 @@
         const sx = Math.sign(c || 1) * Math.max(0.16, Math.abs(c));
         return { flip: rec.turn.from, sx, edge: 1 - Math.abs(c), turning };
     }
+    function shapeAt(rec, t) {
+        if (!rec.from) return { x: rec.s.x, y: rec.s.y };
+        const k = clamp((t - rec.at) / interval, 0, 1);
+        return { x: rec.from.x + (rec.to.x - rec.from.x) * k, y: rec.from.y + (rec.to.y - rec.from.y) * k };
+    }
+    /** The view's shapes on one side of the sprites: under them (z below 0) or over them. */
+    function drawShapes(A, t, over) {
+        const art = win.OVStageArt;
+        if (!art || !shapes.length) return;
+        for (const rec of shapes) {
+            const s = rec.s;
+            if (((s.z || 0) >= 0) !== over) continue;
+            const at = shapeAt(rec, t);
+            const dx = at.x - s.x; const dy = at.y - s.y;
+            const moved = dx || dy ? { ...s, x: at.x, y: at.y, ...(s.kind === 'line' ? { x2: s.x2 + dx, y2: s.y2 + dy } : {}), ...(s.kind === 'poly' ? { points: s.points.map(([px, py]) => [px + dx, py + dy]) } : {}) } : s;
+            art.shape(g, moved, A);
+        }
+    }
     function current(rec, t) {
         const k = clamp((t - rec.at) / interval, 0, 1);
         return { x: rec.from.x + (rec.to.x - rec.from.x) * k, y: rec.from.y + (rec.to.y - rec.from.y) * k, size: rec.from.size + (rec.to.size - rec.from.size) * k };
@@ -313,17 +372,21 @@
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
         if (!frame || !frame.game) return;
-        const box = playArea();   // the game draws in its own area (the whole video unless its owner chose a part)
+        const area = playArea();   // the game draws in its own area (the whole video unless its owner chose a part)
         g.save();
-        g.beginPath(); g.rect(box.x, box.y, box.w, box.h); g.clip();
+        g.beginPath(); g.rect(area.x, area.y, area.w, area.h); g.clip();
+        // A shake (an effect) moves the whole world a little for a moment.
+        const sh = shakeAt(t);
+        const box = sh ? { ...area, x: area.x + sh.x * area.h, y: area.y + sh.y * area.h } : area;
         const X = (x) => box.x + x * box.w; const Y = (y) => box.y + y * box.h;
+        drawShapes(box, t, false);
         for (const d of dots) {
             const r = Math.max(2, d.r * box.h);
             g.fillStyle = d.color; g.beginPath(); g.arc(X(d.x), Y(d.y), r, 0, Math.PI * 2); g.fill();
             g.fillStyle = 'rgba(255,255,255,0.35)'; g.beginPath(); g.arc(X(d.x) - r * 0.3, Y(d.y) - r * 0.3, r * 0.35, 0, Math.PI * 2); g.fill();
         }
         const styles = gameStyles();
-        const list = [...sprites.values()].map((rec) => ({ rec, p: current(rec, t) })).sort((a, b) => a.p.y - b.p.y);
+        const list = [...sprites.values()].map((rec) => ({ rec, p: current(rec, t) })).sort((a, b) => ((a.rec.s.z || 0) - (b.rec.s.z || 0)) || (a.p.y - b.p.y));
         const secs = t / 1000;
         const names = [];
         for (const { rec, p } of list) {
@@ -336,23 +399,23 @@
                 g.beginPath(); g.ellipse(X(p.x), Y(p.y) + L * 0.18, L * 0.55, L * 0.16, 0, 0, Math.PI * 2); g.stroke();
             }
             const st = styles[s.style];
-            const img = st && st.asset ? images.get(st.asset) : null;
             if (s.glow && motion() !== 'off') {
                 const r = L * (0.75 + 0.08 * Math.sin(secs * 3 + hash(s.id)));
                 const grad = g.createRadialGradient(X(p.x), Y(p.y), L * 0.1, X(p.x), Y(p.y), r);
                 grad.addColorStop(0, `${s.glow}88`); grad.addColorStop(1, `${s.glow}00`);
                 g.fillStyle = grad; g.beginPath(); g.arc(X(p.x), Y(p.y), r, 0, Math.PI * 2); g.fill();
             } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6, 0, Math.PI * 2); g.stroke(); }
-            if (s.dim) g.globalAlpha = 0.4;   // its viewer is away: faded, not labelled "(away)"
+            g.globalAlpha = (s.alpha == null ? 1 : s.alpha) * (s.dim ? 0.4 : 1);   // dim: its viewer is away: faded, not labelled "(away)"
             const face = facing(rec, t);
             // Hovering, it rises and falls a little (drawn here: the world stays still).
             const bob = s.anim === 'idle' && motion() !== 'off' ? Math.sin(secs * 1.7 + hash(s.id) * 3) * L * 0.035 : 0;
             const pace = typeof s.pace === 'number' ? s.pace : (s.anim === 'swim' ? 1 : 0);
-            if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y) + bob, L, face.flip, { ...face, pace });
-            else drawShrimp(X(p.x), Y(p.y) + bob, L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', face.flip, pace, face, st);
+            const color = (st && st.color) || s.tint || (st && st.artColor) || colorOf(s.style, st);
+            drawCharacter(X(p.x), Y(p.y) + bob, L, st, color, { secs: secs + hash(s.id), anim: s.anim, pace, face, angle: s.angle || 0 });
             g.globalAlpha = 1;
-            if (s.label) names.push({ text: s.label, x: X(p.x), y: Y(p.y) - L * 0.55, mine, dim: !!s.dim });
+            if (s.label || s.say) names.push({ text: s.label || '', say: s.say || '', x: X(p.x), y: Y(p.y) - L * 0.55, mine, dim: !!s.dim });
         }
+        drawShapes(box, t, true);
         // Names last, above every shrimp, and never on top of each other (each one that would overlap moves up).
         const px = clamp(Math.round(box.h * 0.026), 10, 15);
         g.font = `600 ${px}px system-ui, sans-serif`;
@@ -370,17 +433,32 @@
             y = Math.max(box.y + px + 4, y);
             placed.push({ x, y, w });
             if (n.dim) g.globalAlpha = 0.55;
-            label(n.text, x, y, n.mine);
+            if (n.text) label(n.text, x, y, n.mine);
+            if (n.say) bubble(n.say, x, (n.text ? y - px - 4 : y), px);
             g.globalAlpha = 1;
         }
         for (let i = effects.length - 1; i >= 0; i--) {
             const e = effects[i];
             const k = (t - e.at) / e.life;
             if (k >= 1) { effects.splice(i, 1); continue; }
+            if (k < 0) continue;   // a burst's later pieces wait their turn
             g.globalAlpha = 1 - k;
-            if (e.kind === 'ring') { g.strokeStyle = e.color; g.lineWidth = 2; g.beginPath(); g.arc(X(e.x), Y(e.y), 6 + k * 26, 0, Math.PI * 2); g.stroke(); }
+            const S = e.size || 1;
+            if (e.kind === 'ring') { g.strokeStyle = e.color; g.lineWidth = 2; g.beginPath(); g.arc(X(e.x), Y(e.y), (6 + k * 26) * S, 0, Math.PI * 2); g.stroke(); }
             if (e.kind === 'bubble') { g.strokeStyle = 'rgba(220,240,255,0.9)'; g.lineWidth = 1.2; g.beginPath(); g.arc(X(e.x) + e.dx * k * 30, Y(e.y) - k * 40 * e.v, 2 + e.r, 0, Math.PI * 2); g.stroke(); }
-            if (e.kind === 'word') label(e.text, X(e.x), Y(e.y) - 16 - k * 22, true);
+            if (e.kind === 'word') wordAt(e.text, X(e.x), Y(e.y) - 16 - k * 22, S);
+            if (e.kind === 'bit') {
+                // A piece of a burst, sparkle or confetti: thrown out, falling as it goes, turning.
+                const s2 = (t - e.at) / 1000;
+                const bx = X(e.x) + e.vx * s2 * box.h; const by = Y(e.y) + (e.vy * s2 + 0.5 * e.fall * s2 * s2) * box.h;
+                const r = Math.max(1.5, e.r * box.h);
+                g.fillStyle = e.color; g.save(); g.translate(bx, by); g.rotate(e.spin * s2);
+                if (e.form === 'rect') g.fillRect(-r, -r * 0.5, r * 2, r);
+                else if (e.form === 'star' && win.OVStageArt) { g.beginPath(); win.OVStageArt.starPath(g, r * 1.4); g.fill(); }
+                else { g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); }
+                g.restore();
+            }
+            if (e.kind === 'flash') { g.globalAlpha = (1 - k) * (motion() === 'calm' ? 0.15 : 0.35); g.fillStyle = e.color; g.fillRect(area.x, area.y, area.w, area.h); }
             g.globalAlpha = 1;
         }
         g.restore();
@@ -411,7 +489,7 @@
             return;
         }
         const mirror = st.faces === 'left' ? !flip : flip;
-        g.save(); g.translate(x, y); g.scale((mirror ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
+        g.save(); g.translate(x, y); if (face.angle) g.rotate(face.angle * Math.PI / 180); g.scale((mirror ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
         if (face.edge > 0.5) g.filter = `brightness(${1 - 0.25 * (face.edge - 0.5)})`;
         const pace = typeof face.pace === 'number' ? face.pace : anim === 'swim' ? 1 : 0;
         if (a.frames <= 1 && st.still !== 'still' && motion() !== 'off') {
@@ -565,6 +643,66 @@
         g.restore();
         return undefined;
     }
+    /**
+     * Any character where it is: its sheet when it has one (loaded), else drawn: the shrimp, or a body of the art kit
+     * (shape, glyph, parts) in its look. o: { secs, anim, pace, face, angle }.
+     */
+    function drawCharacter(x, y, L, st, color, o) {
+        const face = o.face || { flip: false, sx: 1, edge: 0 };
+        const img = st && st.asset ? images.get(st.asset) || image(st.asset) : null;
+        if (img && img.complete && img.naturalWidth) return drawSheet(img, st, o.anim, o.secs, x, y, L, face.flip, { ...face, pace: o.pace, angle: o.angle });
+        const art = win.OVStageArt;
+        const body = st && st.body;
+        if (!body || body === 'shrimp' || !art || !art.bodies[body]) return drawShrimp(x, y, L, color, o.secs, o.anim === 'swim', face.flip, o.pace, face, st);
+        const look = st.look || 'plain';
+        const paint = (px, py, PL) => {
+            const mirror = st.faces === 'left' ? !face.flip : face.flip;
+            g.save(); g.translate(px, py); if (o.angle) g.rotate(o.angle * Math.PI / 180);
+            g.scale((mirror ? -1 : 1) * (face.sx == null ? 1 : face.sx), 1 + 0.06 * (face.edge || 0));
+            const args = { L: PL, color, accent: st.accent, secs: o.secs, pace: o.pace || 0, st, still: motion() === 'off' };
+            try { art.withLook(g, look === 'pixel' ? 'plain' : look, args, () => art.bodies[body](g, args)); } finally { g.restore(); }
+        };
+        if (look === 'pixel') return pixelate(x, y, L, paint);
+        paint(x, y, L);
+        return undefined;
+    }
+    /** Pixel art of anything: drawn small on its own canvas, then shown big with hard edges. paint(x, y, L) draws it. */
+    function pixelate(x, y, L, paint) {
+        const k = Math.max(2, Math.round(L / 30));
+        const W = Math.ceil(L * 2.2); const H = Math.ceil(L * 1.8);
+        const w = Math.max(4, Math.ceil(W / k)); const h = Math.max(4, Math.ceil(H / k));
+        if (!pixelCanvas) pixelCanvas = document.createElement('canvas');
+        if (pixelCanvas.width < w || pixelCanvas.height < h) { pixelCanvas.width = Math.max(w, pixelCanvas.width); pixelCanvas.height = Math.max(h, pixelCanvas.height); }
+        const keep = g; const pg = pixelCanvas.getContext('2d');
+        pg.clearRect(0, 0, pixelCanvas.width, pixelCanvas.height);
+        g = pg;
+        try { paint(w / 2, h / 2, L / k); } finally { g = keep; }
+        const smooth = g.imageSmoothingEnabled;
+        g.imageSmoothingEnabled = false;
+        g.drawImage(pixelCanvas, 0, 0, w, h, Math.round(x - (w * k) / 2), Math.round(y - (h * k) / 2), w * k, h * k);
+        g.imageSmoothingEnabled = smooth;
+    }
+    /** Words in a bubble over a sprite (its say). */
+    function bubble(text, x, y, px) {
+        g.font = `600 ${px}px system-ui, sans-serif`;
+        const w = g.measureText(text).width + px; const h = px * 1.6;
+        const bx = clamp(x - w / 2, box.x + 2, box.x + box.w - w - 2); const by = y - h - 6;
+        g.fillStyle = 'rgba(255, 255, 255, 0.94)'; g.strokeStyle = 'rgba(0, 0, 0, 0.25)'; g.lineWidth = 1;
+        g.beginPath();
+        if (win.OVStageArt) win.OVStageArt.box(g, bx, by, w, h, h / 2); else g.rect(bx, by, w, h);
+        g.moveTo(x - 5, by + h); g.lineTo(x, by + h + 6); g.lineTo(x + 5, by + h);
+        g.fill(); g.stroke();
+        g.fillStyle = '#15171f'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(text, bx + w / 2, by + h / 2 + 0.5);
+    }
+    /** A word an effect throws up (its size: 1 as a name, 2 twice that). */
+    function wordAt(text, x, y, size) {
+        const px = clamp(Math.round(box.h * 0.026 * size), 10, 64);
+        g.font = `800 ${px}px system-ui, sans-serif`;
+        g.textAlign = 'center'; g.textBaseline = 'bottom';
+        g.lineWidth = Math.max(3, px * 0.18); g.strokeStyle = 'rgba(0,0,0,0.65)'; g.strokeText(text, x, y);
+        g.fillStyle = '#ffffff'; g.fillText(text, x, y);
+    }
     /** Pixel art: the plain shrimp drawn small, then shown big with hard pixel edges. */
     function drawPixel(x, y, L, color, secs, swim, flip, pace, face, st) {
         const k = Math.max(2, Math.round(L / 30));   // about 30 pixels nose to tail, whatever its size
@@ -581,17 +719,88 @@
         g.drawImage(pixelCanvas, 0, 0, w, h, Math.round(x - (w * k) / 2), Math.round(y - (h * k) / 2), w * k, h * k);
         g.imageSmoothingEnabled = smooth;
     }
+    /**
+     * The keys a game takes (meta.input.keys) as a pad on a touch screen: A and B on the right, and the directions on
+     * the left only when the game takes no taps (a phone's video is small: a game played by tapping keeps its picture).
+     */
+    function renderPad() {
+        if (!chrome) return;
+        let pad = chrome.querySelector('.stage-pad');
+        const input = inputOf();
+        const keys = (input.keys || []).filter((k) => k === 'a' || k === 'b' || (input.tap === false && !input.aim));
+        const touch = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
+        if (!(frame && frame.game && playing && keys.length && touch)) { if (pad) pad.remove(); return; }
+        if (pad) return;
+        pad = el('div', 'stage-pad', { 'data-bot-hit': '' });
+        const dirs = el('div', 'stage-pad-group'); const acts = el('div', 'stage-pad-group');
+        const names = { up: 'Up', down: 'Down', left: 'Left', right: 'Right' };
+        for (const k of keys) {
+            const act = k === 'a' || k === 'b';
+            const label = act ? (input[k] || k.toUpperCase()) : names[k];
+            const b = el('button', `stage-pad-key${act ? ' is-act' : ''}`, { type: 'button', 'data-k': k, 'aria-label': label, ...(act ? { text: label } : {}) });
+            const up = () => { b.classList.remove('is-down'); key(k, false); };
+            b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* fine */ } b.classList.add('is-down'); key(k, true); });
+            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+            b.addEventListener('contextmenu', (e) => e.preventDefault());
+            (act ? acts : dirs).append(b);
+        }
+        pad.append(dirs, acts);
+        pad.classList.toggle('has-dirs', dirs.childNodes.length > 0);
+        chrome.append(pad);
+    }
+    // An event's look when its game declares none (games written before meta.effects keep theirs).
+    const OLD_FX = {
+        eat: [{ fx: 'bubbles', count: 5 }, { fx: 'word', text: '+1' }],
+        food: [{ fx: 'ring', color: '#ffdca0' }],
+        upgrade: [{ fx: 'ring', color: '#a0dcff' }, { fx: 'word' }],
+    };
+    const CONFETTI = ['#ff5a5f', '#ffd84a', '#5fd38a', '#5ab0ff', '#c77dff', '#ff9f43'];
+    let shake = null;
+    function shakeAt(t) {
+        if (!shake) return null;
+        const k = (t - shake.at) / shake.life;
+        if (k >= 1) { shake = null; return null; }
+        const a = shake.amp * (1 - k);
+        return { x: Math.sin(t * 0.09) * a, y: Math.cos(t * 0.11) * a };
+    }
+    /** An event on every screen: its own fx, else its game's meta.effects for its type, else the old defaults, else a ring. */
     function effect(e) {
         const t = performance.now();
         const few = motion() === 'calm';
-        if (e.type === 'eat') {
-            for (let i = 0; i < (few ? 2 : 5); i++) effects.push({ kind: 'bubble', x: e.x, y: e.y, dx: (Math.random() - 0.5), v: 0.6 + Math.random() * 0.8, r: Math.random() * 2, at: t + i * 40, life: 900 });
-            // One +1 at a spot at a time: a shoal eating together shows one, not a pile.
-            if (!effects.some((w) => w.kind === 'word' && t - w.at < 500 && Math.abs(w.x - e.x) < 0.04 && Math.abs(w.y - e.y) < 0.04)) effects.push({ kind: 'word', text: '+1', x: e.x, y: e.y, at: t, life: 1000 });
-        } else if (e.type === 'food') effects.push({ kind: 'ring', x: e.x, y: e.y, color: 'rgba(255,220,160,0.9)', at: t, life: 700 });
-        else if (e.type === 'upgrade') { effects.push({ kind: 'ring', x: e.x, y: e.y, color: 'rgba(160,220,255,0.95)', at: t, life: 900 }); if (e.text) effects.push({ kind: 'word', text: e.text, x: e.x, y: e.y, at: t, life: 1400 }); }
-        else effects.push({ kind: 'ring', x: e.x, y: e.y, color: 'rgba(255,255,255,0.8)', at: t, life: 600 });
-        if (effects.length > 120) effects.splice(0, effects.length - 120);
+        const fxs = (frame && frame.game && frame.game.effects) || {};
+        const list = e.fx ? [{ fx: e.fx, ...(e.color ? { color: e.color } : {}) }] : (fxs[e.type] || OLD_FX[e.type] || [{ fx: 'ring', color: '#ffffff' }]);
+        const R = Math.random;
+        for (const r of list) {
+            const color = r.color || e.color || '#ffffff';
+            const n = Math.max(1, Math.round((r.count || 0) * (few ? 0.4 : 1)));
+            const life = r.life || 0;
+            const size = r.size || 1;
+            if (r.fx === 'ring') effects.push({ kind: 'ring', x: e.x, y: e.y, color, size, at: t, life: life || 700 });
+            else if (r.fx === 'bubbles') {
+                for (let i = 0; i < (r.count ? n : (few ? 2 : 5)); i++) effects.push({ kind: 'bubble', x: e.x, y: e.y, dx: (R() - 0.5), v: 0.6 + R() * 0.8, r: R() * 2 * size, at: t + i * 40, life: life || 900 });
+            } else if (r.fx === 'word') {
+                const text = r.text || e.text;
+                // One word at a spot at a time: a shoal eating together shows one +1, not a pile.
+                if (text && !effects.some((w) => w.kind === 'word' && w.text === text && t - w.at < 500 && Math.abs(w.x - e.x) < 0.04 && Math.abs(w.y - e.y) < 0.04)) {
+                    effects.push({ kind: 'word', text, x: e.x, y: e.y, size, at: t, life: life || (text.length > 3 ? 1400 : 1000) });
+                }
+            } else if (r.fx === 'burst' || r.fx === 'sparkle') {
+                const count = r.count ? n : (few ? 4 : (r.fx === 'burst' ? 10 : 8));
+                for (let i = 0; i < count; i++) {
+                    const a = (i / count) * Math.PI * 2 + R() * 0.5; const v = (r.fx === 'burst' ? 0.25 : 0.12) * size * (0.6 + R() * 0.6);
+                    effects.push({ kind: 'bit', form: r.fx === 'sparkle' ? 'star' : 'dot', x: e.x, y: e.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, fall: r.fx === 'burst' ? 0.15 : 0, r: (r.fx === 'sparkle' ? 0.008 : 0.006) * size, spin: 3, color, at: t, life: life || 700 });
+                }
+                if (r.fx === 'sparkle') effects.push({ kind: 'ring', x: e.x, y: e.y, color, size: size * 0.7, at: t, life: 500 });
+            } else if (r.fx === 'confetti') {
+                const count = r.count ? n : (few ? 10 : 24);
+                for (let i = 0; i < count; i++) {
+                    const a = -Math.PI / 2 + (R() - 0.5) * 2.2; const v = (0.35 + R() * 0.35) * size;
+                    effects.push({ kind: 'bit', form: 'rect', x: e.x, y: e.y, vx: Math.cos(a) * v * 0.6, vy: Math.sin(a) * v, fall: 0.9, r: 0.006 * size, spin: (R() - 0.5) * 14, color: r.color || CONFETTI[i % CONFETTI.length], at: t, life: life || 1600 });
+                }
+            } else if (r.fx === 'flash') effects.push({ kind: 'flash', x: 0.5, y: 0.5, color, at: t, life: life || 350 });
+            else if (r.fx === 'shake' && !few) shake = { at: t, life: life || 400, amp: 0.012 * size };
+        }
+        if (effects.length > 240) effects.splice(0, effects.length - 240);
     }
 
     // ── Taps ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -602,16 +811,53 @@
         const x = (e.clientX - r.left - A.x) / A.w; const y = (e.clientY - r.top - A.y) / A.h;
         if (x < 0 || x > 1 || y < 0 || y > 1) return;
         e.preventDefault();
-        if (dropMode && frame.tools) {
-            ask('stage_owner', { action: 'food', args: { x, y } });
-            effect({ type: 'food', x, y });
+        if (armed && frame.tools) {
+            ask('stage_owner', { action: armed.name, args: { ...(armed.args || {}), x, y } });
+            if (motion() !== 'off') effect({ type: armed.name, x, y });
             return;
         }
         if (!playing) { openPicker(); return; }
+        const input = inputOf();
+        if (input.tap === false && !input.aim) return;
         ask('stage_input', { input: { type: 'tap', x, y } }, 'tap');
         if (motion() !== 'off') effect({ type: 'tap', x, y });
+        // Aiming: while the finger or the button stays down, where it moves goes to the game (at the tap pace).
+        if (input.aim) { aiming = { id: e.pointerId, last: performance.now() }; try { canvas.setPointerCapture(e.pointerId); } catch { /* fine */ } }
         loop();
     }
+    const inputOf = () => (frame && frame.game && frame.game.input) || { tap: true, aim: false, keys: [] };
+    let aiming = null;
+    function onAim(e) {
+        if (!aiming || e.pointerId !== aiming.id || !playing) return;
+        const t = performance.now();
+        if (t - aiming.last < Math.max(100, (frame.game.settings && frame.game.settings.tap_ms) || 250)) return;
+        const r = canvas.getBoundingClientRect(); const A = playArea();
+        const x = clamp((e.clientX - r.left - A.x) / A.w, 0, 1); const y = clamp((e.clientY - r.top - A.y) / A.h, 0, 1);
+        aiming.last = t;
+        ask('stage_input', { input: { type: 'aim', x, y } }, 'aim');
+    }
+    const endAim = (e) => { if (aiming && (!e || e.pointerId === aiming.id)) aiming = null; };
+    // Keys (meta.input.keys): arrows or WASD, A on Space, Z or J, B on X, K or Enter. A press and its release, never a repeat.
+    const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'a', KeyZ: 'a', KeyJ: 'a', KeyX: 'b', KeyK: 'b', Enter: 'b' };
+    const down = new Set();
+    function key(name, isDown) {
+        if (!playing || !(inputOf().keys || []).includes(name)) return false;
+        if (isDown === down.has(name)) return true;
+        if (isDown) down.add(name); else down.delete(name);
+        ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key');
+        return true;
+    }
+    function onKey(e) {
+        const name = KEYMAP[e.code];
+        if (!name || e.altKey || e.ctrlKey || e.metaKey) return;
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+        if (e.repeat) { if (playing && (inputOf().keys || []).includes(name)) e.preventDefault(); return; }
+        if (key(name, e.type === 'keydown')) e.preventDefault();
+    }
+    doc.addEventListener('keydown', onKey);
+    doc.addEventListener('keyup', onKey);
+    win.addEventListener('blur', () => { for (const k of [...down]) key(k, false); });
     function hitOn() {
         if (!hit) return;
         const want = !!(frame && frame.game && (frame.game.can_play || frame.tools));
@@ -678,22 +924,28 @@
             bar.append(leave);
         }
         if (frame.tools) {
-            const drop = el('button', 'stage-chip' + (dropMode ? ' is-on' : ''), { type: 'button', 'aria-pressed': String(dropMode), text: dropMode ? 'Tap to drop food' : 'Food here' });
-            drop.addEventListener('click', () => { dropMode = !dropMode; renderChrome(); });
+            // The game's own tools (meta.tools): a tool placed by a tap is armed until pressed again.
+            const list = toolsOf();
             narrowNow = isNarrow();
-            if (narrowNow && !dropMode) {
-                // A phone's video is small: the owner's tools wait behind one chip, so the bar stays a line.
-                const tools = el('button', 'stage-chip', { type: 'button', text: 'Tools', 'aria-haspopup': 'dialog' });
-                tools.addEventListener('click', openTools);
-                bar.append(tools);
-            } else if (narrowNow) {
-                bar.append(drop);
+            const armedChip = () => {
+                const b = el('button', 'stage-chip is-on', { type: 'button', 'aria-pressed': 'true', text: `Tap to place: ${armed.label}` });
+                b.addEventListener('click', () => { armed = null; renderChrome(); });
+                return b;
+            };
+            if (narrowNow) {
+                // A phone's video is small: the tools wait behind one chip, so the bar stays a line.
+                if (armed) bar.append(armedChip());
+                else {
+                    const tools = el('button', 'stage-chip', { type: 'button', text: 'Tools', 'aria-haspopup': 'dialog' });
+                    tools.addEventListener('click', openTools);
+                    bar.append(tools);
+                }
             } else {
-                const rand = el('button', 'stage-chip', { type: 'button', text: 'Food' });
-                rand.addEventListener('click', () => ask('stage_owner', { action: 'food', args: {} }));
-                const people = el('button', 'stage-chip', { type: 'button', text: 'Players' });
-                people.addEventListener('click', openPlayers);
-                bar.append(drop, rand, people);
+                // A computer: the first three on the bar, the rest under More (with the players).
+                for (const t of list.slice(0, 3)) bar.append(armed && armed === t ? armedChip() : toolChip(t));
+                const people = el('button', 'stage-chip', { type: 'button', text: list.length > 3 ? 'More' : 'Players', 'aria-haspopup': 'dialog' });
+                people.addEventListener('click', list.length > 3 ? openTools : openPlayers);
+                bar.append(people);
             }
         }
         narrowNow = isNarrow();
@@ -701,10 +953,25 @@
         if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
         if (bar.childNodes.length) { chrome.append(bar); fitBar(); }
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
+        renderPad();
     }
     let narrowNow = false;
     const isNarrow = () => !!(overlayMode && layer && layer.getBoundingClientRect().width < 560);
-    /** The owner's tools on a phone: food where they tap, food at random, the players. */
+    const toolsOf = () => (frame && frame.game && Array.isArray(frame.game.tools) ? frame.game.tools : []);
+    /** Use one of the game's tools: arm it (placed by a tap), ask first (confirm), or do it now. */
+    function useTool(t, b) {
+        if (t.tap) { armed = armed === t ? null : t; closeSheet(); renderChrome(); return; }
+        if (t.confirm && b && !b.dataset.sure) { b.dataset.sure = '1'; const s = b.querySelector('strong') || b; s.textContent = t.confirm; return; }
+        ask('stage_owner', { action: t.name, args: t.args || {} });
+        if (b && b.dataset.sure) { delete b.dataset.sure; const s = b.querySelector('strong') || b; s.textContent = t.label; }
+        toast(`${t.label}: done`);
+    }
+    function toolChip(t) {
+        const b = el('button', 'stage-chip', { type: 'button', text: t.label, ...(t.words ? { title: t.words } : {}) });
+        b.addEventListener('click', () => useTool(t, b));
+        return b;
+    }
+    /** The owner's tools behind one chip (a phone, or more than three): the game's own, then the players. */
     function openTools() {
         closeSheet();
         sheet = el('div', 'stage-sheet', { role: 'dialog', 'aria-label': 'Tools', 'data-bot-hit': '' });
@@ -720,8 +987,12 @@
             b.addEventListener('click', fn);
             list.append(b);
         };
-        item('Food here', 'Tap the water where it should fall', () => { dropMode = true; closeSheet(); renderChrome(); });
-        item('Food', 'A handful, anywhere', () => { closeSheet(); ask('stage_owner', { action: 'food', args: {} }); });
+        for (const t of toolsOf()) {
+            const b = el('button', 'stage-move', { type: 'button' });
+            b.append(el('strong', '', { text: t.label }), el('span', '', { text: t.words || (t.tap ? 'Tap where it goes' : '') }));
+            b.addEventListener('click', () => { if (!t.tap && !t.confirm) closeSheet(); useTool(t, b); });
+            list.append(b);
+        }
         item('Players', 'Who is playing; remove or time out', () => { openPlayers(); });
         sheet.append(head, list);
         chrome.append(sheet);
@@ -749,7 +1020,7 @@
             b.addEventListener('click', () => { pick = st.key; for (const tb of tiles) tb.setAttribute('aria-checked', String(tb === b)); });
             tiles.push(b); row.append(b);
             if (game.picker === 'swatch') swatch(c, st.color || colorOf(st.key));
-            else previewWith(c, st.key, { ...(gameStyles()[st.key] || {}), ...(st.color && !(gameStyles()[st.key] || {}).color ? { color: st.color } : {}) });
+            else previewWith(c, st.key, { ...(gameStyles()[st.key] || {}), ...(st.color && !(gameStyles()[st.key] || {}).color ? { color: st.color } : {}) }, { secs: 0.4 });
         }
         const go = el('button', 'stage-go', { type: 'button', text: 'Join' });
         go.addEventListener('click', () => { go.disabled = true; ask('stage_input', { input: { type: 'join', style: pick } }, 'join'); });
@@ -772,11 +1043,13 @@
             const keep = g; g = pg;
             pg.clearRect(0, 0, c.width, c.height);
             // Fitted to the canvas, whatever its size (the picker's 120 × 80, the Stage page's 160 × 120).
-            const L = Math.min(c.width * 0.66, c.height * 1.0);
-            const face = { sx: o.sx == null ? 1 : o.sx, edge: o.edge || 0, pace: o.pace || 0 };
+            const drawn = !(img && img.complete && img.naturalWidth) && st && st.body && st.body !== 'shrimp';
+            const L = Math.min(c.width * 0.66, c.height * (drawn ? 0.7 : 1.0));
+            const face = { flip: !!o.flip, sx: o.sx == null ? 1 : o.sx, edge: o.edge || 0 };
+            const color = (st && (st.color || st.artColor)) || colorOf(name, st);
             try {
-                if (img && img.complete && img.naturalWidth) drawSheet(img, st, o.anim || 'idle', o.secs || 0, c.width / 2, c.height / 2 + (o.bob || 0), L, !!o.flip, face);
-                else drawShrimp(c.width / 2, c.height * 0.55 + (o.bob || 0), L, colorOf(name, st), o.secs == null ? 0.4 : o.secs, o.anim === 'swim', !!o.flip, o.pace || 0, face, st);
+                const y = (drawn || (img && img.complete && img.naturalWidth) ? c.height / 2 : c.height * 0.55) + (o.bob || 0);
+                drawCharacter(c.width / 2, y, L, st, color, { secs: o.secs == null ? 0.4 : o.secs, anim: o.anim || 'idle', pace: o.pace || 0, face, angle: 0 });
             } finally { g = keep; }
         };
         if (img && !img.complete) img.addEventListener('load', paint, { once: true });
@@ -801,14 +1074,12 @@
         }
         if (!sprites.size) list.append(el('li', 'stage-note', { text: 'Nobody is playing yet.' }));
         const tools = el('div', 'stage-tools');
-        const clear = el('button', 'stage-chip', { type: 'button', text: 'Clear food' });
-        clear.addEventListener('click', () => ask('stage_owner', { action: 'clear_food', args: {} }));
         const reset = el('button', 'stage-chip is-danger', { type: 'button', text: 'Reset the game' });
         reset.addEventListener('click', () => {
             if (reset.dataset.sure) { ask('stage_owner', { action: 'reset', args: {} }); closeSheet(); return; }
             reset.dataset.sure = '1'; reset.textContent = 'Reset: everyone leaves. Sure?';
         });
-        tools.append(clear, reset);
+        tools.append(reset);
         sheet.append(head, list, tools);
         if (frame.owner && frame.game) sheet.append(settingsForm(frame.game.settings || {}));
         chrome.append(sheet);
@@ -1281,5 +1552,10 @@
     }
 
     // preview(canvas, style name, style): a style as the game draws it (the Stage page's Look tab shows it before a sheet).
-    win.OVStage = { connect(fn) { send = fn; }, onFrame, preview: (c, name, st, o) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st, o); } finally { frame = keep; } }, LOOKS, PATTERNS, _state: () => ({ frame, sprites, playing, box }) };
+    win.OVStage = {
+        connect(fn) { send = fn; }, onFrame,
+        preview: (c, name, st, o) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st, o); } finally { frame = keep; } },
+        mergeStyle, LOOKS, PATTERNS, BODIES: ['shrimp', 'shape', 'glyph', 'parts'], SHAPES: ['circle', 'square', 'triangle', 'diamond', 'star', 'hex', 'blob', 'heart', 'ring'],
+        _state: () => ({ frame, sprites, playing, box, shapes, effects, armed }),
+    };
 })();

@@ -18,6 +18,16 @@ const META = {
   actions: 'Race',
   you: { wins: 'Wins', place: 'Place' },
   events: { go: 'A race starts', win: 'A racer wins', stroke: 'A racer swims a stroke' },
+  effects: {
+    go: [{ fx: 'flash', color: '#ffffff' }, { fx: 'word', size: 2 }],
+    win: [{ fx: 'confetti', count: 30 }, { fx: 'word', size: 1.5 }],
+    stroke: { fx: 'bubbles', count: 2 },
+  },
+  tools: [
+    { name: 'start', label: 'Start a race', words: 'Now, with whoever is in' },
+    { name: 'stop', label: 'Stop the race', words: 'Everyone back to the start' },
+    { name: 'reset_wins', label: 'Forget the wins', words: 'Every racer back to none', confirm: 'Forget every win?' },
+  ],
   options: [
     { key: 'characters', type: 'list', styles: true, label: 'Racers to pick from', group: 'Racers', min_items: 1, max_items: 8,
       fields: [

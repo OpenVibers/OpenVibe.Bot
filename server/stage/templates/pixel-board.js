@@ -19,6 +19,13 @@ const META = {
   actions: 'Colours',
   you: { painted: 'Painted', wait: 'Next dot in' },
   events: { paint: 'A dot is painted', clear: 'The board is cleared' },
+  effects: {
+    paint: { fx: 'ring', size: 0.6 },
+    clear: [{ fx: 'flash' }, { fx: 'word', size: 1.5 }],
+  },
+  tools: [
+    { name: 'clear', label: 'Clear the board', words: 'Every dot goes dark', confirm: 'Clear the whole board?' },
+  ],
   options: [
     { key: 'colors', type: 'list', styles: true, label: 'Colours to paint with', group: 'Colours', min_items: 2, max_items: 8,
       fields: [

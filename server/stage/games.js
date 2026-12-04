@@ -21,7 +21,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions, chatSlug } = require('./catalog');
+const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions, chatSlug, cleanArt, cleanTools, cleanEffects, cleanInput, KEYS } = require('./catalog');
 const { present } = require('./store');
 const { createStagePolls } = require('./polls');
 const { createStageRules } = require('./rules');
@@ -39,6 +39,7 @@ const TEMPLATES = Object.freeze({
     'shrimp-quest': { name: 'Shrimp Quest', file: path.join(__dirname, 'templates', 'shrimp-quest.js'), words: 'Viewers spawn a shrimp, tap where it swims, and grow by eating the food you drop.' },
     'shrimp-race': { name: 'Shrimp Race', file: path.join(__dirname, 'templates', 'shrimp-race.js'), words: 'Viewers pick a racer and tap to swim it across; the first over the line wins the round. Wins are kept.' },
     'pixel-board': { name: 'Pixel Board', file: path.join(__dirname, 'templates', 'pixel-board.js'), words: 'Everyone paints a board of lights over the stream together, one dot at a time.' },
+    'star-catch': { name: 'Star Catch', file: path.join(__dirname, 'templates', 'star-catch.js'), words: 'Viewers pick a critter, steer it by tap or arrow keys, and catch the stars you drop. The kit\'s example: start your own game from it.' },
 });
 const templateCode = (name) => { const t = TEMPLATES[name]; return t ? fs.readFileSync(t.file, 'utf8') : null; };
 
@@ -148,7 +149,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         }
         g = {
             robotId, element: el, settings: cleanSettings(el.props && el.props.settings), meta: null, options: {}, players0: {}, loaded: false, loading: null,
-            timer: null, busy: false, calls: [], taps: new Map(), players: new Map(), failures: 0, error: null, lastView: null,
+            timer: null, busy: false, calls: [], taps: new Map(), keyAt: new Map(), players: new Map(), failures: 0, error: null, lastView: null,
             viewText: '', viewSeq: 0, lastStep: 0, lastSnapshot: now(), lastSaves: now(), savedText: new Map(), idleSince: 0,
         };
         games.set(robotId, g);
@@ -282,6 +283,10 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             ...(viewer.playerId && g.players0 && g.players0[viewer.playerId] ? { you: g.players0[viewer.playerId] } : {}),
             join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
             picker: (g.meta && g.meta.picker) || 'sprite',
+            // The game's own: its characters' drawn art, what its events look like, how viewers play, and (for the
+            // owner and Mods) its tools.
+            art: (g.meta && g.meta.art) || {}, effects: (g.meta && g.meta.effects) || {}, input: (g.meta && g.meta.input) || cleanInput({}),
+            ...(tools ? { tools: (g.meta && g.meta.tools) || [] } : {}),
             running: !!g.timer && !g.error, ...(tools && g.error ? { error: g.error } : {}), ...(tools && !g.error && g.lastError ? { last_error: g.lastError } : {}),
             settings: g.settings, can_play: viewer.signedIn || g.settings.guests, playing: !!(viewer.playerId && g.players.has(viewer.playerId)),
             view: g.lastView, n: g.viewSeq,
@@ -323,6 +328,20 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         }
         if (!g.players.has(viewer.playerId)) return { ok: false, error: 'Join first.' };
         if (type === 'leave') { g.players.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
+        if (type === 'key') {
+            const raw = msg.input && typeof msg.input === 'object' ? msg.input : {};
+            const key = String(raw.key || '');
+            if (!KEYS.includes(key)) return { ok: false, error: 'That is not a key a game takes.', quiet: true };
+            const down = raw.down !== false;
+            if (down) {
+                const at = now(); const k = `${viewer.playerId}:${key}`;
+                if (at - (g.keyAt.get(k) || 0) < Math.max(40, g.settings.tap_ms / 5)) return { ok: false, error: 'slow', quiet: true };
+                g.keyAt.set(k, at);
+                if (g.keyAt.size > 5000) g.keyAt.delete(g.keyAt.keys().next().value);
+            }
+            g.calls.push({ call: { ref, fn: 'input', player, input: { type: 'key', key, down } }, reply });
+            return { ok: true, pending: true };
+        }
         const t = now();
         const last = g.taps.get(viewer.playerId) || 0;
         if (t - last < g.settings.tap_ms) return { ok: false, error: 'slow', quiet: true };
@@ -469,12 +488,17 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
             if (!r.ok) return { ok: false, error: r.error || 'it did not load' };
             const p = { id: 'usr_check0000', name: 'Tester', role: 'viewer', guest: false };
-            const calls = [{ ref: '1', fn: 'join', player: p, args: {}, save: null }, { ref: '2', fn: 'input', player: p, input: { type: 'tap', x: 0.5, y: 0.5 } }, { ref: '3', fn: 'owner', action: 'food', args: {} }];
+            const meta = metaOf(r.meta || {}, 'A game');
+            const calls = [{ ref: '1', fn: 'join', player: p, args: {}, save: null }, { ref: '2', fn: 'input', player: p, input: { type: 'tap', x: 0.5, y: 0.5 } }];
+            // Its first tool, as the owner would use it (at the middle when it is placed by a tap); a key when it takes keys.
+            const tool = meta.tools[0];
+            if (tool) calls.push({ ref: '3', fn: 'owner', action: tool.name, args: { ...tool.args, ...(tool.tap ? { x: 0.5, y: 0.5 } : {}) } });
+            if (meta.input.keys.length) calls.push({ ref: '4', fn: 'input', player: p, input: { type: 'key', key: meta.input.keys[0], down: true } });
             const s = await ask({ type: 'step', key, input: { dt: 0.1, now: 1000, seed: 7, calls, settings: cleanSettings({}), saves: true, world: true }, limits }, REPLY_MS + limits.callMs);
             if (s.error) return { ok: false, error: s.error };
             if (s.errors && s.errors.length) return { ok: false, error: s.errors[0] };
-            if (!s.view || typeof s.view !== 'object') return { ok: false, error: 'view(world) must answer { sprites, dots, hud }' };
-            return { ok: true, meta: r.meta || {}, view: cleanView(s.view) };
+            if (!s.view || typeof s.view !== 'object') return { ok: false, error: 'view(world) must answer { sprites, dots, shapes, hud }' };
+            return { ok: true, meta: r.meta || {}, view: cleanView(s.view), tried: { tool: tool ? tool.name : null, key: meta.input.keys[0] || null } };
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
@@ -498,7 +522,17 @@ function metaOf(meta, fallbackName) {
         // The events its view sends (for sounds on the Stage page): { eat: 'A shrimp eats a pellet' }.
         events: Object.fromEntries(Object.entries(m.events && typeof m.events === 'object' ? m.events : {}).filter(([k, v]) => /^[A-Za-z0-9_-]{1,32}$/.test(k) && typeof v === 'string').slice(0, 16).map(([k, v]) => [k, v.slice(0, 60)])),
         ...(typeof m.description === 'string' ? { description: m.description.slice(0, 280) } : {}),
+        art: cleanArt(m.art),
+        tools: Array.isArray(m.tools) ? cleanTools(m.tools) : (m.events && typeof m.events === 'object' && m.events.food ? cleanTools(LEGACY_TOOLS) : []),
+        effects: cleanEffects(m.effects),
+        input: cleanInput(m.input),
     };
 }
+// A game written before meta.tools (a copy of Shrimp Quest's code) that drops food keeps the food tools it had.
+const LEGACY_TOOLS = [
+    { name: 'food', label: 'Food here', words: 'Tap where it should fall', tap: true },
+    { name: 'food', label: 'Food', words: 'A handful, anywhere' },
+    { name: 'clear_food', label: 'Clear food', words: 'Every pellet goes' },
+];
 
 module.exports = { createStageGames, TEMPLATES, templateCode, LIMITS, FAIL_LIMIT, metaOf };

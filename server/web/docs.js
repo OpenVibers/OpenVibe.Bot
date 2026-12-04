@@ -498,6 +498,32 @@ module.exports = {
     saves(world) { const out = {}; for (const [id, p] of Object.entries(world.players)) out[id] = { score: p.score }; return out; },
 };`;
 
+const STAGE_KIT = `const kit = require('stage/kit');
+module.exports = {
+  meta: {
+    name: 'Bubble Pop', join: 'Pick a bubble', styles: ['pink', 'fish'],
+    input: { tap: true, aim: true, keys: ['up', 'down', 'left', 'right', 'a'], a: 'Dash' },
+    art: {                                        // drawn by every viewer's browser: no picture needed
+      pink: { body: 'shape', shape: 'blob', color: '#ff6a9a' },
+      fish: { body: 'parts', color: '#ff8a3d', accent: '#ffd84a', parts: [
+        { p: 'tri', x: -0.8, w: 0.55, h: 0.9, c: 'accent', swing: { deg: 24, hz: 3, at: [-0.55, 0], when: 'move' } },
+        { p: 'ellipse', x: 0.1, w: 1.5, h: 1, c: 'body', line: 0.05, lc: 'dark' },
+        { p: 'circle', x: 0.55, y: -0.12, r: 0.15, c: 'white', blink: true },
+        { p: 'circle', x: 0.59, y: -0.1, r: 0.08, c: 'eye', blink: true } ] },
+    },
+    tools: [{ name: 'spark', label: 'Sparkle here', tap: true }, { name: 'clear', label: 'Clear', confirm: 'Clear them all?' }],
+    effects: { pop: [{ fx: 'sparkle', color: '#ffd84a' }, { fx: 'word', text: '+1' }], ten: [{ fx: 'confetti' }, { fx: 'shake' }] },
+  },
+  // … init, join, input (taps, aims, keys: kit.press / kit.axis), owner, tick (kit.steer, kit.hits, kit.every) …
+  view(world) {
+    return {
+      sprites: [/* { id, player, style, x, y, flip, pace, label, say } */],
+      shapes: [/* { kind: 'star', id, x, y, r: 0.02, color: '#ffd84a', glow: '#ffe98a' } */],
+      events: kit.drain(world),
+    };
+  },
+};`;
+
 const STAGE_RULE = `{ "kind": "rule", "name": "Feeding time", "props": {
   "trigger": { "type": "every", "minutes": 30 },
   // or { "type": "daily", "at": "20:30", "tz": "America/Los_Angeles" }
@@ -620,6 +646,9 @@ function renderStagePage({ config }) {
     ].map(([k, w, p]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(w)}</td><td><code>${esc(p)}</code></td></tr>`).join('');
     const content = `
 ${kit.pageHead({ title: `The stage: games and elements on your stream`, icon: 'code', back: { href: '/docs', label: 'Build' }, lede: `What you put on your stream: a game every viewer plays together, a live counter, a picture, a button. You make it on OpenVibe.Bot, by hand or by asking your AI agent; it is drawn over your video on your OpenVibe.Live channel and over the camera in your robot's panel. OpenVibe hosts it: you write the game's rules, Bot runs them and keeps one world for everyone.` })}
+<section class="card" id="for-agents"><h2>For your AI agent</h2>
+<p>The whole guide, as one Markdown file an agent reads in one go: ${inLink('/docs/stage.md', 'openvibe.bot/docs/stage.md')}. It has the game API, characters drawn from data (vector parts, shapes, emoji), shapes, effects, the owner's tools, taps and keys, the kit's helpers, packs and every API call, with a whole game to start from. The example games are plain text beside it: ${inLink('/docs/stage/templates/star-catch.js', 'star-catch.js')}, ${inLink('/docs/stage/templates/shrimp-quest.js', 'shrimp-quest.js')}, ${inLink('/docs/stage/templates/shrimp-race.js', 'shrimp-race.js')} and ${inLink('/docs/stage/templates/pixel-board.js', 'pixel-board.js')}.</p>
+<p>Tell your agent: <em>"Read openvibe.bot/docs/stage.md and make me a game where …"</em>. It writes the game and its art; you load it on the Stage page (a pack, or paste its code), or it saves it itself through OpenVibe Bot's tools.</p></section>
 <section class="card"><h2>Where it shows</h2>
 <p>A robot's stage is drawn by one renderer in two places: over the video on the Live channel the robot is bound to (the same frame the robot's controls use), and over the camera in its panel here. A stage shows to the public once the robot is shown on your stream. Anyone signed in on the page plays as themselves; signed-out viewers play as "Guest 1", "Guest 2" while you allow guests.</p></section>
 <section class="card"><h2>Elements</h2>
@@ -631,7 +660,18 @@ ${code(STAGE_STYLE)}</section>
 <section class="card"><h2>Write a game</h2>
 <p>A game is JavaScript that sets <code>module.exports</code>. Bot runs it on its own worker in QuickJS: no network, no files, no clock but the <code>now</code> it is given, 16 MB of memory and 20 ms a turn. Its world stays inside the sandbox between turns; ten times a second (or <code>meta.tick_hz</code>, 2 to 20) Bot hands it the moves that came in, calls <code>tick</code>, and sends what <code>view</code> answers to every viewer. Every handler but <code>view</code> is optional. A handler that returns a string refuses the move in those words.</p>
 ${code(STAGE_GAME)}
-<p>Copy ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, the owner's food); code that fails is refused in words.</p></section>
+<p>Copy ${inLink('/docs/stage#star-catch', 'Star Catch')} or ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, its first tool, a key when it takes keys); code that fails is refused in words.</p></section>
+<section class="card" id="kit"><h2>The stage kit: make anything</h2>
+<p>Nothing on the stage belongs to one game: Shrimp Quest is made of the same parts as yours. A game declares, in its <code>meta</code>:</p>
+<ul>
+<li><strong>Its characters' art</strong> (<code>meta.art</code>): drawn live by each viewer's browser from data, no picture needed. A body is the <code>shrimp</code>, a <code>shape</code> (circle, square, triangle, diamond, star, hex, blob, heart, ring; with eyes), a <code>glyph</code> (letters or an emoji) or <code>parts</code>: vector art from ellipses, circles, boxes, triangles, polygons, lines and arcs, each in its own colour or the character's, able to swing (harder as it moves), bob, blink, or show only while moving. Any body takes a look (plain, glass, neon, paper, pixel) and the owner's colours. The owner can still give any character a sprite sheet in Look.</li>
+<li><strong>Its tools</strong> (<code>meta.tools</code>): the owner's buttons over the stream, each a <code>name</code>, a <code>label</code>, and whether it is placed where the owner taps or asks first.</li>
+<li><strong>Its effects</strong> (<code>meta.effects</code>): what each event looks like on every screen: a ring, a burst, bubbles, a sparkle, confetti, a word, a flash or a shake, in its colours.</li>
+<li><strong>How it is played</strong> (<code>meta.input</code>): taps, aiming (hold and drag), and keys: the arrows, WASD, A and B on a keyboard, and a pad on a touch screen.</li>
+</ul>
+<p>Its view draws sprites (each may say words in a bubble), dots and <strong>shapes</strong>: boxes, circles, rings, lines, polygons, stars and words, under or over the sprites, gliding when they have an id. <code>require('stage/kit')</code> gives movement (straight or eased like a swimmer), edges, bounces, hits, timers, ids, events, keys and leaderboards in a line each.</p>
+${code(STAGE_KIT)}
+<p>Every field is in ${inLink('/docs/stage.md', 'the guide')}.</p></section>
 <section class="card"><h2>Rules: what the stage does by itself</h2>
 <p>A rule says when and what. <strong>When</strong>: every N minutes (1 to 1440), each day at a time in your zone, or the moment a live value crosses a line (any binding, the same comparisons as show-when, at most once in its cooldown). <strong>What</strong>, up to four in order, as you: one of the game's owner tools, a poll closed, opened or reset, or another element shown or hidden. Rules run while your stage is open (someone watching it, when the game runs too); each one's last runs are kept, with what every action answered, and the Stage page has <em>Run it now</em>. Nothing in a rule is code, and viewers never see one.</p>
 ${code(STAGE_RULE)}</section>
@@ -644,10 +684,11 @@ ${code(STAGE_OPTIONS)}
 <li><code>sprites</code>: up to 300 of <code>{ id, player?, style, anim, x, y, size, flip, angle, label }</code>. The renderer eases each one from where it was to where the view puts it, so ten views a second move smoothly. <code>player</code> marks a viewer's own sprite (they see a ring under it).</li>
 <li><code>dots</code>: up to 600 of <code>{ x, y, r, color }</code>: food, bubbles, pellets. <code>r</code> is a share of the video's height.</li>
 <li><code>hud</code>: up to 24 named numbers or words, for text, stats and meters.</li>
-<li><code>events</code>: <code>{ type, x, y, text }</code>, for a moment's effect: <code>eat</code> (bubbles and +1), <code>food</code> (a ripple), <code>upgrade</code> (a ring and its name).</li>
+<li><code>shapes</code>: up to 200 of <code>{ kind: rect | circle | ring | line | poly | star | text, x, y, … , color, alpha, angle, z, glow, id }</code>: the world's obstacles, zones, stars and words.</li>
+<li><code>events</code>: <code>{ type, x, y, text, fx?, color? }</code>, for a moment: a sound (one per type, the owner's), and the effect <code>meta.effects</code> gives its type (Shrimp Quest's <code>eat</code> is bubbles and a +1).</li>
 <li><code>players</code>: each player's own line, <code>{ [player id]: { hud: { size, pellets }, actions: [{ name, args, label, words, enabled }] } }</code>. Bot sends each viewer only their own: their numbers (labelled by <code>meta.you</code>) and the moves the game offers them (under the button <code>meta.actions</code> names, "Upgrades"); a move sends <code>input</code> with that name and args.</li>
 <li><code>boards</code>: up to 4 rankings, <code>{ biggest: [{ name, value, player }] }</code>, for leaderboard elements.</li>
-<li>A sprite may carry <code>tint</code> (its colour when drawn for you) and <code>glow</code> (a shine around it).</li>
+<li>A sprite may carry <code>tint</code> (its colour when drawn for you), <code>glow</code> (a shine around it), <code>say</code> (words in a bubble), <code>pace</code> (how hard it moves), <code>angle</code>, <code>alpha</code> and <code>z</code>.</li>
 </ul>
 <p>On a Live channel the page tells the overlay the stream's own size, so taps land on the video whatever its shape.</p></section>
 <section class="card"><h2>What Bot keeps, whatever the game says</h2>
@@ -674,6 +715,8 @@ ${code(STAGE_PACK)}</section>
 ${code(STAGE_CALLS)}</section>
 <section class="card" id="shrimp-quest"><h2>Shrimp Quest</h2>
 <p>The first game, for a tank of opae ula: viewers pick a shrimp (yours: names and colours are options, sprite sheets are Look), tap where it swims, and grow by eating the food you drop (where you tap, or at random) or that the tank drops by itself on a timer. Whoever reaches a pellet first eats it; growth, pellets and upgrades (a faster tail, a better nose, a glow) are kept per account; the biggest ever and the hungriest are its boards. Speed, growth, the biggest size, food, smell, how long a shrimp stays after its viewer leaves, names and upgrade prices are all options. You remove a shrimp, clear the food or reset the tank from the overlay. Read its code with <code>stage_template</code> or <code>GET /api/v1/robots/rob_…/stage/templates/shrimp-quest</code>.</p></section>
+<section class="card" id="star-catch"><h2>Star Catch</h2>
+<p>The kit's example (<code>star-catch</code>): viewers pick a critter (a blob, a fish or a bot, drawn from parts), steer it by tapping or dragging where it should go or with the arrow keys, dash with A, and catch the stars you drop where you tap or in a shower, or that appear by themselves. Every tenth star rains confetti. Its code is ${inLink('/docs/stage/templates/star-catch.js', 'star-catch.js')}: start your own game from it.</p></section>
 <section class="card" id="more-games"><h2>Shrimp Race and Pixel Board</h2>
 <p><strong>Shrimp Race</strong> (<code>shrimp-race</code>): viewers pick a racer and tap anywhere to swim it across; once enough are in (an option) a countdown starts the round by itself, the first over the line wins, and after a break the next round begins. Wins are kept per account and are its board (<code>wins</code>). Options: the racers, taps to cross, the countdown, the break, racers to start, names. Owner tools: <code>start</code>, <code>stop</code>, <code>remove</code>, <code>reset</code>, <code>reset_wins</code>.</p>
 <p><strong>Pixel Board</strong> (<code>pixel-board</code>): a board of lights over the stream that everyone paints together, one dot at a time with a wait between dots. The colours (up to eight; viewers pick and change theirs), the columns and rows (576 dots at most), the dot size, the empty dots shown or not, the wait and how long dots stay are options; dots painted are kept per account and are its board (<code>painted</code>). Owner tools: <code>clear</code>, <code>clear_player</code>, <code>fill</code>, <code>remove</code>. Its join picker shows colours, not drawings: a game says <code>meta.picker: 'swatch'</code> for that.</p></section>`;

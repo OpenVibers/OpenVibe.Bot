@@ -9,6 +9,13 @@
  *   cleanSettings(s)               → a game's rules: { max_players, tap_ms, guests }
  *   cleanView(view)                → the view every viewer draws (stage.view@1), clamped; never trusted as sent
  *   bindingsOf(text)               → the {names} a text uses
+ *   cleanCharacter(s, { art })     → one character's look (a sheet, or drawn: shrimp, shape, glyph or parts)
+ *   cleanTools / cleanEffects / cleanInput / cleanArt   → a game's own declarations (meta), checked
+ *
+ * The stage kit (the owner, 12-03: "anyone can make completely custom stuff using the same system as Shrimp Quest"):
+ * nothing here is a shrimp's. A game declares its characters' art (meta.art: drawn bodies and vector parts), its owner
+ * tools (meta.tools), what its events look like (meta.effects) and how viewers play (meta.input: taps, aiming, keys);
+ * its view draws sprites, dots, shapes and words. Shrimp Quest is one game made of these, like any other.
  */
 const { BotError, storable } = require('../util');
 
@@ -135,28 +142,155 @@ function cleanProps(kind, props = {}) {
 // A drawn character's looks and markings (public/stage-view.js draws them).
 const LOOKS = ['plain', 'glass', 'robot', 'paper', 'neon', 'pixel'];
 const PATTERNS = ['none', 'stripes', 'spots', 'band'];
+// What a drawn character is: the shrimp, a shape, a glyph (a letter or an emoji), or parts (vector art: ellipses, boxes,
+// polygons and lines in a box from -1 to 1, facing right, each able to swing, bob or blink).
+const BODIES = ['shrimp', 'shape', 'glyph', 'parts'];
+const SHAPES = ['circle', 'square', 'triangle', 'diamond', 'star', 'hex', 'blob', 'heart', 'ring'];
+const PART_KINDS = ['ellipse', 'circle', 'rect', 'poly', 'line', 'tri', 'arc'];
+// A part's colour: its own, or one of the character's (body: its colour, accent, dark and light: shades of it, eye).
+const PART_COLORS = ['body', 'accent', 'dark', 'light', 'eye', 'white', 'black'];
+const LIMITS_ART = Object.freeze({ parts: 48, points: 16, art: 16 });
+
+const pc = (v, def) => (COLOR.test(String(v || '')) || PART_COLORS.includes(v) ? String(v) : def);
+const n2 = (v, lo, hi, def) => Math.round(num(v, lo, hi, def) * 1000) / 1000;
+/** Vector parts: what each one is, where, its colour, and how it moves (swing about a point, bob, blink). */
+function cleanParts(list) {
+    const out = [];
+    for (const p of Array.isArray(list) ? list.slice(0, LIMITS_ART.parts) : []) {
+        if (!p || typeof p !== 'object' || !PART_KINDS.includes(p.p)) continue;
+        const o = { p: p.p, x: n2(p.x, -2, 2, 0), y: n2(p.y, -2, 2, 0), c: pc(p.c, 'body') };
+        if (['ellipse', 'rect', 'tri', 'arc'].includes(p.p)) { o.w = n2(p.w, 0, 4, 1); o.h = n2(p.h, 0, 4, 1); }
+        if (p.p === 'circle') o.r = n2(p.r, 0, 2, 0.5);
+        if (p.p === 'poly' || p.p === 'line') {
+            o.pts = (Array.isArray(p.pts) ? p.pts : []).slice(0, LIMITS_ART.points).filter((q) => Array.isArray(q) && q.length >= 2)
+                .map((q) => [n2(q[0], -2, 2, 0), n2(q[1], -2, 2, 0)]);
+            if (o.pts.length < 2) continue;
+        }
+        if (p.p === 'arc') { o.from = n2(p.from, -360, 360, 0); o.to = n2(p.to, -360, 360, 180); }
+        if (p.a !== undefined) o.a = n2(p.a, 0, 1, 1);
+        if (p.rot !== undefined) o.rot = n2(p.rot, -360, 360, 0);
+        if (p.round !== undefined && p.p === 'rect') o.round = n2(p.round, 0, 1, 0);
+        // A line's width, or an outline round any other part (in the body's units: 0.05 is thin, 0.2 bold).
+        if (p.line !== undefined) o.line = n2(p.line, 0, 0.5, 0.06);
+        if (p.p === 'line' && o.line === undefined) o.line = 0.06;
+        if (p.lc !== undefined) o.lc = pc(p.lc, 'dark');
+        if (p.swing && typeof p.swing === 'object') {
+            o.swing = { deg: n2(p.swing.deg, -120, 120, 15), hz: n2(p.swing.hz, 0, 12, 2), phase: n2(p.swing.phase, 0, 1, 0),
+                at: Array.isArray(p.swing.at) ? [n2(p.swing.at[0], -2, 2, 0), n2(p.swing.at[1], -2, 2, 0)] : [o.x, o.y],
+                when: ['move', 'still'].includes(p.swing.when) ? p.swing.when : 'always' };
+        }
+        if (p.bob && typeof p.bob === 'object') o.bob = { dy: n2(p.bob.dy, -1, 1, 0.05), hz: n2(p.bob.hz, 0, 12, 1.5), phase: n2(p.bob.phase, 0, 1, 0) };
+        if (p.blink === true) o.blink = true;
+        // Drawn only while it moves (a thruster's flame) or only while still.
+        if (['move', 'still'].includes(p.show)) o.show = p.show;
+        out.push(o);
+    }
+    return out;
+}
+
+/**
+ * One character's look: an uploaded sprite sheet (asset, frame size, rows), or drawn by every viewer's browser — the
+ * shrimp, a shape, a glyph or vector parts — in a look (plain, glass, robot, paper, neon, pixel) and colours. art: a
+ * game's own (meta.art): drawn only, no sheet (the code uploads nothing), and nothing defaulted that the owner's own
+ * style of the same key should not override.
+ */
+function cleanCharacter(s, { art = false, name = '' } = {}) {
+    const at = name ? `style ${name}: ` : '';
+    const o = {};
+    if (!art) {
+        if (s.asset != null && !ASSET.test(String(s.asset))) throw bad(`${at}asset must be an uploaded asset's id`);
+        const anims = {};
+        for (const [a, v] of Object.entries(s.anims && typeof s.anims === 'object' ? s.anims : {}).slice(0, 8)) {
+            if (!NAME.test(a)) throw bad(`${at}an animation is a short name`);
+            anims[a] = { row: Math.round(num(v && v.row, 0, 63, 0)), frames: Math.round(num(v && v.frames, 1, 64, 1)), fps: num(v && v.fps, 0, 60, 8) };
+        }
+        Object.assign(o, { asset: s.asset ? String(s.asset) : null, frame_w: Math.round(num(s.frame_w, 1, 4096, 64)), frame_h: Math.round(num(s.frame_h, 1, 4096, 64)),
+            faces: s.faces === 'left' ? 'left' : 'right', anims, color: COLOR.test(String(s.color || '')) ? s.color : null });
+    } else {
+        if (s.faces === 'left') o.faces = 'left';
+        if (COLOR.test(String(s.color || ''))) o.color = s.color;
+        if (typeof s.label === 'string') o.label = storable(s.label).slice(0, 24);
+    }
+    // Drawn (no sheet, or under one): what it is, how, an accent, markings.
+    if (BODIES.includes(s.body)) o.body = s.body;
+    if (LOOKS.includes(s.look)) o.look = s.look;
+    if (COLOR.test(String(s.accent || ''))) o.accent = s.accent;
+    if (PATTERNS.includes(s.pattern)) o.pattern = s.pattern;
+    if (SHAPES.includes(s.shape)) o.shape = s.shape;
+    if (typeof s.glyph === 'string' && s.glyph.trim()) o.glyph = [...storable(s.glyph).trim()].slice(0, 8).join('');
+    if (typeof s.eyes === 'boolean') o.eyes = s.eyes;
+    if (s.parts !== undefined) { const parts = cleanParts(s.parts); if (parts.length) o.parts = parts; }
+    // A picture of one frame swims (its body bends); still: it does not.
+    if (s.still === 'still') o.still = 'still';
+    return o;
+}
+
+/** A game's own characters' art (meta.art): { key: a drawn character }, at most 16. */
+function cleanArt(art) {
+    const out = {};
+    for (const [k, v] of Object.entries(art && typeof art === 'object' && !Array.isArray(art) ? art : {}).slice(0, LIMITS_ART.art)) {
+        if (!NAME.test(k) || !v || typeof v !== 'object') continue;
+        out[k] = cleanCharacter(v, { art: true });
+    }
+    return out;
+}
+
+// What an event looks like on every screen: built-in effects, each with a colour and words.
+const FX = ['ring', 'burst', 'bubbles', 'word', 'flash', 'shake', 'confetti', 'sparkle'];
+function cleanRecipe(r) {
+    if (typeof r === 'string') r = { fx: r };
+    if (!r || typeof r !== 'object' || !FX.includes(r.fx)) return null;
+    const o = { fx: r.fx };
+    if (COLOR.test(String(r.color || ''))) o.color = r.color;
+    if (typeof r.text === 'string') o.text = storable(r.text).slice(0, 24);
+    if (r.count !== undefined) o.count = Math.round(num(r.count, 1, 40, 8));
+    if (r.size !== undefined) o.size = n2(r.size, 0.2, 4, 1);
+    if (r.life !== undefined) o.life = Math.round(num(r.life, 100, 4000, 800));
+    return o;
+}
+/** meta.effects: { event: an effect or a list of them }, at most 16 events, 3 effects each. */
+function cleanEffects(fx) {
+    const out = {};
+    for (const [ev, v] of Object.entries(fx && typeof fx === 'object' && !Array.isArray(fx) ? fx : {}).slice(0, 16)) {
+        if (!NAME.test(ev)) continue;
+        const list = (Array.isArray(v) ? v : [v]).slice(0, 3).map(cleanRecipe).filter(Boolean);
+        if (list.length) out[ev] = list;
+    }
+    return out;
+}
+
+/**
+ * meta.tools: the owner's (and Mods') tools, each an owner action of the game: [{ name, label, words, tap, args,
+ * confirm }]. tap: the owner taps the play area where it happens (its x and y join the args). The same name may be
+ * listed twice (food here, food anywhere).
+ */
+function cleanTools(list) {
+    const out = [];
+    for (const t of Array.isArray(list) ? list.slice(0, 8) : []) {
+        if (!t || typeof t !== 'object' || !NAME.test(String(t.name || '')) || ['settings', 'reset'].includes(t.name)) continue;
+        let args = t.args && typeof t.args === 'object' && !Array.isArray(t.args) ? t.args : {};
+        if (JSON.stringify(args).length > 300) args = {};
+        out.push({ name: String(t.name), label: storable(String(t.label || t.name)).slice(0, 30), ...(typeof t.words === 'string' ? { words: storable(t.words).slice(0, 80) } : {}),
+            tap: t.tap === true, args: JSON.parse(JSON.stringify(args)), ...(typeof t.confirm === 'string' ? { confirm: storable(t.confirm).slice(0, 60) } : {}) });
+    }
+    return out;
+}
+
+// How viewers play: taps (a point), aim (the point follows a held finger or mouse), keys (arrows, WASD, A and B; a pad
+// on a touch screen).
+const KEYS = ['up', 'down', 'left', 'right', 'a', 'b'];
+function cleanInput(i) {
+    const o = i && typeof i === 'object' ? i : {};
+    const keys = o.keys === true ? KEYS.slice() : (Array.isArray(o.keys) ? KEYS.filter((k) => o.keys.includes(k)) : []);
+    return { tap: o.tap !== false, aim: o.aim === true, keys, ...(typeof o.a === 'string' ? { a: storable(o.a).slice(0, 12) } : {}), ...(typeof o.b === 'string' ? { b: storable(o.b).slice(0, 12) } : {}) };
+}
 
 function cleanKindProps(kind, p) {
     if (kind === 'game') {
         const styles = {};
         for (const [name, s] of Object.entries(p.styles && typeof p.styles === 'object' ? p.styles : {}).slice(0, 12)) {
-            if (!NAME.test(name) || !s || typeof s !== 'object') throw bad('a style is a short name with a sprite sheet');
-            if (s.asset != null && !ASSET.test(String(s.asset))) throw bad(`style ${name}: asset must be an uploaded asset's id`);
-            const anims = {};
-            for (const [a, v] of Object.entries(s.anims && typeof s.anims === 'object' ? s.anims : {}).slice(0, 8)) {
-                if (!NAME.test(a)) throw bad(`style ${name}: an animation is a short name`);
-                anims[a] = { row: Math.round(num(v && v.row, 0, 63, 0)), frames: Math.round(num(v && v.frames, 1, 64, 1)), fps: num(v && v.fps, 0, 60, 8) };
-            }
-            styles[name] = {
-                asset: s.asset ? String(s.asset) : null, frame_w: Math.round(num(s.frame_w, 1, 4096, 64)), frame_h: Math.round(num(s.frame_h, 1, 4096, 64)),
-                faces: s.faces === 'left' ? 'left' : 'right', anims, color: COLOR.test(String(s.color || '')) ? s.color : null,
-                // Drawn (no sheet, or under one): how — plain, glass, robot, paper, neon, pixel; an accent; markings.
-                ...(LOOKS.includes(s.look) ? { look: s.look } : {}),
-                ...(COLOR.test(String(s.accent || '')) ? { accent: s.accent } : {}),
-                ...(PATTERNS.includes(s.pattern) ? { pattern: s.pattern } : {}),
-                // A picture of one frame swims (its body bends); still: it does not.
-                ...(s.still === 'still' ? { still: 'still' } : {}),
-            };
+            if (!NAME.test(name) || !s || typeof s !== 'object') throw bad('a style is a short name with a sprite sheet or a drawn look');
+            styles[name] = cleanCharacter(s, { name });
         }
         // The game's own options (its meta.options says what they are): kept as set, checked against the schema when the
         // game runs (resolveOptions), so a game that adds or drops an option never makes an element unreadable.
@@ -293,10 +427,42 @@ function cleanElement(body = {}, partial = false, had = null) {
 }
 
 // ── The view a game answers (stage.view@1): clamped and cut to size; anything else is dropped ─────────────────────────
-const LIMITS = Object.freeze({ sprites: 300, dots: 600, events: 40, hud: 24, label: 32 });
+const LIMITS = Object.freeze({ sprites: 300, dots: 600, shapes: 200, events: 40, hud: 24, label: 32 });
+// A shape in the world, under the sprites (z below 0) or over them: a box, a circle, a ring, a line, a polygon, a star or
+// words. Sizes are shares of the play area's height (w and x2 of its width).
+const SHAPE_KINDS = ['rect', 'circle', 'ring', 'line', 'poly', 'star', 'text'];
+function cleanShape(s) {
+    if (!s || typeof s !== 'object' || !SHAPE_KINDS.includes(s.kind)) return null;
+    const x = Number(s.x); const y = Number(s.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const pos = (v) => round(Math.min(1.2, Math.max(-0.2, Number(v))));
+    const o = { kind: s.kind, x: pos(x), y: pos(y), color: COLOR.test(String(s.color || '')) ? s.color : '#ffffff' };
+    if (s.id != null) o.id = String(s.id).slice(0, 40);
+    if (s.kind === 'rect') { o.w = round(num(s.w, 0, 1.4, 0.1)); o.h = round(num(s.h, 0, 1.4, 0.1)); if (s.round !== undefined) o.round = round(num(s.round, 0, 0.2, 0)); }
+    if (['circle', 'ring', 'star'].includes(s.kind)) o.r = round(num(s.r, 0.002, 0.8, 0.03));
+    if (s.kind === 'line') { o.x2 = pos(Number.isFinite(Number(s.x2)) ? s.x2 : x); o.y2 = pos(Number.isFinite(Number(s.y2)) ? s.y2 : y); }
+    if (s.kind === 'poly') {
+        o.points = (Array.isArray(s.points) ? s.points : []).slice(0, 24).filter((q) => Array.isArray(q) && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1]))).map((q) => [pos(q[0]), pos(q[1])]);
+        if (o.points.length < 3) return null;
+    }
+    if (s.kind === 'text') {
+        o.text = typeof s.text === 'string' ? storable(s.text).slice(0, 60) : '';
+        if (!o.text) return null;
+        o.size = round(num(s.size, 0.01, 0.3, 0.04));
+        o.align = ['left', 'right'].includes(s.align) ? s.align : 'center';
+    }
+    // Lines and rings are drawn; boxes, circles, polygons and stars are filled unless fill is false.
+    if (['ring', 'line'].includes(s.kind) || s.fill === false) o.width = round(num(s.width, 0.001, 0.05, 0.004));
+    if (s.fill === false && !['ring', 'line', 'text'].includes(s.kind)) o.fill = false;
+    if (s.alpha !== undefined) o.alpha = round(num(s.alpha, 0, 1, 1));
+    if (s.angle !== undefined) o.angle = round(num(s.angle, -360, 360, 0));
+    if (s.z !== undefined) o.z = Math.round(num(s.z, -9, 9, 0));
+    if (COLOR.test(String(s.glow || ''))) o.glow = s.glow;
+    return o;
+}
 const round = (n) => Math.round(n * 1e4) / 1e4;
 function cleanView(view) {
-    if (!view || typeof view !== 'object') return { sprites: [], dots: [], hud: {}, events: [] };
+    if (!view || typeof view !== 'object') return { sprites: [], dots: [], shapes: [], hud: {}, events: [] };
     const sprites = [];
     for (const s of Array.isArray(view.sprites) ? view.sprites.slice(0, LIMITS.sprites) : []) {
         if (!s || typeof s !== 'object' || (typeof s.id !== 'string' && typeof s.id !== 'number')) continue;
@@ -311,8 +477,14 @@ function cleanView(view) {
             flip: s.flip === true, angle: round(num(s.angle, -360, 360, 0)), label: typeof s.label === 'string' ? storable(s.label).slice(0, LIMITS.label) : '',
             ...(COLOR.test(String(s.glow || '')) ? { glow: String(s.glow) } : {}), ...(COLOR.test(String(s.tint || '')) ? { tint: String(s.tint) } : {}),
             ...(s.mine === true ? { mine: true } : {}), ...(typeof s.player === 'string' ? { player: s.player.slice(0, 64) } : {}),
+            // Words in a bubble over it, how see-through it is, and which sprites it is drawn over (higher z on top).
+            ...(typeof s.say === 'string' && s.say.trim() ? { say: storable(s.say).trim().slice(0, 48) } : {}),
+            ...(s.alpha !== undefined && Number.isFinite(Number(s.alpha)) ? { alpha: round(num(s.alpha, 0.05, 1, 1)) } : {}),
+            ...(s.z !== undefined && Number.isFinite(Number(s.z)) ? { z: Math.round(num(s.z, -9, 9, 0)) } : {}),
         });
     }
+    const shapes = [];
+    for (const s of Array.isArray(view.shapes) ? view.shapes.slice(0, LIMITS.shapes) : []) { const c = cleanShape(s); if (c) shapes.push(c); }
     const dots = [];
     for (const d of Array.isArray(view.dots) ? view.dots.slice(0, LIMITS.dots) : []) {
         if (!d || typeof d !== 'object') continue;
@@ -330,7 +502,9 @@ function cleanView(view) {
     const events = [];
     for (const e of Array.isArray(view.events) ? view.events.slice(0, LIMITS.events) : []) {
         if (!e || typeof e !== 'object' || !NAME.test(String(e.type || ''))) continue;
-        events.push({ type: String(e.type), x: round(num(e.x, 0, 1, 0.5)), y: round(num(e.y, 0, 1, 0.5)), ...(typeof e.text === 'string' ? { text: storable(e.text).slice(0, 60) } : {}) });
+        events.push({ type: String(e.type), x: round(num(e.x, 0, 1, 0.5)), y: round(num(e.y, 0, 1, 0.5)), ...(typeof e.text === 'string' ? { text: storable(e.text).slice(0, 60) } : {}),
+            // Its own effect, else the game's meta.effects for its type.
+            ...(FX.includes(e.fx) ? { fx: e.fx } : {}), ...(COLOR.test(String(e.color || '')) ? { color: e.color } : {}) });
     }
     // Each player's own line (game.you.*): their numbers and the moves the game offers them (an upgrade, a dash). Bot
     // sends each viewer only their own line.
@@ -356,7 +530,7 @@ function cleanView(view) {
             ...(typeof r.player === 'string' ? { player: r.player.slice(0, 64) } : {}),
         }));
     }
-    return { sprites, dots, hud, events, players, boards };
+    return { sprites, dots, shapes, hud, events, players, boards };
 }
 
 function hudOf(h) {
@@ -461,4 +635,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { LOOKS, PATTERNS, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
