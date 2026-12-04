@@ -29,18 +29,21 @@ const KINDS = Object.freeze({
     stat: { label: 'Stat', words: 'A label and one live value, big.', props: ['label', 'value', 'unit', 'color'] },
     meter: { label: 'Meter', words: 'A bar between two numbers, filled by a live value.', props: ['label', 'value', 'min', 'max', 'color'] },
     image: { label: 'Image', words: 'A picture you uploaded (PNG, WebP or GIF).', props: ['asset', 'alt', 'fit'] },
-    button: { label: 'Button', words: 'A press: a game action for viewers, or an owner tool (drop food, reset).', props: ['label', 'action', 'name', 'args', 'who', 'color'] },
+    button: { label: 'Button', words: 'A press: a game action for viewers, or an owner tool (drop food, reset).', props: ['label', 'action', 'name', 'args', 'who', 'color', 'chat'] },
     leaderboard: { label: 'Leaderboard', words: 'A game\'s ranking, live: the biggest shrimp, the top scores.', props: ['board', 'title', 'rows', 'value_label', 'color'] },
     timer: { label: 'Timer', words: 'A countdown to a moment, a stopwatch from one, or the clock.', props: ['mode', 'to', 'since', 'label', 'done'] },
     goal: { label: 'Goal', words: 'Progress toward a number: a bar, the count and the target.', props: ['label', 'value', 'target', 'unit', 'color'] },
     ticker: { label: 'Ticker', words: 'Words that scroll across, with live values in {braces}.', props: ['text', 'speed'] },
     shape: { label: 'Shape', words: 'A box, a frame or a band of colour, to lay things out on.', props: ['fill', 'fill_to', 'opacity'] },
-    poll: { label: 'Poll', words: 'A question viewers vote on, counted live on the stream.', props: ['question', 'choices', 'who', 'results'] },
+    poll: { label: 'Poll', words: 'A question viewers vote on, counted live on the stream.', props: ['question', 'choices', 'who', 'results', 'chat'] },
 });
 const NO_STYLE = new Set(['game']);
 const FONTS = ['system', 'rounded', 'serif', 'mono', 'display'];
 const ANIMATIONS = ['none', 'fade', 'pop', 'slide', 'pulse', 'float', 'glow'];
 const OPS = ['>', '>=', '<', '<=', '=', '!=', 'set', 'empty'];
+const CHAT_WORD = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
+/** An answer as a chat word: "Algae wafer" → algaewafer (and its first word, algae, when no other answer has it). */
+const chatSlug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const VISIBLE = new Set(['everyone', 'signed_in', 'owner']);
 
 const num = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
@@ -187,7 +190,7 @@ function cleanKindProps(kind, p) {
         const question = str(p.question, 'question', 120, { required: true });
         const choices = (Array.isArray(p.choices) ? p.choices : []).map((c, i) => str(c, `choice ${i + 1}`, 40)).filter(Boolean).slice(0, 6);
         if (choices.length < 2) throw bad('a poll needs two choices or more (six at most)');
-        return { question, choices, who: p.who === 'signed_in' ? 'signed_in' : 'everyone', results: p.results === 'after' ? 'after' : 'live' };
+        return { question, choices, who: p.who === 'signed_in' ? 'signed_in' : 'everyone', results: p.results === 'after' ? 'after' : 'live', chat: p.chat !== false };
     }
     if (kind === 'button') {
         const action = str(p.action, 'action', 20, { required: true });
@@ -198,7 +201,11 @@ function cleanKindProps(kind, p) {
         if (JSON.stringify(args).length > 500) throw bad('a button\'s args are at most 500 characters');
         args = JSON.parse(JSON.stringify(args));
         const who = action === 'game.owner' ? 'owner' : (['everyone', 'signed_in'].includes(p.who) ? p.who : 'everyone');
-        return { label: str(p.label, 'label', 40, { required: true }), action, name, args, who, color: COLOR.test(String(p.color || '')) ? p.color : '' };
+        // Its chat word: !feed in the channel's chat presses it (OpenVibe.Live forwards the word; Bot checks who may).
+        const chat = str(p.chat, 'chat', 40).replace(/^!/, '').toLowerCase();
+        if (chat && !CHAT_WORD.test(chat)) throw bad('a chat word is one word of letters, digits, - _ or . (it is typed as !word)');
+        if (/^[1-6]$/.test(chat)) throw bad('!1 to !6 are a poll\'s votes: pick another word');
+        return { label: str(p.label, 'label', 40, { required: true }), action, name, args, who, color: COLOR.test(String(p.color || '')) ? p.color : '', ...(chat ? { chat } : {}) };
     }
     throw bad(`there is no element kind ${kind}`);
 }
@@ -382,4 +389,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };

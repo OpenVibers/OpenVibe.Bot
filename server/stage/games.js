@@ -21,7 +21,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions } = require('./catalog');
+const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions, chatSlug } = require('./catalog');
 const { present } = require('./store');
 const { createStagePolls } = require('./polls');
 
@@ -341,6 +341,45 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         await broadcastFrames(robotId);
     }
 
+    /**
+     * A word typed as !word in a bound channel's chat (OpenVibe.Live forwards it as the viewer): a vote in an open poll
+     * that takes chat votes (!1 .. !6, or an answer's own word), or a button with that chat word (an owner tool for the
+     * owner and Mods, a move for the rest). → { handled, ok, message } in the viewer's words; handled false: not the
+     * stage's (Live then tries the robot's own button of that name).
+     */
+    async function chat(viewer, word) {
+        const list = (await elementsOf(viewer.robotId)).filter((e) => canSee(e, viewer));
+        const w = String(word || '').toLowerCase();
+        const slug = chatSlug(w);
+        for (const e of [...list].reverse()) {
+            if (e.kind !== 'poll' || e.props.chat === false) continue;
+            const choices = e.props.choices || [];
+            let i = /^[1-6]$/.test(w) ? Number(w) - 1 : choices.findIndex((c) => chatSlug(c) === slug);
+            if (i < 0 && slug) {
+                const firsts = choices.map((c) => chatSlug(String(c).split(/\s+/)[0]));
+                if (firsts.filter((f) => f === slug).length === 1) i = firsts.indexOf(slug);
+            }
+            if (i < 0 || i >= choices.length) continue;
+            const state = await polls.frame(e, viewer);
+            if (state.closed && /^[1-6]$/.test(w)) continue;   // a number goes to the open poll, if there is one
+            const r = await polls.vote(viewer, { element: e.id, choice: i });
+            if (r.quiet) return { handled: true, ok: true };
+            return { handled: true, ok: r.ok, message: r.ok ? `You voted ${choices[i]}.` : r.error };
+        }
+        const button = list.find((e) => e.kind === 'button' && e.props.chat && e.props.chat === w);
+        if (!button) return { handled: false };
+        const p = button.props;
+        const answer = await new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ ok: true }), 1500);
+            const reply = (r) => { clearTimeout(timer); resolve(r); };
+            const r = p.action === 'game.owner'
+                ? owner(viewer, { action: p.name, args: p.args || {} }, reply)
+                : input(viewer, { input: { type: p.name, args: p.args || {} } }, reply);
+            if (!r.ok || !r.pending) { clearTimeout(timer); resolve(r); }
+        });
+        return { handled: true, ok: answer.ok !== false, message: answer.ok === false ? (answer.error || 'That did not work.') : `${p.label}: done.` };
+    }
+
     async function close() {
         closed = true;
         await polls.close().catch(() => {});
@@ -394,7 +433,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, _games: games, _polls: polls };
+    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, _games: games, _polls: polls };
 }
 
 /** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */

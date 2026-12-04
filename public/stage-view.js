@@ -704,6 +704,8 @@
     function footFor(e) {
         const foot = el('div', 'stage-poll-foot');
         foot.append(el('span', 'stage-poll-total'));
+        const n = ((e.props && e.props.choices) || []).length;
+        if (e.props && e.props.chat !== false && n) foot.append(el('span', 'stage-poll-chat', { text: `In chat: !1${n > 1 ? `–!${n}` : ''}` }));
         if (frame && frame.tools) {
             const close = el('button', 'stage-chip is-small', { type: 'button', 'data-poll-tool': 'close' });
             close.addEventListener('click', () => { const s = polls[e.id]; ask('stage_poll', { element: e.id, action: s && s.closed ? 'open' : 'close' }, 'poll'); });
