@@ -172,7 +172,7 @@ const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
 
-function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, stageGallery = null, releaseLastmod } = {}) {
+function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, stageGallery = null, stageTape = null, releaseLastmod } = {}) {
     const r = express.Router();
     // The machines hub belongs to OpenVibe Link (owner, 11-09): every /machines path answers a 301 to Link's hub,
     // signed in or not, so nobody sees a sign-in bounce on the way. There is no page behind this path here any more.
@@ -254,6 +254,37 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/stage-editor.js', asset('stage-editor.js', 'application/javascript'));   // the Stage page (server/stage/page.js)
     r.get('/panel/stage-sprites.js', asset('stage-sprites.js', 'application/javascript'));   // its sheets from a video or GIF
     r.get('/panel/stage-replay.js', asset('stage-replay.js', 'application/javascript'));   // a recorded game, played back
+    r.get('/panel/stage-tape.js', asset('stage-tape.js', 'application/javascript'));   // a stage on tape, over a recording
+    // The stage on tape (server/stage/tape.js): a recording of the stream plays its game too. OpenVibe.Video's watch
+    // page frames /stage/tape/<robot> over the video and hands it the video's time; the page reads the pieces it needs.
+    // Only a robot whose stage is on its stream (embed_public) answers: what everyone watching it saw, nothing more.
+    const TAPE_ROBOT = /^rob_[0-9A-Za-z_-]{6,64}$/;
+    const tapeOrigins = (config.tape && config.tape.origins) || [];
+    const tapeRobot = async (id) => {
+        if (!stageTape || !domain || !TAPE_ROBOT.test(String(id || ''))) return null;
+        const robot = await domain.robots.get(id).catch(() => null);
+        return robot && robot.embed_public ? robot : null;
+    };
+    r.get('/stage/tape/:robot', async (req, res, next) => {
+        try {
+            if (!await tapeRobot(req.params.robot)) return res.status(404).type('text/plain').send('no such stage');
+            res.setHeader('Content-Security-Policy', ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
+                `frame-ancestors 'self' ${tapeOrigins.join(' ')}`, "object-src 'none'", "base-uri 'self'"].join('; '));
+            res.setHeader('Cache-Control', 'public, max-age=300');
+            return res.type('html').send(require('../stage/page').renderTape({ robot: req.params.robot, parentOrigins: tapeOrigins }));
+        } catch (e) { return next(e); }
+    });
+    r.get('/stage/tape/:robot/pieces.json', async (req, res, next) => {
+        try {
+            if (!await tapeRobot(req.params.robot)) return res.status(404).json({ code: 'bot.robot_not_found', detail: 'no such stage' });
+            const from = Math.round(Number(req.query.from)); const to = Math.round(Number(req.query.to));
+            if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) return res.status(422).json({ code: 'bot.invalid_request', detail: 'from and to are times in ms' });
+            const pieces = await stageTape.pieces(req.params.robot, from, Math.min(to, from + 5 * 60 * 1000));
+            // A stretch long over is the same forever; one still being taped is not.
+            res.setHeader('Cache-Control', to < Date.now() - 2 * 60 * 1000 ? 'public, max-age=3600' : 'no-store');
+            return res.json({ pieces });
+        } catch (e) { return next(e); }
+    });
     // A game played by pretend viewers, played back in the stage's renderer (the Stage page's Try it hands it the
     // recording). A shell: it shows nothing until it is given one, and holds no robot's data.
     r.get('/stage/replay', (req, res) => {

@@ -92,7 +92,9 @@ function createApp(opts = {}) {
     domain.crowdMixers = require('./crowd/store').createMixerStore({ db, now });
     // The stage (server/stage): what a robot's owner puts on their stream, and its game, run here in QuickJS.
     domain.stage = require('./stage/store').createStageStore({ db, now });
-    const stageGames = opts.stageGames || require('./stage/games').createStageGames({ store: domain.stage, hub: hub.stageHub(), log, now });
+    // The stage on tape (server/stage/tape.js): a running game's frames, kept so the stream's recordings play it too.
+    const stageTape = opts.stageTape || require('./stage/tape').createStageTape({ db, now, log });
+    const stageGames = opts.stageGames || require('./stage/games').createStageGames({ store: domain.stage, hub: hub.stageHub(), log, now, tape: stageTape });
     hub.bindStage(stageGames);
     // Stage games on OpenVibe.Design's gallery (server/stage/gallery.js): shared as their owner, taken onto a robot.
     const stageGallery = opts.stageGallery || require('./stage/gallery').createStageGallery({ config, fetchImpl, log });
@@ -258,7 +260,7 @@ function createApp(opts = {}) {
     app.use(viewerMiddleware(userAuth));
     // Crowd mixers shared on OpenVibe.Design's gallery and copied from it (plan §H2 stage 3).
     const mixerGallery = opts.mixerGallery || require('./crowd/gallery').createMixerGallery({ config, fetchImpl, log });
-    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, stageGallery, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
+    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, stageGallery, stageTape, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
     // The stage guide for agents (docs/stage.md, server/web/stage-guide.js): hand-written Markdown, ahead of the agent
     // layer's twins. /docs/stage.md, and /docs/stage for a request that asks for Markdown; the page names it in a Link.
     {
@@ -315,7 +317,7 @@ function createApp(opts = {}) {
         return res.status(500).type('text/plain').send('Something went wrong\n');
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape });
     return app;
 }
 

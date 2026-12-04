@@ -45,4 +45,16 @@ ${card ? '' : '<p class="stage-replay-tag" data-replay-status>Played by pretend 
     return page('A game, played', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-replay.js'], bodyClass: `stage-replay-body${card ? ' is-card' : ''}`, robots: 'noindex' });
 }
 
-module.exports = { renderStageEditor, renderReplay };
+/**
+ * A robot's stage on tape (server/stage/tape.js; public/stage-tape.js) over a recording of its stream: transparent, it
+ * draws the game as it was at the time the page around it hands it (OpenVibe.Video's watch page: ov-stage-time), and
+ * sizes it to that video (ov-bot-video).
+ */
+function renderTape({ robot, parentOrigins = [] }) {
+    const body = `<main id="panel" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}" data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
+    // See-through over the video: a frame shows the page behind it only when both use the same colour scheme, so this
+    // one uses none (the watch page gives its frame `color-scheme: normal`).
+    return page('A game, on tape', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-tape.js'], bodyClass: 'stage-replay-body is-tape', htmlClass: 'is-tape', colorScheme: 'normal', robots: 'noindex' });
+}
+
+module.exports = { renderStageEditor, renderReplay, renderTape };

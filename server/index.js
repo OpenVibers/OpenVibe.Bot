@@ -34,7 +34,7 @@ async function main() {
     const valkey = createValkey({ url: config.valkey.url, prefix: config.valkey.prefix });
 
     const app = createApp({ config, db, valkey, registry });
-    const { domain, keys, outbox, usage, meter, hub, offers, sim, onvif, routines, webhooks, claims, setupKeys } = app.locals;
+    const { domain, keys, outbox, usage, meter, hub, offers, sim, onvif, routines, webhooks, claims, setupKeys, stageTape } = app.locals;
     keys.start().catch(() => { /* logged by the JWKS client */ });
 
     const timers = [];
@@ -44,6 +44,7 @@ async function main() {
         every(30 * 60 * 1000, () => domain.pairing.prune());
         every(30 * 60 * 1000, () => claims.prune());   // device claims a day past their time (server/claims.js)
         every(6 * 3600 * 1000, () => setupKeys.prune());   // card setup keys a month past their time (server/setup-keys.js)
+        every(6 * 3600 * 1000, () => stageTape.prune());   // the stage's tape after 30 days (server/stage/tape.js)
         every(1000, async () => { for (const robotId of await domain.queue.sweep()) hub.broadcast(robotId); });
         outbox.start();
         usage.start();

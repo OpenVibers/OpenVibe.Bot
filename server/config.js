@@ -36,9 +36,9 @@ const DEFAULT_EMBED_ORIGINS = ['https://openvibe.live', 'https://www.openvibe.li
  * bare https origin, no path, query or wildcard; http://localhost:<port> and http://127.0.0.1:<port> only
  * outside production. Anything else refuses to boot, so the CSP frame-ancestors list can never be widened by accident.
  */
-function parseEmbedOrigins(value, isProduction) {
+function parseEmbedOrigins(value, isProduction, defaults = DEFAULT_EMBED_ORIGINS, name = 'BOT_EMBED_ORIGINS') {
     const entries = String(value || '').split(/[\s,]+/).filter(Boolean);
-    if (!entries.length) return [...DEFAULT_EMBED_ORIGINS];
+    if (!entries.length) return [...defaults];
     const out = [];
     for (const entry of entries) {
         let u = null;
@@ -46,7 +46,7 @@ function parseEmbedOrigins(value, isProduction) {
         const local = u && u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname) && u.port !== '' && !isProduction;
         const bare = u && (u.protocol === 'https:' || local) && u.origin === entry && !entry.includes('*');
         if (!bare) {
-            throw new Error(`BOT_EMBED_ORIGINS entries must be bare https origins like https://openvibe.live (no path, query or wildcard${isProduction ? '' : '; http://localhost:<port> is allowed outside production'}), not ${JSON.stringify(entry)}`);
+            throw new Error(`${name} entries must be bare https origins like https://openvibe.live (no path, query or wildcard${isProduction ? '' : '; http://localhost:<port> is allowed outside production'}), not ${JSON.stringify(entry)}`);
         }
         if (!out.includes(entry)) out.push(entry);
     }
@@ -110,6 +110,8 @@ function loadConfig(env = process.env) {
     const installerSource = String(env.BOT_INSTALLER_SOURCE_URL || 'https://github.com/OpenVibers/OpenVibe.Link/releases/latest/download/install.sh').trim();
     checkInstallerSource(installerSource);
     const embedOrigins = parseEmbedOrigins(env.BOT_EMBED_ORIGINS, isProduction);
+    // BOT_TAPE_ORIGINS: the pages that may frame a stage's tape (a stream's recording played with its game over it).
+    const tapeOrigins = parseEmbedOrigins(env.BOT_TAPE_ORIGINS, isProduction, ['https://openvibe.video'], 'BOT_TAPE_ORIGINS');
     return {
         nodeEnv,
         isProduction,
@@ -284,6 +286,8 @@ function loadConfig(env = process.env) {
         // chooses the target.
         // Embeddable panel (plan T15 R9): the origins whose pages may frame a robot's read-only panel.
         embed: { origins: embedOrigins },
+        // The stage on tape (server/stage/tape.js): OpenVibe.Video's watch pages frame /stage/tape/<robot>.
+        tape: { origins: tapeOrigins },
         // The anonymous read-only /watch socket: open sockets per client address and watchers per robot; over → close 4003.
         watch: {
             // How long a guest's place in line waits for their page to come back after it closed (a reload).

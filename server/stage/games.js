@@ -57,7 +57,7 @@ const TEMPLATES = Object.freeze({
 });
 const templateCode = (name) => { const t = TEMPLATES[name]; return t ? fs.readFileSync(t.file, 'utf8') : null; };
 
-function createStageGames({ store, hub, log = console, now = () => Date.now(), limits = LIMITS, WorkerImpl = null }) {
+function createStageGames({ store, hub, log = console, now = () => Date.now(), limits = LIMITS, WorkerImpl = null, tape = null }) {
     let worker = null;
     let seq = 0;
     let closed = false;
@@ -203,6 +203,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         games.delete(robotId);
         if (g.timer) clearInterval(g.timer);
         g.timer = null;
+        if (tape) tape.close(robotId);
         if (snapshot && g.loaded) {
             const r = await ask({ type: 'step', key: g.element.id, input: { dt: 0, now: now(), seed: 1, calls: [], settings: g.settings, saves: true, world: true }, limits }, REPLY_MS + limits.callMs);
             if (!r.error) await keep(g, r);
@@ -264,6 +265,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                 // What everyone sees, and each viewer's own line (game.you: their numbers and moves) to them alone.
                 const { players, ...view } = full;
                 g.viewText = text; g.lastView = view; g.players0 = players; g.viewSeq += 1;
+                if (tape && g.settings.tape !== false) tape.frame(g.robotId, g.element.id, view, () => tapeHead(g));
                 for (const conn of subs) {
                     const v = hub.viewerOf(conn);
                     const you = v && v.playerId ? players[v.playerId] : undefined;
@@ -488,6 +490,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         await polls.close().catch(() => {});
         rules.close();
         for (const robotId of [...games.keys()]) await stop(robotId).catch(() => {});
+        if (tape) await tape.close();
         const w = worker; worker = null;
         for (const [id, x] of waiting) { clearTimeout(x.timer); x.resolve({ id, error: 'closed' }); }
         waiting.clear();
@@ -497,6 +500,26 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     /** Whether a robot's stage shows anything (a signed-in non-member may then join it as a viewer). */
     const open = async (robotId) => (await elementsOf(robotId)).some((e) => e.enabled);
     /** The characters viewers pick from: the game's list option marked styles, else meta.styles. [{ key, label }] */
+    /**
+     * What a tape needs to draw this game again (server/stage/tape.js): its look, as viewers' frames carry it, and the
+     * elements everyone sees (never a rule, never the code). A tape takes no moves.
+     */
+    function tapeHead(g) {
+        const m = g.meta || {};
+        const hit = elementsCache.get(g.robotId);
+        const elements = ((hit && hit.list) || []).filter((e) => e.enabled && e.visible === 'everyone' && e.kind !== 'rule' && e.kind !== 'game' && e.kind !== 'deck')
+            .map((e) => ({ id: e.id, kind: e.kind, name: e.name, props: e.props || {}, place: e.place || {}, visible: 'everyone', enabled: true }));
+        return {
+            game: {
+                element: g.element.id, name: m.name || g.element.name, styles: stylesOf(g), join: m.join || 'Join', tap: '', tick_hz: m.tick_hz || 10,
+                picker: m.picker || 'sprite', art: m.art || {}, effects: m.effects || {}, input: cleanInput({}), settings: g.settings,
+                can_play: false, playing: false, actions_label: m.actions || 'Your moves', you_labels: m.you || {},
+            },
+            styles: (g.element.props && g.element.props.styles) || {},
+            place: g.element.place || {},
+            elements,
+        };
+    }
     function stylesOf(g) {
         const fromOptions = g.meta ? stylesFromOptions(g.meta.options, g.options) : null;
         if (fromOptions && fromOptions.length) return fromOptions;
