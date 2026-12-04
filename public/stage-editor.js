@@ -890,6 +890,78 @@
         return f;
     }
 
+    /** Where the game's buttons sit over the video (props.controls): along the top, the bottom, or where the owner drags them. */
+    function controlsBox(e, p) {
+        const wrap = el('div', 'se-field');
+        const slot = el('div');
+        const meta = state.game_meta || {};
+        const c = p.controls && typeof p.controls === 'object' ? p.controls : (meta.controls || {});
+        const which = c.bar && typeof c.bar === 'object' ? 'own' : (c.bar === 'bottom' ? 'bottom' : 'top');
+        const paint = (k) => {
+            slot.textContent = '';
+            if (k !== 'own') { p.controls = { bar: k }; return; }
+            p.controls = c.bar && typeof c.bar === 'object' ? { ...c } : { bar: { x: 0.5, y: 0.8 }, you: { x: 0.14, y: 0.66 } };
+            slot.append(dragPieces(e, p.controls));
+        };
+        wrap.append(el('span', 'se-label', { text: 'The game\'s buttons' }),
+            chips([['top', 'Along the top'], ['bottom', 'Along the bottom'], ['own', 'Where I put them']], which, paint, 'The game\'s buttons'),
+            el('small', 'se-hint', { text: 'Play, Leave, your tools and each viewer\'s own card. Keep them off where the action is.' }), slot);
+        if (which === 'own') paint('own');
+        return wrap;
+    }
+    /** The bar and the viewer's card as two pills on a picture of the video: drag them (they snap to the edges and the middle). */
+    function dragPieces(e, ctl) {
+        const box = el('div', 'se-place se-pieces', { 'aria-label': 'Drag the buttons and the viewer\'s card' });
+        for (const other of state.elements) {
+            if (other.kind === 'game' || other.kind === 'rule' || !other.place || !other.place.overlay) continue;
+            const g = el('div', 'se-place-other', { title: other.name });
+            const q = other.place.overlay;
+            Object.assign(g.style, { left: `${q.x * 100}%`, top: `${q.y * 100}%`, width: `${q.w * 100}%`, height: `${q.h * 100}%` });
+            box.append(g);
+        }
+        const clamp = (v) => Math.max(0, Math.min(1, v));
+        const paints = [];
+        if (typeof ResizeObserver === 'function') new ResizeObserver(() => { for (const p of paints) p(); }).observe(box);
+        const snap = (v, marks) => { const m = marks.find((k) => Math.abs(k - v) < 0.035); return m === undefined ? Math.round(v * 1000) / 1000 : m; };
+        for (const [key, words, def] of [['bar', 'Buttons', { x: 0.5, y: 0.8 }], ['you', 'Viewer\'s card', { x: 0.14, y: 0.66 }]]) {
+            const pt = ctl[key] = { ...def, ...(ctl[key] && typeof ctl[key] === 'object' ? ctl[key] : {}) };
+            const pill = el('div', `se-piece is-${key}`, { tabindex: '0', role: 'slider', 'aria-label': `${words}: where they sit`, text: words });
+            // Kept whole inside the picture, as the overlay keeps the real ones inside the video.
+            const paint = () => {
+                const W = box.clientWidth; const H = box.clientHeight;
+                const pw = pill.offsetWidth; const ph = pill.offsetHeight;
+                if (W && H) Object.assign(pill.style, { left: `${Math.max(4, Math.min(W - pw - 4, pt.x * W - pw / 2))}px`, top: `${Math.max(4, Math.min(H - ph - 4, pt.y * H - ph / 2))}px` });
+                pill.setAttribute('aria-valuetext', `${Math.round(pt.x * 100)}% from the left, ${Math.round(pt.y * 100)}% from the top`);
+            };
+            paints.push(paint);
+            let drag = null;
+            pill.addEventListener('pointerdown', (ev) => {
+                const r = box.getBoundingClientRect();
+                drag = { sx: ev.clientX, sy: ev.clientY, p: { ...pt }, w: r.width, h: r.height };
+                pill.setPointerCapture(ev.pointerId); ev.preventDefault();
+            });
+            pill.addEventListener('pointermove', (ev) => {
+                if (!drag) return;
+                pt.x = snap(clamp(drag.p.x + (ev.clientX - drag.sx) / drag.w), [0, 0.5, 1]);
+                pt.y = snap(clamp(drag.p.y + (ev.clientY - drag.sy) / drag.h), [0, 1]);
+                paint();
+            });
+            const end = () => { drag = null; };
+            pill.addEventListener('pointerup', end); pill.addEventListener('pointercancel', end);
+            pill.addEventListener('keydown', (ev) => {
+                const step = ev.shiftKey ? 0.05 : 0.01;
+                const mv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+                if (!mv) return;
+                ev.preventDefault();
+                pt.x = Math.round(clamp(pt.x + mv[0]) * 1000) / 1000; pt.y = Math.round(clamp(pt.y + mv[1]) * 1000) / 1000; paint();
+            });
+            box.append(pill);
+        }
+        const f = el('div', 'se-field');
+        f.append(box, el('small', 'se-hint', { text: 'Drag each one; they stay inside the video, for every viewer. Arrow keys move them too.' }));
+        return f;
+    }
+
     // ── A game: Rules, Look, Code ────────────────────────────────────────────────────────────────────────────────
     function openGame(e, draft, tab, card, head, bodyBox, err) {
         const p = draft.props;
@@ -927,7 +999,7 @@
         areaBox.append(el('span', 'se-label', { text: 'Plays over' }), chips([['whole', 'The whole video'], ['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right'], ['own', 'A part I drag']], which, paintArea, 'Plays over'),
             el('small', 'se-hint', { text: 'A stream of several cameras in a grid: keep the game to the one with the tank. Taps elsewhere reach the video.' }), areaSlot);
         if (which === 'own') paintArea('own');
-        panes.rules.append(areaBox, el('div', 'se-pair'), guests, reset);
+        panes.rules.append(areaBox, controlsBox(e, p), el('div', 'se-pair'), guests, reset);
         panes.rules.querySelector('.se-pair').append(field('Players at once', players), field('Fastest taps (ms apart)', pace));
         // The game's own options (its meta.options): drawn from its schema, grouped, each kept as set.
         const meta = state.game_meta || null;

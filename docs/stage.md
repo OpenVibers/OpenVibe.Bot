@@ -186,11 +186,21 @@ meta: {
   you: { score: 'Stars' },            // labels for each player's own numbers (view.players[id].hud)
   actions: 'Upgrades',                // the button that opens a player's moves (view.players[id].actions)
   options: [ … ],                     // what the owner can change without code: see Options
+  controls: { bar: 'bottom' },        // where the buttons sit unless the owner moves them (below)
 }
 ```
 
 `input` defaults to `{ tap: true, aim: false, keys: [] }`. `a` and `b` name the A and B buttons on a phone's pad (the
 direction keys show on a phone only when the game takes no taps).
+
+**Where the buttons sit.** Over the video, a game shows a bar (Play, Leave, the owner's tools) and each player's own
+card (their numbers and the `actions` button). `controls` says where:
+- `bar`: `'top'` (the default), `'bottom'`, or `{ x, y }`, the bar's centre as a share of the video.
+- `you`: `{ x, y }` for the player's card; left out, it sits bottom left.
+
+Pieces are kept whole inside the video. The owner's choice wins over the game's: the game element's `props.controls`,
+set on the Stage page (the game's Rules: "The game's buttons", where both pieces can be dragged) or through the API.
+Keep the buttons away from where the action is: viewers tap the rest of the video to play.
 
 ## The view
 
@@ -214,7 +224,8 @@ moving them a little each tick looks smooth.
 | Field | Meaning |
 |---|---|
 | `id` | stable id (a player's id for their own character) |
-| `player` | the viewer it belongs to: they see a ring under it, and it is "theirs" in the owner's player list |
+| `player` | the viewer it belongs to: they see a ring under it, and it is "theirs" in the owner's player list. Keep it: a viewer whose connection dropped (another tab, a phone asleep) is put back in by their next tap because the game still has a character of theirs |
+| `ring` | `false`: no ring under the viewer's own (it stays theirs) |
 | `style` | the character's key (from `meta.styles`, a characters option, or `meta.art`) |
 | `x`, `y` | its centre, -0.2 to 1.2 |
 | `size` | 1 is about 7 % of the video's height; 0.05 to 10 |

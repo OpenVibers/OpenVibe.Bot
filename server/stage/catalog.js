@@ -31,7 +31,7 @@ const ASSET = /^[0-9a-f]{64}$/;
 const NAME = /^[A-Za-z0-9_-]{1,32}$/;
 
 const KINDS = Object.freeze({
-    game: { label: 'Game', words: 'A game played over the whole video: every viewer sees the same world, Bot runs it.', overlay: 'full', props: ['template', 'settings', 'styles', 'options', 'sounds'] },
+    game: { label: 'Game', words: 'A game played over the whole video: every viewer sees the same world, Bot runs it.', overlay: 'full', props: ['template', 'settings', 'styles', 'options', 'sounds', 'controls'] },
     text: { label: 'Text', words: 'Words over the stream, with live values in {braces}: "{game.hud.shrimp} shrimp in the tank".', props: ['text', 'size', 'color', 'align', 'background'] },
     stat: { label: 'Stat', words: 'A label and one live value, big.', props: ['label', 'value', 'unit', 'color'] },
     meter: { label: 'Meter', words: 'A bar between two numbers, filled by a live value.', props: ['label', 'value', 'min', 'max', 'color'] },
@@ -306,7 +306,8 @@ function cleanKindProps(kind, p) {
             if (!NAME.test(ev) || !v || typeof v !== 'object' || !ASSET.test(String(v.asset || ''))) continue;
             sounds[ev] = { asset: String(v.asset), ext: ['mp3', 'ogg', 'wav'].includes(v.ext) ? v.ext : 'mp3', volume: num(v.volume, 0, 1, 0.8) };
         }
-        return { template: p.template ? str(p.template, 'template', 40) : '', settings: cleanSettings(p.settings), styles, options, ...(Object.keys(sounds).length ? { sounds } : {}) };
+        const controls = p.controls == null ? null : cleanControls(p.controls);
+        return { template: p.template ? str(p.template, 'template', 40) : '', settings: cleanSettings(p.settings), styles, options, ...(Object.keys(sounds).length ? { sounds } : {}), ...(controls ? { controls } : {}) };
     }
     if (kind === 'text') {
         const text = str(p.text, 'text', 280, { required: true });
@@ -468,6 +469,20 @@ function cleanShape(s) {
     return o;
 }
 const round = (n) => Math.round(n * 1e4) / 1e4;
+/**
+ * Where a game's buttons sit over the video (Maticus, 12-04: the bar covered the top of his tank, where the food falls).
+ * bar: 'top' (under the robot's pill), 'bottom' (over the player's bar), or a point { x, y } the owner dragged it to,
+ * its centre as a share of the video. you: the viewer's own card (their numbers, Upgrades) the same way, or left out for
+ * its usual corner.
+ */
+function cleanControls(c) {
+    const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+    const point = (q) => (q && typeof q === 'object' && Number.isFinite(Number(q.x)) && Number.isFinite(Number(q.y))
+        ? { x: round(num(q.x, 0, 1, 0.5)), y: round(num(q.y, 0, 1, 0.5)) } : null);
+    const bar = o.bar === 'bottom' ? 'bottom' : (point(o.bar) || 'top');
+    const you = point(o.you);
+    return { bar, ...(you ? { you } : {}) };
+}
 function cleanView(view) {
     if (!view || typeof view !== 'object') return { sprites: [], dots: [], shapes: [], hud: {}, events: [] };
     const sprites = [];
@@ -484,6 +499,7 @@ function cleanView(view) {
             flip: s.flip === true, angle: round(num(s.angle, -360, 360, 0)), label: typeof s.label === 'string' ? storable(s.label).slice(0, LIMITS.label) : '',
             ...(COLOR.test(String(s.glow || '')) ? { glow: String(s.glow) } : {}), ...(COLOR.test(String(s.tint || '')) ? { tint: String(s.tint) } : {}),
             ...(s.mine === true ? { mine: true } : {}), ...(typeof s.player === 'string' ? { player: s.player.slice(0, 64) } : {}),
+            ...(s.ring === false ? { ring: false } : {}),   // no ring under its viewer's own (it is still theirs)
             // Words in a bubble over it, how see-through it is, and which sprites it is drawn over (higher z on top).
             ...(typeof s.say === 'string' && s.say.trim() ? { say: storable(s.say).trim().slice(0, 48) } : {}),
             ...(s.alpha !== undefined && Number.isFinite(Number(s.alpha)) ? { alpha: round(num(s.alpha, 0.05, 1, 1)) } : {}),
@@ -642,4 +658,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };

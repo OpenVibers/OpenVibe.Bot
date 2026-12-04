@@ -1618,6 +1618,13 @@ html[data-ov-motion="off"] .stage-ticker-text { overflow: hidden; text-overflow:
 .se-more[open] > summary::after { transform: rotate(-135deg); }
 .se-more-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
 .se-place.is-phone { max-width: 320px; }
+/* The game's buttons and a viewer's card, dragged where they sit over the video (centred on their point, kept inside). */
+.se-piece { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; min-height: 30px; padding: 0 12px; border-radius: 999px;
+    border: 2px solid #fff; background: rgba(12, 16, 22, 0.7); color: #fff; font: 600 12px/1 system-ui, sans-serif; white-space: nowrap; cursor: grab; touch-action: none; }
+.se-piece.is-bar { background: var(--fill-accent, #2f7cf6); border-color: transparent; color: var(--on-fill-accent, #fff); }
+.se-piece:active { cursor: grabbing; }
+.se-piece:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { .se-piece { min-height: 44px; } }
 .se-when { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .se-timer-parts { display: flex; flex-direction: column; gap: 12px; }
 .se-poll-choices { display: flex; flex-direction: column; gap: 8px; }
@@ -1644,6 +1651,14 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .stage-poll-chat { opacity: 0.85; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Beside the robot's own controls (stage-view.js fitBar): in the free stretch, wrapping there, not centred over them. */
 .stage-layer.is-overlay .stage-bar.is-fitted { transform: none; justify-content: center; }
+/* The owner's choice of where the game's buttons sit (frame.game.controls): along the bottom, clear of the player's bar
+   (your card moves up over them), or where they dragged each piece (placed by stage-view.js, kept inside the video). */
+.stage-layer.is-overlay.bar-bottom .stage-bar { top: auto; bottom: calc(14% + 6px); }
+.stage-layer:not(.is-overlay).bar-bottom .stage-bar { top: auto; bottom: 8px; }
+.stage-layer.is-overlay.bar-bottom .stage-you, .stage-layer.is-overlay.bar-bottom .stage-me { bottom: calc(14% + 58px); }
+.stage-layer:not(.is-overlay).bar-bottom .stage-you, .stage-layer:not(.is-overlay).bar-bottom .stage-me { bottom: 58px; }
+.stage-bar.is-placed { width: max-content; max-width: calc(100% - 12px); justify-content: center; }
+.stage-you.is-placed, .stage-me.is-placed { max-width: calc(100% - 12px); }
 /* A rule on the Stage page: its actions, and what it did lately. */
 .se-rule-actions { display: flex; flex-direction: column; gap: 10px; }
 .se-rule-action { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
