@@ -562,7 +562,8 @@
             b.append(c, el('span', '', { text: String(st.label).replace(/[-_]/g, ' ') }));
             b.addEventListener('click', () => { pick = st.key; for (const tb of tiles) tb.setAttribute('aria-checked', String(tb === b)); });
             tiles.push(b); row.append(b);
-            previewWith(c, st.key, { ...(gameStyles()[st.key] || {}), ...(st.color && !(gameStyles()[st.key] || {}).color ? { color: st.color } : {}) });
+            if (game.picker === 'swatch') swatch(c, st.color || colorOf(st.key));
+            else previewWith(c, st.key, { ...(gameStyles()[st.key] || {}), ...(st.color && !(gameStyles()[st.key] || {}).color ? { color: st.color } : {}) });
         }
         const go = el('button', 'stage-go', { type: 'button', text: 'Join' });
         go.addEventListener('click', () => { go.disabled = true; ask('stage_input', { input: { type: 'join', style: pick } }, 'join'); });
@@ -570,6 +571,14 @@
         chrome.append(sheet);
     }
     function preview(c, name) { previewWith(c, name, gameStyles()[name]); }
+    /** A style as a plain colour (meta.picker: 'swatch', a paint game): a lit dot, like the board's. */
+    function swatch(c, color) {
+        const x = c.getContext('2d');
+        const r = Math.min(c.width, c.height) * 0.32;
+        x.clearRect(0, 0, c.width, c.height);
+        x.fillStyle = color; x.beginPath(); x.arc(c.width / 2, c.height / 2, r, 0, Math.PI * 2); x.fill();
+        x.fillStyle = 'rgba(255,255,255,0.35)'; x.beginPath(); x.arc(c.width / 2 - r * 0.3, c.height / 2 - r * 0.3, r * 0.35, 0, Math.PI * 2); x.fill();
+    }
     function previewWith(c, name, st) {
         const pg = c.getContext('2d');
         const img = st && st.asset ? image(st.asset) : null;
