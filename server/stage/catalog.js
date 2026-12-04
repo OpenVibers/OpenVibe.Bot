@@ -77,7 +77,11 @@ function box(o, full) {
 }
 function cleanPlace(p, kind) {
     const full = KINDS[kind] && KINDS[kind].overlay === 'full';
-    const overlay = box((p && p.overlay) || {}, full);
+    // A game covers the whole video unless the owner keeps it to a part (one camera of a grid): its play area, at
+    // least a fifth of the video each way, under every other element.
+    const o = (p && p.overlay) || {};
+    const area = kind === 'game' && ((Number(o.w) > 0 && Number(o.w) < 1) || (Number(o.h) > 0 && Number(o.h) < 1));
+    const overlay = area ? { ...box({ ...o, w: Math.max(0.2, Number(o.w) || 1), h: Math.max(0.2, Number(o.h) || 1) }, false), z: 0 } : box(o, full);
     const panel = { order: Math.round(num(p && p.panel && p.panel.order, 0, 999, 100)), show: !(p && p.panel && p.panel.show === false) };
     const out = { overlay, panel, on_stream: !(p && p.on_stream === false) };
     // On a phone (a video under 560 px wide) an element may sit elsewhere: its own box.

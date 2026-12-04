@@ -746,8 +746,22 @@
             if (!reset.dataset.sure) { reset.dataset.sure = '1'; reset.textContent = 'Everyone leaves the game (progress is kept). Sure?'; return; }
             try { await call('POST', '/reset'); flash('The world starts again.'); reset.textContent = 'Done'; } catch (ex) { flash(ex.message); }
         });
-        panes.rules.append(el('div', 'se-pair'), guests, reset);
-        panes.rules.firstChild.append(field('Players at once', players), field('Fastest taps (ms apart)', pace));
+        // Where it plays: the whole video, or one part (a camera of a grid), dragged like any element's place.
+        const areaBox = el('div', 'se-field');
+        const areaSlot = el('div');
+        const AREAS = { whole: { x: 0, y: 0, w: 1, h: 1 }, tl: { x: 0, y: 0, w: 0.5, h: 0.5 }, tr: { x: 0.5, y: 0, w: 0.5, h: 0.5 }, bl: { x: 0, y: 0.5, w: 0.5, h: 0.5 }, br: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } };
+        const now = draft.place && draft.place.overlay;
+        const which = !now || (now.w >= 0.999 && now.h >= 0.999) ? 'whole' : (Object.keys(AREAS).find((k) => k !== 'whole' && Math.abs(AREAS[k].x - now.x) < 0.01 && Math.abs(AREAS[k].y - now.y) < 0.01 && Math.abs(AREAS[k].w - now.w) < 0.01 && Math.abs(AREAS[k].h - now.h) < 0.01) || 'own');
+        const paintArea = (k) => {
+            areaSlot.textContent = '';
+            if (k === 'own') { draft.place.overlay = { x: 0.05, y: 0.05, w: 0.6, h: 0.6, ...(draft.place.overlay && draft.place.overlay.w < 1 ? draft.place.overlay : {}) }; areaSlot.append(placeBox(e, draft)); return; }
+            draft.place.overlay = { ...AREAS[k] };
+        };
+        areaBox.append(el('span', 'se-label', { text: 'Plays over' }), chips([['whole', 'The whole video'], ['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right'], ['own', 'A part I drag']], which, paintArea, 'Plays over'),
+            el('small', 'se-hint', { text: 'A stream of several cameras in a grid: keep the game to the one with the tank. Taps elsewhere reach the video.' }), areaSlot);
+        if (which === 'own') paintArea('own');
+        panes.rules.append(areaBox, el('div', 'se-pair'), guests, reset);
+        panes.rules.querySelector('.se-pair').append(field('Players at once', players), field('Fastest taps (ms apart)', pace));
         // The game's own options (its meta.options): drawn from its schema, grouped, each kept as set.
         const meta = state.game_meta || null;
         p.options = p.options && typeof p.options === 'object' ? p.options : {};

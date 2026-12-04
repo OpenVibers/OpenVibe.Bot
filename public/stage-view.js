@@ -114,7 +114,10 @@
         canvas.style.height = `${r.height}px`;
         // The overlay takes taps over the video while there is a game to play (Live clips its frame to [data-bot-hit]),
         // but never the bottom strip, where the player keeps its own controls.
-        Object.assign(hit.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${Math.max(0, box.h * (overlayMode ? 0.86 : 1))}px` });
+        // Taps are the game's only over its play area (elsewhere they reach the video, as without a game).
+        const A = playArea();
+        const bottom = overlayMode ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
+        Object.assign(hit.style, { left: `${A.x}px`, top: `${A.y}px`, width: `${A.w}px`, height: `${Math.max(0, bottom - A.y)}px` });
         placeElements();
         if (frame && frame.game && isNarrow() !== narrowNow) renderChrome();   // turned: the phone's way or the computer's
         else fitBar();
@@ -276,12 +279,23 @@
         if (raf || !layer || layer.hidden) return;
         raf = win.requestAnimationFrame(() => { raf = 0; draw(); if (sprites.size || effects.length || (frame && frame.game)) loop(); });
     }
+    /**
+     * The game's play area in the layer: the whole video, or the part its owner keeps it to (place.overlay of the game
+     * element: one camera of a grid). The world's 0..1 coordinates are shares of this.
+     */
+    function playArea() {
+        const ge = frame && frame.game ? (frame.elements || []).find((x) => x.id === frame.game.element) : null;
+        const o = ge && ge.place && ge.place.overlay;
+        if (!o || (!(o.w < 0.999) && !(o.h < 0.999))) return box;
+        return { x: box.x + o.x * box.w, y: box.y + o.y * box.h, w: o.w * box.w, h: o.h * box.h };
+    }
     function draw() {
         if (!g || !layer || layer.hidden) return;
         const t = performance.now();
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         g.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
         if (!frame || !frame.game) return;
+        const box = playArea();   // the game draws in its own area (the whole video unless its owner chose a part)
         g.save();
         g.beginPath(); g.rect(box.x, box.y, box.w, box.h); g.clip();
         const X = (x) => box.x + x * box.w; const Y = (y) => box.y + y * box.h;
@@ -424,7 +438,8 @@
     function onTap(e) {
         if (!frame || !frame.game) return;
         const r = canvas.getBoundingClientRect();
-        const x = (e.clientX - r.left - box.x) / box.w; const y = (e.clientY - r.top - box.y) / box.h;
+        const A = playArea();
+        const x = (e.clientX - r.left - A.x) / A.w; const y = (e.clientY - r.top - A.y) / A.h;
         if (x < 0 || x > 1 || y < 0 || y > 1) return;
         e.preventDefault();
         if (dropMode && frame.tools) {
