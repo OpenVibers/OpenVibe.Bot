@@ -244,7 +244,8 @@ function createApp(opts = {}) {
     // …and the stage's tools on the same endpoint (server/stage/mcp.js): the person's agent puts things on their stream.
     const crowdMcp = require('./crowd/mcp').createCrowdMcp({ domain, crowdManage: require('./crowd/manage').createCrowdManage({ domain, hub }), verify: (t) => userAuth.verifyForMcp(t),
         extra: require('./stage/mcp').createStageMcp({ domain, stageGames }) });
-    app.post('/mcp', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); crowdMcp.handler(req, res).catch(next); });
+    // 4 MB: the stage's tools take a picture or a small pack as base64 (server/stage/mcp.js, MAX_INLINE 2 MB).
+    app.post('/mcp', express.json({ limit: '4mb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); crowdMcp.handler(req, res).catch(next); });
     app.all('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json({ error: 'POST a JSON-RPC request.' }));
     // ── The legal pages: Terms, Privacy and DMCA on openvibe.bot itself (openvibe-shared/legal). ──
     // The document carries its own inline theme and OpenVibe Frame boot, which the strict site-wide CSP

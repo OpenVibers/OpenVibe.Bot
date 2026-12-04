@@ -294,6 +294,8 @@ function cleanView(view) {
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         sprites.push({
             ...(s.dim === true ? { dim: true } : {}),
+            // How hard it swims, 0 to 1: the drawn shrimp's antennae and swimmerets follow it.
+            ...(Number.isFinite(Number(s.pace)) && s.pace != null ? { pace: round(Math.min(1, Math.max(0, Number(s.pace)))) } : {}),
             id: String(s.id).slice(0, 64), style: NAME.test(String(s.style || '')) ? String(s.style) : '', anim: NAME.test(String(s.anim || '')) ? String(s.anim) : 'idle',
             x: round(Math.min(1.2, Math.max(-0.2, x))), y: round(Math.min(1.2, Math.max(-0.2, y))), size: round(num(s.size, 0.05, 10, 1)),
             flip: s.flip === true, angle: round(num(s.angle, -360, 360, 0)), label: typeof s.label === 'string' ? storable(s.label).slice(0, LIMITS.label) : '',

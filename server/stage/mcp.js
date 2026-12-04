@@ -12,11 +12,19 @@
  *   stage_element_save    write  add an element or change one (a game's new code is tried first, and starts a new world)
  *   stage_element_remove  write, destructive
  *   stage_tool            write  use the game's owner tool (food, reset, remove …), as the owner would from the overlay
+ *   stage_asset_add       write  a picture or sound for the stage, from a public HTTPS link or as base64
+ *   stage_pack_import     write  a pack (.zip with pack.json: characters with their sprite sheets, sounds, pictures), from a
+ *                                link or as base64; its characters become the game's
  */
 const { BotError } = require('../util');
 const { KINDS } = require('./catalog');
 const { present, ELEMENT_ID, MAX_CODE } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
+const packs = require('./pack');
+const { fetchPublic } = require('../net/fetch-public');
+
+// What a tool call may carry as base64 (the /mcp body is 4 MB): bigger goes by link.
+const MAX_INLINE = 2 * 1024 * 1024;
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
@@ -52,6 +60,16 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + '(number, integer, boolean, text, choice, color, list; a list with styles: true is the game\'s characters) and handlers read ctx.options; '
     + 'set the values with stage_element_save props.options (stage answers game_meta with the schema). view.players gives each player their '
     + 'own { hud, actions } (moves such as upgrades, sent back as input), view.boards rankings for leaderboard elements. '
+    + 'Art: stage_asset_add puts a picture (PNG, WebP, GIF; transparent is best) or a sound (MP3, OGG, WAV) on the stage from a public '
+    + 'HTTPS link or as base64, and answers its asset id. A character\'s look is a sprite sheet: rows of equal frames, one row per '
+    + 'animation; set it on the game with stage_element_save props.styles { [character key]: { asset, frame_w, frame_h, faces: left|right, '
+    + 'anims: { idle, swim, settle, turn: { row, frames, fps } } } } (Shrimp Quest plays swim while a shrimp swims, settle while it slows '
+    + 'and sinks at its point, idle while it hovers; a missing row plays idle) and list it in props.options.characters [{ key, label, color }] '
+    + 'so viewers can pick it. A change to props replaces them: send the whole props (stage answers them). '
+    + `A pack does all of that at once: one .zip with a pack.json { format: "${packs.FORMAT}", name, by, template, characters: [{ key, label, `
+    + 'color, sheet: "path in the zip", frame_w, frame_h, faces, anims }], sounds: { [event]: { file, volume } }, pictures: [{ file, name }] } '
+    + 'and the files it names: stage_pack_import (mode replace: the pack\'s characters become the game\'s; merge: added to them). '
+    + 'GET /api/v1/robots/:id/stage/pack answers any stage as a pack, to keep, share or load elsewhere. '
     + 'Read stage_template shrimp-quest first: it is the example. '
     + 'Try code with stage_game_check before saving it. Bot keeps the rules: who may play, the tap pace, the player cap, time-outs.';
 
@@ -70,12 +88,40 @@ const TOOLS = [
         code: { type: 'string', maxLength: MAX_CODE, description: 'A game\'s own code (else its template\'s).' },
     }, { required: ['robot'], annotations: WRITE }),
     tool('stage_element_remove', 'Remove a stage element', 'Take an element off a robot\'s stage (a game\'s kept progress goes with it).', { robot: ROBOT, element: ELEMENT }, { required: ['robot', 'element'], annotations: { ...WRITE, destructiveHint: true, idempotentHint: true } }),
+    tool('stage_asset_add', 'Add a picture or sound', 'Put a picture (PNG, WebP or GIF, up to 4096 px a side and 1 MB) or a sound (MP3, OGG or WAV, up to 512 KB) on a robot\'s stage, from a public HTTPS link or as base64. Answers the asset: use its id in an image element, a game\'s styles (a sprite sheet) or its sounds.', {
+        robot: ROBOT,
+        url: { type: 'string', maxLength: 2000, pattern: '^https://', description: 'A public HTTPS link to the file.' },
+        data: { type: 'string', maxLength: Math.ceil(MAX_INLINE * 4 / 3) + 4, description: 'Or the file itself, base64.' },
+        name: { type: 'string', maxLength: 80, description: 'What to call it.' },
+    }, { required: ['robot'], annotations: { ...WRITE, idempotentHint: true, openWorldHint: true } }),
+    tool('stage_pack_import', 'Import a stage pack', `Load a pack onto a robot's stage: a .zip with pack.json (format ${packs.FORMAT}) naming characters with their sprite sheets, sounds and pictures. Its files are checked and kept, its characters become the game's (or are added to them: mode merge), its sounds the game's. Makes the pack's template game when the stage has none.`, {
+        robot: ROBOT,
+        url: { type: 'string', maxLength: 2000, pattern: '^https://', description: 'A public HTTPS link to the .zip (up to 16 MB).' },
+        data: { type: 'string', maxLength: Math.ceil(MAX_INLINE * 4 / 3) + 4, description: 'Or the .zip itself, base64 (up to 2 MB; bigger by link).' },
+        mode: { type: 'string', pattern: '^(replace|merge)$', description: 'replace (default): the pack\'s characters are the game\'s. merge: added to them.' },
+    }, { required: ['robot'], annotations: { ...WRITE, openWorldHint: true } }),
     tool('stage_tool', 'Use a game\'s owner tool', 'Do what the owner does from the overlay: drop food (args { x, y, count } or none for a random spot), clear_food, remove (args { player }), reset, or the game\'s own tool.', {
         robot: ROBOT, action: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$', description: 'The tool: food, clear_food, remove, reset, …' }, args: { type: 'object', description: 'The tool\'s arguments.' },
     }, { required: ['robot', 'action'], annotations: WRITE }),
 ];
 
-function createStageMcp({ domain, stageGames }) {
+/** A tool's file: from its link (fetched from public addresses only) or its base64. → bytes */
+async function fileOf(a, max, fetchUrl) {
+    if (a.url && a.data) throw new BotError(422, 'bot.invalid_input', 'Send url or data, not both.');
+    if (a.url) {
+        try { return (await fetchUrl(String(a.url), { maxBytes: max, timeoutMs: 30_000 })).bytes; } catch (e) { throw new BotError(422, 'bot.fetch_failed', `Could not get that file: ${e.message}`); }
+    }
+    if (typeof a.data === 'string' && a.data) {
+        const b64 = a.data.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+        if (!/^[A-Za-z0-9+/_-]+=*$/.test(b64)) throw new BotError(422, 'bot.invalid_input', 'data is not base64.');
+        const bytes = Buffer.from(b64, 'base64');
+        if (bytes.length > Math.min(max, MAX_INLINE)) throw new BotError(413, 'bot.invalid_input', 'That is too big to send inline: give a link.');
+        return bytes;
+    }
+    throw new BotError(422, 'bot.invalid_input', 'Send the file: url (a public HTTPS link) or data (base64).');
+}
+
+function createStageMcp({ domain, stageGames, fetchUrl = fetchPublic }) {
     async function ownRobot(me, id) {
         const robot = await domain.robots.get(String(id || ''));
         if (!robot || robot.owner_subject !== me) throw new BotError(404, 'bot.robot_not_found', 'You have no robot with that id: robots lists yours.');
@@ -135,6 +181,22 @@ function createStageMcp({ domain, stageGames }) {
             if (!(await domain.stage.remove(robot.id, a.element))) throw new BotError(404, 'bot.element_not_found', 'No such element on this robot\'s stage.');
             await stageGames.changed(robot.id);
             return { removed: a.element };
+        },
+        async stage_asset_add(me, a) {
+            ready();
+            const robot = await ownRobot(me, a.robot);
+            const { keepAsset, MAX_ASSET } = require('./api');
+            const bytes = await fileOf(a, MAX_ASSET, fetchUrl);
+            const name = a.name || (a.url ? decodeURIComponent(String(a.url).split(/[?#]/)[0].split('/').pop() || '').replace(/\.[a-z0-9]{2,4}$/i, '') : '');
+            return { asset: await keepAsset(domain.stage, robot.id, me, bytes, name) };
+        },
+        async stage_pack_import(me, a) {
+            ready();
+            const robot = await ownRobot(me, a.robot);
+            const bytes = await fileOf(a, packs.LIMITS.zip, fetchUrl);
+            const out = await packs.importPack({ store: domain.stage, stageGames, templates: TEMPLATES }, robot.id, me, bytes, { mode: a.mode === 'merge' ? 'merge' : 'replace' });
+            const el = (await domain.stage.list(robot.id)).find((e) => e.kind === 'game');
+            return { imported: out, game: el ? present(el) : null, ...(robot.embed_public ? {} : { note: 'The robot is not public: only its members see this until the owner shows it on their stream.' }) };
         },
         async stage_tool(me, a) {
             ready();

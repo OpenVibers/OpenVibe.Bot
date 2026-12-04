@@ -30,7 +30,7 @@ const { boot, check, done } = require('./helpers/app');
         const names = r.json.result.tools.map((x) => x.name);
         assert.deepStrictEqual(names.slice(0, 5), ['robots', 'crowd_mixers', 'crowd_mixer_save', 'crowd_mixer_replay', 'crowd_mixer_use']);
         // The stage's tools share the endpoint (server/stage/mcp.js; test/stage-mcp.test.js).
-        assert.deepStrictEqual(names.slice(5), ['stage', 'stage_template', 'stage_game_check', 'stage_element_save', 'stage_element_remove', 'stage_tool']);
+        assert.deepStrictEqual(names.slice(5), ['stage', 'stage_template', 'stage_game_check', 'stage_element_save', 'stage_element_remove', 'stage_asset_add', 'stage_pack_import', 'stage_tool']);
         const use = r.json.result.tools.find((x) => x.name === 'crowd_mixer_use');
         assert.strictEqual(use.annotations.destructiveHint, true);
         assert.strictEqual(r.json.result.tools.find((x) => x.name === 'robots').annotations.readOnlyHint, true);

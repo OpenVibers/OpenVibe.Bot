@@ -116,7 +116,9 @@
         // but never the bottom strip, where the player keeps its own controls.
         // Taps are the game's only over its play area (elsewhere they reach the video, as without a game).
         const A = playArea();
-        const bottom = overlayMode ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
+        // Live sends the video's shape and keeps its own bar above this layer (it takes its presses): the whole picture
+        // is the game's. Any other page: the bottom strip stays the player's.
+        const bottom = overlayMode && !pageAspect ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
         Object.assign(hit.style, { left: `${A.x}px`, top: `${A.y}px`, width: `${A.w}px`, height: `${Math.max(0, bottom - A.y)}px` });
         placeElements();
         if (frame && frame.game && isNarrow() !== narrowNow) renderChrome();   // turned: the phone's way or the computer's
@@ -180,7 +182,9 @@
             seen.add(s.id);
             const had = sprites.get(s.id);
             const now = had ? current(had, t) : { x: s.x, y: s.y, size: s.size };
-            sprites.set(s.id, { from: now, to: { x: s.x, y: s.y, size: s.size }, at: t, s });
+            // A change of direction is a turn of a quarter second, not a flip (Maticus: "a 3-4 frame turn").
+            const turn = had && !!had.s.flip !== !!s.flip ? { from: !!had.s.flip, at: t } : (had && had.turn && t - had.turn.at < TURN_MS ? had.turn : null);
+            sprites.set(s.id, { from: now, to: { x: s.x, y: s.y, size: s.size }, at: t, s, turn });
         }
         for (const id of [...sprites.keys()]) if (!seen.has(id)) sprites.delete(id);
         dots = v.dots || [];
@@ -262,6 +266,18 @@
     }
 
     // ── Drawing ──────────────────────────────────────────────────────────────────────────────────────────────────
+    const TURN_MS = 260;
+    /** Where a sprite faces now: its old way, turning through edge-on, its new way. → { flip, sx, edge } */
+    function facing(rec, t) {
+        if (!rec.turn || motion() === 'off') return { flip: !!rec.s.flip, sx: 1, edge: 0 };
+        const k = clamp((t - rec.turn.at) / TURN_MS, 0, 1);
+        if (k >= 1) { rec.turn = null; return { flip: !!rec.s.flip, sx: 1, edge: 0 }; }
+        const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);   // eased in and out
+        const c = Math.cos(Math.PI * e);
+        // Edge-on it is never nothing: a narrow body seen from the front.
+        const sx = Math.sign(c || 1) * Math.max(0.16, Math.abs(c));
+        return { flip: rec.turn.from, sx, edge: 1 - Math.abs(c) };
+    }
     function current(rec, t) {
         const k = clamp((t - rec.at) / interval, 0, 1);
         return { x: rec.from.x + (rec.to.x - rec.from.x) * k, y: rec.from.y + (rec.to.y - rec.from.y) * k, size: rec.from.size + (rec.to.size - rec.from.size) * k };
@@ -326,8 +342,12 @@
                 g.fillStyle = grad; g.beginPath(); g.arc(X(p.x), Y(p.y), r, 0, Math.PI * 2); g.fill();
             } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6, 0, Math.PI * 2); g.stroke(); }
             if (s.dim) g.globalAlpha = 0.4;   // its viewer is away: faded, not labelled "(away)"
-            if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y), L, s.flip);
-            else drawShrimp(X(p.x), Y(p.y), L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', s.flip);
+            const face = facing(rec, t);
+            // Hovering, it rises and falls a little (drawn here: the world stays still).
+            const bob = s.anim === 'idle' && motion() !== 'off' ? Math.sin(secs * 1.7 + hash(s.id) * 3) * L * 0.035 : 0;
+            const pace = typeof s.pace === 'number' ? s.pace : (s.anim === 'swim' ? 1 : 0);
+            if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y) + bob, L, face.flip, face);
+            else drawShrimp(X(p.x), Y(p.y) + bob, L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', face.flip, pace, face);
             g.globalAlpha = 1;
             if (s.label) names.push({ text: s.label, x: X(p.x), y: Y(p.y) - L * 0.55, mine, dim: !!s.dim });
         }
@@ -371,20 +391,22 @@
         g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.65)'; g.strokeText(text, x, y);
         g.fillStyle = strong ? '#ffffff' : 'rgba(255,255,255,0.9)'; g.fillText(text, x, y);
     }
-    function drawSheet(img, st, anim, secs, x, y, L, flip) {
+    function drawSheet(img, st, anim, secs, x, y, L, flip, face = { sx: 1, edge: 0 }) {
         const anims = st.anims || {};
-        const a = anims[anim] || anims.idle || { row: 0, frames: 1, fps: 0 };
+        // A sheet without the moment's own row plays its nearest: settle → idle, turn → idle.
+        const a = anims[anim] || (anim === 'settle' && anims.swim && !anims.idle ? anims.swim : null) || anims.idle || { row: 0, frames: 1, fps: 0 };
         const f = a.frames > 1 && a.fps > 0 && motion() !== 'off' ? Math.floor(secs * a.fps) % a.frames : 0;
         const w = L; const h = L * st.frame_h / st.frame_w;
         const mirror = st.faces === 'left' ? !flip : flip;
-        g.save(); g.translate(x, y); if (mirror) g.scale(-1, 1);
+        g.save(); g.translate(x, y); g.scale((mirror ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
+        if (face.edge > 0.5) g.filter = `brightness(${1 - 0.25 * (face.edge - 0.5)})`;
         g.drawImage(img, f * st.frame_w, a.row * st.frame_h, st.frame_w, st.frame_h, -w / 2, -h / 2, w, h);
         g.restore();
     }
     /** A small shrimp (an opae ula) in one colour, facing right unless flipped; its legs flutter, its tail flicks to swim. */
-    function drawShrimp(x, y, L, color, secs, swim, flip) {
+    function drawShrimp(x, y, L, color, secs, swim, flip, pace = swim ? 1 : 0, face = { sx: 1, edge: 0 }) {
         const still = motion() === 'off';
-        g.save(); g.translate(x, y); if (flip) g.scale(-1, 1);
+        g.save(); g.translate(x, y); g.scale((flip ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
         const bend = still ? 0 : swim ? Math.sin(secs * 14) * 0.2 : Math.sin(secs * 2) * 0.04;
         const N = 7; const pts = [];
         for (let i = 0; i <= N; i++) {
@@ -392,11 +414,18 @@
             pts.push([(u - 0.5) * L, -Math.sin(u * Math.PI) * 0.12 * L + (1 - u) * (1 - u) * bend * L * 0.6, (0.05 + 0.11 * Math.sin(Math.min(1, u * 1.2) * Math.PI * 0.85)) * L]);
         }
         g.strokeStyle = shade(color, -0.3); g.lineWidth = Math.max(1, L * 0.022); g.lineCap = 'round';
+        // Swimmerets: they flutter fast while it swims (ghosts behind each one make the blur) and paddle slowly at rest.
+        const rate = 6 + 26 * pace;
+        const ghosts = still ? 1 : pace > 0.3 ? 3 : 1;
         for (let i = 2; i <= 5; i++) {
             const [px, py, w] = pts[i];
-            const k = still ? 0 : Math.sin(secs * (swim ? 18 : 6) + i) * 0.035 * L;
-            g.beginPath(); g.moveTo(px, py + w * 0.6); g.lineTo(px + k - 0.02 * L, py + w * 0.6 + 0.08 * L); g.stroke();
+            for (let gh = 0; gh < ghosts; gh++) {
+                const k = still ? 0 : Math.sin(secs * rate + i - gh * 0.55) * (0.03 + 0.02 * pace) * L;
+                g.globalAlpha = gh ? 0.28 / gh : 1;
+                g.beginPath(); g.moveTo(px, py + w * 0.6); g.lineTo(px + k - 0.02 * L, py + w * 0.6 + 0.08 * L); g.stroke();
+            }
         }
+        g.globalAlpha = 1;
         g.beginPath();
         pts.forEach(([px, py, w], i) => (i ? g.lineTo(px, py - w) : g.moveTo(px, py - w)));
         for (let i = N; i >= 0; i--) { const [px, py, w] = pts[i]; g.lineTo(px, py + w * 0.75); }
@@ -414,10 +443,14 @@
         g.beginPath(); g.moveTo(hx, hy - hw * 0.4); g.lineTo(hx + 0.12 * L, hy - hw * 0.9); g.lineTo(hx, hy); g.closePath(); g.fill();
         g.fillStyle = '#121212'; g.beginPath(); g.arc(hx - 0.05 * L, hy - hw * 0.55, Math.max(1.2, 0.028 * L), 0, Math.PI * 2); g.fill();
         g.strokeStyle = shade(color, -0.15); g.lineWidth = Math.max(0.6, L * 0.011);
+        // Antennae: reaching forward while it hovers, swept back over its body while it swims (by its pace).
+        const back = still ? 0 : pace;
         for (const k of [0, 1]) {
-            const wave = still ? 0 : Math.sin(secs * 3 + k * 1.7) * 0.08 * L;
+            const wave = still ? 0 : Math.sin(secs * (3 + 4 * back) + k * 1.7) * (0.08 - 0.05 * back) * L;
+            const cx = hx + (0.3 - 0.45 * back) * L; const cy = hy - (0.28 + 0.06 * back) * L + wave;
+            const ex = hx + (0.62 - 1.25 * back) * L; const ey = hy - (0.08 + 0.2 * back) * L + wave * 1.4 + k * 0.08 * L;
             g.beginPath(); g.moveTo(hx - 0.02 * L, hy - hw * 0.3);
-            g.quadraticCurveTo(hx + 0.3 * L, hy - 0.28 * L + wave, hx + 0.62 * L, hy - 0.08 * L + wave * 1.4 + k * 0.08 * L); g.stroke();
+            g.quadraticCurveTo(cx, cy, ex, ey); g.stroke();
         }
         g.restore();
     }

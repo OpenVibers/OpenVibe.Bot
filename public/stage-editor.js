@@ -156,6 +156,7 @@
         }
         section('Copy');
         chip('From another robot', 'A stage you made elsewhere', openCopy);
+        chip('A pack', 'Characters, sounds and pictures in one .zip, in or out', openPack);
     }
 
     // ── Pictures and sounds ──────────────────────────────────────────────────────────────────────────────────────
@@ -375,6 +376,46 @@
             try { await call('DELETE', `/elements/${e.id}`); closeSheet(); await load(); reloadPreview(); flash(`${e.name} is off your stage.`); } catch (err) { flash(err.message); }
         });
         return rm;
+    }
+    /** A pack (one .zip: pack.json and the files it names): load one here, or download this stage as one. */
+    function openPack() {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'A pack' });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: 'A pack' }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        const err = el('p', 'se-error', { role: 'alert' }); err.hidden = true;
+        const actions = el('div', 'se-actions');
+        body.append(el('p', 'se-hint', { text: 'One .zip with a pack.json and its files: each character\'s sprite sheet and rows, the game\'s sounds, pictures. Your agent can make one and load it too.' }));
+        let mode = 'replace';
+        const hasGame = state.elements.some((e) => e.kind === 'game');
+        if (hasGame) body.append(field('Its characters', chips([['replace', 'Become the game\'s'], ['merge', 'Join the game\'s']], mode, (v) => { mode = v; }, 'Its characters')));
+        const pick = el('label', 'se-btn se-upload is-primary');
+        const input = el('input', '', { type: 'file', accept: '.zip,application/zip,application/x-zip-compressed', 'data-ov-native': '' });
+        pick.append(input, el('span', '', { text: 'Load a pack' }));
+        input.addEventListener('change', async () => {
+            const f = input.files && input.files[0];
+            input.value = '';
+            if (!f) return;
+            if (f.size > 16 * 1024 * 1024) { err.textContent = 'A pack is at most 16 MB.'; err.hidden = false; return; }
+            err.hidden = true; pick.classList.add('is-busy');
+            try {
+                const r = await call('POST', `/pack?mode=${mode}`, undefined, f.type ? f : new Blob([f], { type: 'application/zip' }));
+                const i = r.imported;
+                closeSheet(); await load(); reloadPreview();
+                const parts = [i.characters && `${i.characters} ${i.characters === 1 ? 'character' : 'characters'}`, i.sounds && `${i.sounds} ${i.sounds === 1 ? 'sound' : 'sounds'}`, i.pictures && `${i.pictures} ${i.pictures === 1 ? 'picture' : 'pictures'}`].filter(Boolean);
+                flash(`${i.name}: ${parts.join(', ') || 'loaded'}.`);
+            } catch (ex) { err.textContent = ex.message; err.hidden = false; } finally { pick.classList.remove('is-busy'); }
+        });
+        const down = el('a', 'se-btn', { href: `${API}/pack`, download: '', text: 'Download this stage as a pack' });
+        if (!state.elements.length && !state.assets.length) down.hidden = true;
+        actions.append(down, pick);
+        card.append(head, body, err, actions);
+        show(card);
     }
     function show(card) {
         sheet.append(card);
@@ -1058,7 +1099,7 @@
         const S = window.OVSprites;
         const box = el('div', 'se-maker', { role: 'group', 'aria-label': `${name}: a sheet from a video or GIF` });
         if (!S) { box.append(el('p', 'se-hint', { text: 'This page did not load its sheet maker: reload it.' })); return box; }
-        const opts = { frames: 12, height: 128, key: 'auto', tolerance: 0.14, spill: true };
+        const opts = { frames: 12, height: 128, key: 'auto', tolerance: 0.14, spill: true, steady: true, part: 'all' };
         let file = null; let made = null; let run = 0; let timer = 0;
         const pick = el('label', 'se-btn se-upload is-primary');
         const input = el('input', '', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,image/gif', 'data-ov-native': '' });
@@ -1079,7 +1120,11 @@
         row('Edges', 'tolerance', [[0.08, 'Tight'], [0.14, 'Normal'], [0.24, 'Loose']]);
         const sp = el('div', 'se-row');
         sp.append(el('span', 'se-label', { text: 'Take the screen\'s colour off the edges' }), toggle(true, 'Take the screen\'s colour off the edges', (on) => { opts.spill = on; again(); }));
-        box.append(sp, stageBox, use);
+        const sd = el('div', 'se-row');
+        sd.append(el('span', 'se-label', { text: 'Keep it in place (centre each frame on it)' }), toggle(true, 'Keep it in place', (on) => { opts.steady = on; again(); }));
+        // A part of the clip: a loop that rests, perks up, swims and settles gives a row for each.
+        row('Part', 'part', [['all', 'All of it'], ['1', 'First third'], ['2', 'Middle third'], ['3', 'Last third']]);
+        box.append(sp, sd, stageBox, use);
         input.addEventListener('change', () => { file = input.files && input.files[0]; if (file) make(); });
         async function make() {
             const mine = ++run;

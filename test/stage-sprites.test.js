@@ -44,5 +44,17 @@ const paint = (d, w, x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (
         const empty = frame(8, 8, [0, 177, 64]); S.keyPixels(empty, [0, 177, 64]);
         assert.strictEqual(S.boundsOf([empty], 8, 8), null, 'nothing left: said, not an empty sheet');
     });
+
+    await check('keep it in place: each frame centred on what it shows, one size for all (a shrimp that swam up does not drift in its sprite)', () => {
+        const a = frame(40, 30, [0, 177, 64]); paint(a, 40, 10, 10, 20, 16, [220, 60, 50]);
+        const b = frame(40, 30, [0, 177, 64]); paint(b, 40, 14, 12, 26, 18, [220, 60, 50]);
+        S.keyPixels(a, [0, 177, 64]);
+        S.keyPixels(b, [0, 177, 64]);
+        const st = S.steadyBoxes([a, b], 40, 30);
+        assert.deepStrictEqual(st.size, { w: 18, h: 12 }, 'the widest reach from a centre, three pixels spare');
+        assert.deepStrictEqual(st.at, [{ x: 6, y: 7 }, { x: 11, y: 9 }], 'each box moves with its frame\'s subject');
+        const empty = frame(8, 8, [0, 177, 64]); S.keyPixels(empty, [0, 177, 64]);
+        assert.strictEqual(S.steadyBoxes([empty], 8, 8), null);
+    });
     done();
 })();
