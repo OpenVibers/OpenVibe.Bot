@@ -23,6 +23,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions } = require('./catalog');
 const { present } = require('./store');
+const { createStagePolls } = require('./polls');
 
 const LIMITS = Object.freeze({ memory: 16 * 1024 * 1024, loadMs: 500, callMs: 20 });
 const FAIL_LIMIT = 20;
@@ -86,6 +87,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         return list;
     }
     const gameElement = (list) => list.find((e) => e.kind === 'game' && e.enabled) || null;
+    // eslint-disable-next-line no-use-before-define
+    const polls = createStagePolls({ store, hub, elementsOf, canSee: (el, viewer) => canSee(el, viewer), now, log });
     const codeOf = (el) => el.code || templateCode(el.props && el.props.template) || null;
 
     // ── One robot's game ─────────────────────────────────────────────────────────────────────────────────────────
@@ -240,9 +243,12 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             settings: g.settings, can_play: viewer.signedIn || g.settings.guests, playing: !!(viewer.playerId && g.players.has(viewer.playerId)),
             view: g.lastView, n: g.viewSeq,
         } : null;
+        const seen = list.filter((e) => canSee(e, viewer));
+        const pollFrames = {};
+        for (const e of seen) if (e.kind === 'poll') pollFrames[e.id] = await polls.frame(e, viewer);
         return {
-            elements: list.filter((e) => canSee(e, viewer)).map((e) => present(e)),
-            game, you: viewer.playerId || null, tools, owner: viewer.role === 'owner',
+            elements: seen.map((e) => present(e)), polls: pollFrames,
+            game, you: viewer.playerId || null, tools, owner: viewer.role === 'owner', now: now(),
         };
     }
     async function broadcastFrames(robotId) {
@@ -323,7 +329,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
 
     /** An element was saved or removed (the API, the editor, an agent): reload what changed and tell every viewer. */
     async function changed(robotId, { reset = false } = {}) {
-        await elementsOf(robotId, true);
+        const fresh = await elementsOf(robotId, true);
+        polls.forget(new Set(fresh.filter((e) => e.kind === 'poll').map((e) => e.id)));
         const g = games.get(robotId);
         if (g && reset) {
             await stop(robotId, { snapshot: false });
@@ -336,6 +343,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
 
     async function close() {
         closed = true;
+        await polls.close().catch(() => {});
         for (const robotId of [...games.keys()]) await stop(robotId).catch(() => {});
         const w = worker; worker = null;
         for (const [id, x] of waiting) { clearTimeout(x.timer); x.resolve({ id, error: 'closed' }); }
@@ -386,7 +394,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, _games: games };
+    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, _games: games, _polls: polls };
 }
 
 /** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */

@@ -122,8 +122,17 @@ function createStageStore({ db, now = () => Date.now() }) {
         return true;
     }
     const forgetWorld = (elementId) => db.query('DELETE FROM stage_worlds WHERE element_id = $1', [elementId]);
+    // An element's own state (a poll's votes), between viewers and restarts.
+    const state = async (elementId) => { const r = await db.maybe('SELECT state FROM stage_element_state WHERE element_id = $1', [elementId]); return r ? r.state : null; };
+    async function putState(elementId, value) {
+        const text = JSON.stringify(value == null ? {} : value);
+        if (text.length > 65536) return false;
+        await db.query(`INSERT INTO stage_element_state (element_id, state, updated_at) VALUES ($1, $2, $3)
+            ON CONFLICT (element_id) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at`, [elementId, text, iso(now())]);
+        return true;
+    }
 
-    return { list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld };
+    return { list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };

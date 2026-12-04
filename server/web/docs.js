@@ -498,6 +498,15 @@ module.exports = {
     saves(world) { const out = {}; for (const [id, p] of Object.entries(world.players)) out[id] = { score: p.score }; return out; },
 };`;
 
+const STAGE_STYLE = `style: {
+    font: 'rounded',            // system, rounded, serif, mono, display
+    size: 1.3, weight: 800,     // 0.5 to 4 times its own size; 400, 600 or 800
+    color: '#ffffff', bg: '#102030', bg_opacity: 0.6,
+    border: '#6fd3ff', border_width: 2, radius: 16, padding: 0.6,
+    shadow: true, opacity: 1, align: 'center',
+    animation: 'pop',           // fade, pop, slide (once, as it appears); pulse, float, glow (always)
+}`;
+
 const STAGE_OPTIONS = `meta: {
     name: 'Shrimp Quest', actions: 'Upgrades', you: { size: 'Size', pellets: 'Pellets' },
     options: [
@@ -551,6 +560,11 @@ function renderStagePage({ config }) {
         ['image', 'A picture you uploaded.', '{ asset, alt, fit }'],
         ['button', 'A press: an owner tool, or a move for viewers.', '{ label, action: game.owner | game.input, name, args, who }'],
         ['leaderboard', 'One of the game\'s rankings, live, the viewer\'s own row lit.', '{ board, title, rows, value_label, color }'],
+        ['timer', 'A countdown to a moment (every viewer sees the same one), a stopwatch from one, or the clock.', '{ mode: countdown | stopwatch | clock, to, since, label, done }'],
+        ['goal', 'Progress toward a number: a bar, the count and the target.', '{ label, value, target, unit, color }'],
+        ['ticker', 'Words that scroll across, with live values in braces.', '{ text, speed }'],
+        ['shape', 'A box, a band or a fade of colour, to lay the rest out on.', '{ fill, fill_to, opacity }'],
+        ['poll', 'A question viewers vote on over the stream, counted live (or kept back until you close it); you close, open and reset it on the stream.', '{ question, choices, who: everyone | signed_in, results: live | after }'],
     ].map(([k, w, p]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(w)}</td><td><code>${esc(p)}</code></td></tr>`).join('');
     const content = `
 ${kit.pageHead({ title: `The stage: games and elements on your stream`, icon: 'code', back: { href: '/docs', label: 'Build' }, lede: `What you put on your stream: a game every viewer plays together, a live counter, a picture, a button. You make it on OpenVibe.Bot, by hand or by asking your AI agent; it is drawn over your video on your OpenVibe.Live channel and over the camera in your robot's panel. OpenVibe hosts it: you write the game's rules, Bot runs them and keeps one world for everyone.` })}
@@ -558,7 +572,10 @@ ${kit.pageHead({ title: `The stage: games and elements on your stream`, icon: 'c
 <p>A robot's stage is drawn by one renderer in two places: over the video on the Live channel the robot is bound to (the same frame the robot's controls use), and over the camera in its panel here. A stage shows to the public once the robot is shown on your stream. Anyone signed in on the page plays as themselves; signed-out viewers play as "Guest 1", "Guest 2" while you allow guests.</p></section>
 <section class="card"><h2>Elements</h2>
 <div class="table-scroll"><table><thead><tr><th>Kind</th><th>What it is</th><th>Props</th></tr></thead><tbody>${kinds}</tbody></table></div>
-<p>Each element has a place over the video, <code>place.overlay { x, y, w, h }</code> as shares of it (a game always covers all of it), and who sees it: <code>everyone</code>, <code>signed_in</code> or <code>owner</code> (you and your Mods). Text, stats and meters read live values: <code>{game.hud.&lt;name&gt;}</code> (what your game's view puts in <code>hud</code>), <code>{game.you.&lt;name&gt;}</code> (each viewer's own number, from <code>view.players</code>), <code>{game.players}</code>, and <code>{robot.&lt;telemetry path&gt;}</code> such as <code>robot.battery.percent</code>. A binding names a value; nothing in an element runs code.</p></section>
+<p>Each element has a place over the video, <code>place.overlay { x, y, w, h }</code> as shares of it (a game always covers all of it), and who sees it: <code>everyone</code>, <code>signed_in</code> or <code>owner</code> (you and your Mods). Text, stats and meters read live values: <code>{game.hud.&lt;name&gt;}</code> (what your game's view puts in <code>hud</code>), <code>{game.you.&lt;name&gt;}</code> (each viewer's own number, from <code>view.players</code>), <code>{game.players}</code>, and <code>{robot.&lt;telemetry path&gt;}</code> such as <code>robot.battery.percent</code>, and a poll's <code>{poll.&lt;element id&gt;.total}</code> or <code>.leader</code>. A binding names a value; nothing in an element runs code.</p>
+<p>On a phone (a video under 560 px wide) an element can sit elsewhere: <code>place.phone { x, y, w, h }</code>. It can show only while a live value says so: <code>place.when { value: "game.players", op: "&gt;", than: 0 }</code> (ops <code>&gt; &gt;= &lt; &lt;= = != set empty</code>).</p>
+<p>Any element but a game takes a style, <code>props.style</code>, over its kind's own look, every field optional:</p>
+${code(STAGE_STYLE)}</section>
 <section class="card"><h2>Write a game</h2>
 <p>A game is JavaScript that sets <code>module.exports</code>. Bot runs it on its own worker in QuickJS: no network, no files, no clock but the <code>now</code> it is given, 16 MB of memory and 20 ms a turn. Its world stays inside the sandbox between turns; ten times a second (or <code>meta.tick_hz</code>, 2 to 20) Bot hands it the moves that came in, calls <code>tick</code>, and sends what <code>view</code> answers to every viewer. Every handler but <code>view</code> is optional. A handler that returns a string refuses the move in those words.</p>
 ${code(STAGE_GAME)}

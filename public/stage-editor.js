@@ -34,7 +34,8 @@
     const reloadPreview = () => { const f = $('.se-screen iframe'); if (f) f.src = f.src; };
 
     // ── The list ─────────────────────────────────────────────────────────────────────────────────────────────────
-    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button' };
+    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll' };
+    const TIMER_WORDS = { countdown: 'Countdown', stopwatch: 'Stopwatch', clock: 'Clock' };
     function summary(e) {
         const p = e.props || {};
         if (e.kind === 'game') {
@@ -46,6 +47,12 @@
         if (e.kind === 'stat' || e.kind === 'meter') return `${p.label || ''} ${p.value ? `· ${p.value}` : ''}`.trim();
         if (e.kind === 'image') { const a = state.assets.find((x) => x.id === p.asset); return a ? a.name : 'a picture'; }
         if (e.kind === 'button') return `${p.label} · ${p.action === 'game.owner' ? 'an owner tool' : 'a move for viewers'}`;
+        if (e.kind === 'leaderboard') return `${p.title || p.board} · top ${p.rows || 5}`;
+        if (e.kind === 'timer') return `${TIMER_WORDS[p.mode] || 'Timer'}${p.mode === 'countdown' && p.to ? ` to ${new Date(p.to).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}${p.label ? ` · ${p.label}` : ''}`;
+        if (e.kind === 'goal') return `${p.label || p.value} · to ${p.target}${p.unit ? ` ${p.unit}` : ''}`;
+        if (e.kind === 'ticker') return p.text;
+        if (e.kind === 'shape') return p.fill_to ? `${p.fill} to ${p.fill_to}` : p.fill;
+        if (e.kind === 'poll') return `${p.question} · ${(p.choices || []).length} answers`;
         return '';
     }
     function render() {
@@ -95,7 +102,14 @@
         meter: { name: 'Meter', props: { label: 'Food', value: 'game.hud.food', min: 0, max: 50 }, place: { overlay: { x: 0.03, y: 0.84, w: 0.3, h: 0.1 } } },
         image: { name: 'Image', props: { asset: '', alt: '', fit: 'contain' }, place: { overlay: { x: 0.8, y: 0.75, w: 0.17, h: 0.2 } } },
         button: { name: 'Button', props: { label: 'Drop food', action: 'game.owner', name: 'food', args: {}, who: 'owner' }, place: { overlay: { x: 0.03, y: 0.18, w: 0.2, h: 0.09 } } },
+        leaderboard: { name: 'Biggest ever', props: { board: 'biggest', title: 'Biggest ever', rows: 5, value_label: 'x' }, place: { overlay: { x: 0.74, y: 0.2, w: 0.23, h: 0.32 } } },
+        timer: { name: 'Countdown', props: { mode: 'countdown', to: '', label: 'Feeding in', done: 'Feeding time!' }, place: { overlay: { x: 0.03, y: 0.04, w: 0.22, h: 0.13 } } },
+        goal: { name: 'Goal', props: { label: 'Shrimp in the tank', value: 'game.hud.shrimp', target: 20, unit: '' }, place: { overlay: { x: 0.35, y: 0.04, w: 0.3, h: 0.12 } } },
+        ticker: { name: 'Ticker', props: { text: '{game.hud.shrimp} shrimp in the tank · tap the water to swim · {game.hud.food} pellets left', speed: 1 }, place: { overlay: { x: 0, y: 0.9, w: 1, h: 0.08 } } },
+        shape: { name: 'Band', props: { fill: '#000000', fill_to: '', opacity: 0.4 }, place: { overlay: { x: 0, y: 0.86, w: 1, h: 0.14, z: 0 } } },
+        poll: { name: 'Poll', props: { question: 'What should the shrimp eat next?', choices: ['Pellets', 'Algae wafer', 'Blanched spinach'], who: 'everyone', results: 'live' }, place: { overlay: { x: 0.62, y: 0.3, w: 0.35, h: 0.42 } } },
     };
+    const ADD_ORDER = ['text', 'stat', 'meter', 'goal', 'timer', 'poll', 'leaderboard', 'ticker', 'image', 'shape', 'button'];
     function renderAdd() {
         const box = $('[data-se-add]');
         box.textContent = '';
@@ -112,9 +126,14 @@
                 } catch (err) { flash(err.message); }
             });
         }
-        for (const kind of ['text', 'stat', 'meter', 'image', 'button']) {
+        for (const kind of ADD_ORDER) {
             const k = state.catalog.find((c) => c.kind === kind);
-            chip(KIND_WORDS[kind], k ? k.words : '', () => openSheet({ kind, ...JSON.parse(JSON.stringify(DEFAULTS[kind])), visible: 'everyone', enabled: true }, null, true));
+            if (!k) continue;
+            chip(KIND_WORDS[kind], k.words, () => {
+                const fresh = JSON.parse(JSON.stringify(DEFAULTS[kind]));
+                if (kind === 'timer') fresh.props.to = new Date(Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3).toISOString();
+                openSheet({ kind, ...fresh, visible: 'everyone', enabled: true }, null, true);
+            });
         }
     }
 
@@ -154,7 +173,9 @@
     function closeSheet() { if (sheet) { sheet.remove(); sheet = null; document.removeEventListener('keydown', onKey); } }
     function onKey(e) { if (e.key === 'Escape') closeSheet(); }
     function field(label, input, hint) {
-        const f = el('label', 'se-field');
+        // A label around buttons (chips, swatches) would press the first one when its words are tapped: a div there.
+        const holdsButtons = input && (input.tagName === 'BUTTON' || (input.querySelector && input.querySelector('button')));
+        const f = el(holdsButtons ? 'div' : 'label', 'se-field', holdsButtons ? { role: 'group', 'aria-label': label } : {});
         f.append(el('span', 'se-label', { text: label }), input);
         if (hint) f.append(el('small', 'se-hint', { text: hint }));
         return f;
@@ -176,7 +197,9 @@
         i.addEventListener('input', () => set(i.value.trim()));
         const f = field(label, i, 'A live value: what your game puts in its hud, the players, or the robot\'s telemetry.');
         const row = el('div', 'se-chips');
-        for (const [b, words] of BINDINGS) { const c = el('button', 'se-chip is-small', { type: 'button', text: words }); c.addEventListener('click', () => { i.value = b; set(b); }); row.append(c); }
+        const polls = ((state && state.elements) || []).filter((x) => x.kind === 'poll').flatMap((x) => [[`poll.${x.id}.total`, `${x.name}: votes`], [`poll.${x.id}.leader`, `${x.name}: winning`]]);
+        const yours = Object.entries((state && state.game_meta && state.game_meta.you) || {}).map(([k, w]) => [`game.you.${k}`, `their ${String(w).toLowerCase()}`]);
+        for (const [b, words] of [...BINDINGS, ...yours, ...polls]) { const c = el('button', 'se-chip is-small', { type: 'button', text: words }); c.addEventListener('click', () => { i.value = b; set(b); }); row.append(c); }
         f.append(row);
         return f;
     }
@@ -242,8 +265,9 @@
             bodyBox.append(field('Words on it', label), field('What it does', chips([['game.owner', 'An owner tool'], ['game.input', 'A move for viewers']], p.action, (v) => { p.action = v; p.who = v === 'game.owner' ? 'owner' : 'everyone'; }, 'What it does')));
             const nf = field('Tool or move', name2, 'The game\'s own name for it: food, reset, jump …'); nf.append(ownerTools); bodyBox.append(nf);
         }
+        kindForm(e.kind, p, bodyBox);
         bodyBox.append(field('Who sees it', chips([['everyone', 'Everyone'], ['signed_in', 'Signed in'], ['owner', 'You and your Mods']], draft.visible, (v) => { draft.visible = v; }, 'Who sees it')));
-        bodyBox.append(placeBox(e, draft));
+        bodyBox.append(placeBox(e, draft), phoneBox(e, draft), whenBox(draft), styleBox(e.kind, p));
         const actions = el('div', 'se-actions');
         const go = el('button', 'se-btn is-primary', { type: 'button', text: isNew ? 'Add to the stage' : 'Save' });
         go.addEventListener('click', async () => {
@@ -268,11 +292,198 @@
         if (first) first.focus();
     }
 
+    // ── Stage 5: the new kinds' own forms ────────────────────────────────────────────────────────────────────────
+    /** A colour, with an optional way back to none ("Its own", "No fade"): nothing picked shows no swatch chosen. */
+    const colorField = (label, get, set, { clear = null } = {}) => {
+        let chip = null;
+        const input = optionInput({ type: 'color', label, default: clear ? '' : '#ffffff' }, get, (v) => { set(v); if (chip) chip.setAttribute('aria-checked', 'false'); });
+        const f = field(label, input);
+        if (clear) {
+            const row = el('div', 'se-chips');
+            chip = el('button', 'se-chip is-small', { type: 'button', role: 'checkbox', 'aria-checked': String(!get()), text: clear });
+            chip.addEventListener('click', () => {
+                set(undefined);
+                chip.setAttribute('aria-checked', 'true');
+                for (const sw of input.querySelectorAll('.se-swatch')) sw.setAttribute('aria-checked', 'false');
+                const hex = input.querySelector('input'); if (hex) hex.value = '';
+                const dot = input.querySelector('.se-color-now'); if (dot) dot.style.background = 'transparent';
+            });
+            row.append(chip); f.append(row);
+        }
+        return f;
+    };
+    function kindForm(kind, p, bodyBox) {
+        const text = (label, key, max, hint) => { const i = textInput(p[key], { maxlength: String(max) }); i.addEventListener('input', () => { p[key] = i.value; }); bodyBox.append(field(label, i, hint)); return i; };
+        if (kind === 'leaderboard') {
+            const b = textInput(p.board, { maxlength: '32', spellcheck: 'false', autocapitalize: 'off' }); b.addEventListener('input', () => { p.board = b.value.trim(); });
+            const f = field('Which ranking', b, 'The game\'s own name for it. Shrimp Quest has biggest (the biggest ever) and hungry (who ate the most).');
+            const row = el('div', 'se-chips');
+            for (const [n, w] of [['biggest', 'Biggest ever'], ['hungry', 'Hungriest']]) { const c = el('button', 'se-chip is-small', { type: 'button', text: w }); c.addEventListener('click', () => { b.value = n; p.board = n; }); row.append(c); }
+            f.append(row); bodyBox.append(f);
+            text('Title', 'title', 40);
+            bodyBox.append(field('Rows', chips([[3, '3'], [5, '5'], [10, '10'], [20, '20']], p.rows || 5, (v) => { p.rows = v; }, 'Rows')));
+            text('After each number', 'value_label', 12, 'A unit: x, points, pellets.');
+            bodyBox.append(colorField('Number colour', () => p.color, (v) => { p.color = v || ''; }, { clear: 'Its own' }));
+        }
+        if (kind === 'timer') {
+            const parts = el('div', 'se-timer-parts');
+            const paint = () => {
+                parts.textContent = '';
+                if (p.mode === 'countdown') {
+                    const i = el('input', 'se-input', { type: 'datetime-local', 'aria-label': 'Counts down to' });
+                    const local = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''; };
+                    i.value = p.to ? local(p.to) : '';
+                    i.addEventListener('input', () => { const d = new Date(i.value); if (Number.isFinite(d.getTime())) p.to = d.toISOString(); });
+                    const quick = el('div', 'se-chips');
+                    for (const [min, w] of [[5, 'In 5 min'], [15, '15 min'], [60, '1 hour'], [180, '3 hours'], [1440, 'Tomorrow']]) {
+                        const c = el('button', 'se-chip is-small', { type: 'button', text: w });
+                        c.addEventListener('click', () => { p.to = new Date(Date.now() + min * 60000).toISOString(); i.value = local(p.to); });
+                        quick.append(c);
+                    }
+                    const f = field('Counts down to', i, 'Your time here; every viewer sees the same moment.'); f.append(quick); parts.append(f);
+                    const d = textInput(p.done, { maxlength: '60' }); d.addEventListener('input', () => { p.done = d.value; });
+                    parts.append(field('When it reaches zero', d, 'Words in place of 0:00.'));
+                }
+                if (p.mode === 'stopwatch') {
+                    const r = el('div', 'se-row');
+                    const words = el('span', 'se-hint', { text: p.since ? `Counting since ${new Date(p.since).toLocaleString()}` : 'Not started' });
+                    const go = el('button', 'se-btn', { type: 'button', text: p.since ? 'Start again now' : 'Start now' });
+                    go.addEventListener('click', () => { p.since = new Date().toISOString(); words.textContent = `Counting since ${new Date(p.since).toLocaleString()} (save to start it)`; });
+                    r.append(words, go); parts.append(r);
+                }
+            };
+            bodyBox.append(field('Kind', chips([['countdown', 'Countdown'], ['stopwatch', 'Stopwatch'], ['clock', 'Clock']], p.mode || 'countdown', (v) => { p.mode = v; paint(); }, 'Kind')), parts);
+            paint();
+            text('Label', 'label', 40);
+        }
+        if (kind === 'goal') {
+            text('Label', 'label', 40);
+            bodyBox.append(bindingField('Counts', p.value, (v) => { p.value = v; }));
+            const t = numInput(p.target ?? 100, 1, 1e9, 1); t.addEventListener('input', () => { p.target = Number(t.value); });
+            const u = textInput(p.unit, { maxlength: '12' }); u.addEventListener('input', () => { p.unit = u.value; });
+            const r = el('div', 'se-pair'); r.append(field('Goal', t), field('Unit', u)); bodyBox.append(r);
+            bodyBox.append(colorField('Bar colour', () => p.color, (v) => { p.color = v || ''; }, { clear: 'Its own' }));
+        }
+        if (kind === 'ticker') {
+            const t = el('textarea', 'se-input', { rows: '2', maxlength: '280' }); t.value = p.text || '';
+            t.addEventListener('input', () => { p.text = t.value; });
+            bodyBox.append(field('Words', t, 'They scroll across. Live values go in braces: {game.hud.shrimp}, {poll.<id>.leader}.'));
+            bodyBox.append(field('Speed', chips([[0.6, 'Slow'], [1, 'Normal'], [1.6, 'Fast']], p.speed || 1, (v) => { p.speed = v; }, 'Speed')));
+        }
+        if (kind === 'shape') {
+            bodyBox.append(colorField('Colour', () => p.fill, (v) => { p.fill = v || '#000000'; }));
+            bodyBox.append(colorField('Fades into', () => p.fill_to, (v) => { p.fill_to = v || ''; }, { clear: 'No fade' }));
+            bodyBox.append(field('See-through', chips([[0.15, 'Faint'], [0.4, 'Half'], [0.7, 'Strong'], [1, 'Solid']], p.opacity ?? 0.4, (v) => { p.opacity = v; }, 'See-through')));
+        }
+        if (kind === 'poll') {
+            const q = textInput(p.question, { maxlength: '120' }); q.addEventListener('input', () => { p.question = q.value; });
+            bodyBox.append(field('Question', q));
+            if (!Array.isArray(p.choices)) p.choices = ['', ''];
+            const list = el('div', 'se-poll-choices');
+            const paint = () => {
+                list.textContent = '';
+                p.choices.forEach((c, i) => {
+                    const row = el('div', 'se-poll-choice');
+                    const inp = textInput(c, { maxlength: '40', 'aria-label': `Answer ${i + 1}` });
+                    inp.addEventListener('input', () => { p.choices[i] = inp.value; });
+                    const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove answer ${i + 1}` });
+                    rm.disabled = p.choices.length <= 2;
+                    rm.addEventListener('click', () => { p.choices.splice(i, 1); paint(); });
+                    row.append(inp, rm); list.append(row);
+                });
+                if (p.choices.length < 6) {
+                    const add = el('button', 'se-btn', { type: 'button', text: 'Add an answer' });
+                    add.addEventListener('click', () => { p.choices.push(''); paint(); const last = list.querySelectorAll('input'); if (last.length) last[last.length - 1].focus(); });
+                    list.append(add);
+                }
+            };
+            paint();
+            bodyBox.append(field('Answers', list, 'Two to six. Changing them keeps the votes on the answers still there.'));
+            bodyBox.append(field('Who votes', chips([['everyone', 'Everyone watching'], ['signed_in', 'Signed in']], p.who || 'everyone', (v) => { p.who = v; }, 'Who votes')));
+            bodyBox.append(field('Results', chips([['live', 'Live, as votes come'], ['after', 'When you close it']], p.results || 'live', (v) => { p.results = v; }, 'Results')));
+            bodyBox.append(el('small', 'se-hint', { text: 'You close, open and reset it from the poll itself, on your stream.' }));
+        }
+    }
+
+    /** Style: any element's look over its kind's own (catalog cleanStyle). Folded away until wanted. */
+    function styleBox(kind, p) {
+        const box = el('details', 'se-more');
+        box.append(el('summary', '', { text: 'Style' }));
+        const body = el('div', 'se-more-body');
+        const paint = () => {
+            body.textContent = '';
+            const s = p.style || (p.style = {});
+            const pick = (label, key, options) => body.append(field(label, chips(options, s[key] ?? options[0][0], (v) => { if (v === null) delete s[key]; else s[key] = v; }, label)));
+            pick('Font', 'font', [[null, 'Its own'], ['rounded', 'Rounded'], ['serif', 'Serif'], ['mono', 'Mono'], ['display', 'Display']]);
+            pick('Size', 'size', [[null, 'Its own'], [0.8, 'Small'], [1.3, 'Large'], [1.7, 'Larger'], [2.4, 'Huge']]);
+            pick('Weight', 'weight', [[null, 'Its own'], [400, 'Regular'], [800, 'Heavy']]);
+            if (kind !== 'shape') body.append(colorField('Words', () => s.color, (v) => { if (v) s.color = v; else delete s.color; }, { clear: 'Its own' }));
+            if (kind !== 'shape') {
+                body.append(colorField('Backing', () => s.bg, (v) => { if (v) s.bg = v; else delete s.bg; }, { clear: 'Its own' }));
+                pick('Backing shows', 'bg_opacity', [[null, 'Its own'], [0, 'None'], [0.25, 'Light'], [0.6, 'Strong'], [0.9, 'Solid']]);
+            }
+            body.append(colorField('Border', () => s.border, (v) => { if (v) s.border = v; else delete s.border; }, { clear: 'None' }));
+            pick('Border width', 'border_width', [[null, 'Its own'], [1, 'Thin'], [2, 'Medium'], [4, 'Thick']]);
+            pick('Corners', 'radius', [[null, 'Its own'], [0, 'Square'], [6, 'Soft'], [16, 'Round'], [40, 'Pill']]);
+            pick('Room inside', 'padding', [[null, 'Its own'], [0.2, 'Tight'], [0.6, 'Roomy'], [1.1, 'Airy']]);
+            pick('Shadow', 'shadow', [[null, 'Its own'], [true, 'Lifted'], [false, 'Flat']]);
+            pick('See-through', 'opacity', [[null, 'Solid'], [0.85, 'A little'], [0.6, 'Half'], [0.35, 'Faint']]);
+            if (kind !== 'shape' && kind !== 'image') pick('Align', 'align', [[null, 'Its own'], ['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]);
+            pick('How it moves', 'animation', [[null, 'Still'], ['fade', 'Fades in'], ['pop', 'Pops in'], ['slide', 'Slides in'], ['pulse', 'Pulses'], ['float', 'Floats'], ['glow', 'Glows']]);
+            const reset = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to its own look' });
+            reset.addEventListener('click', () => { delete p.style; paint(); });
+            body.append(reset);
+        };
+        paint();
+        box.append(body);
+        if (p.style && Object.keys(p.style).length) box.open = true;
+        return box;
+    }
+
+    /** Its own place on phones (a video under 560 px wide): a second box, from the first. */
+    function phoneBox(e, draft) {
+        const wrap = el('div', 'se-field');
+        const r = el('div', 'se-row');
+        const slot = el('div');
+        const paint = () => { slot.textContent = ''; if (draft.place.phone) slot.append(placeBox(e, draft, 'phone')); };
+        r.append(el('span', 'se-label', { text: 'Somewhere else on phones' }), toggle(!!draft.place.phone, 'Somewhere else on phones', (on) => {
+            if (on) draft.place.phone = { ...(draft.place.overlay || {}) }; else delete draft.place.phone;
+            paint();
+        }));
+        wrap.append(r, el('small', 'se-hint', { text: 'A phone shows the video small: give it a bigger box, or move it out of the thumb\'s way.' }), slot);
+        paint();
+        return wrap;
+    }
+
+    /** Show it only while a live value says so (place.when). */
+    function whenBox(draft) {
+        const wrap = el('div', 'se-field');
+        const slot = el('div', 'se-when');
+        const paint = () => {
+            slot.textContent = '';
+            const w = draft.place.when;
+            if (!w) return;
+            slot.append(bindingField('While', w.value, (v) => { w.value = v; }));
+            const than = textInput(w.than ?? '', { maxlength: '40', 'aria-label': 'Than' });
+            than.addEventListener('input', () => { const n = Number(than.value); w.than = than.value.trim() !== '' && Number.isFinite(n) ? n : than.value; });
+            const thanField = field('Than', than);
+            const sync = () => { thanField.hidden = w.op === 'set' || w.op === 'empty'; };
+            slot.append(field('Is', chips([['>', 'more than'], ['>=', 'at least'], ['<', 'less than'], ['=', 'exactly'], ['!=', 'not'], ['set', 'there'], ['empty', 'empty or 0']], w.op || '>', (v) => { w.op = v; sync(); }, 'Is')), thanField);
+            sync();
+        };
+        wrap.append(el('span', 'se-label', { text: 'Show it' }), chips([[false, 'Always'], [true, 'Only while…']], !!draft.place.when, (v) => {
+            if (v) draft.place.when = draft.place.when || { value: 'game.players', op: '>', than: 0 }; else delete draft.place.when;
+            paint();
+        }, 'Show it'), slot);
+        paint();
+        return wrap;
+    }
+
     /** Place: the element's box on a 16:9 picture of the video; drag it, resize it from its corner. */
-    function placeBox(e, draft) {
-        const o = draft.place.overlay = { x: 0.03, y: 0.04, w: 0.25, h: 0.1, ...(draft.place.overlay || {}) };
+    function placeBox(e, draft, key = 'overlay') {
+        const o = draft.place[key] = { x: 0.03, y: 0.04, w: 0.25, h: 0.1, ...(draft.place[key] || {}) };
         const f = el('div', 'se-field');
-        f.append(el('span', 'se-label', { text: 'Place on the video' }));
+        f.append(el('span', 'se-label', { text: key === 'phone' ? 'Place on a phone' : 'Place on the video' }));
         const box = el('div', 'se-place', { 'aria-label': 'Drag to move; drag the corner to resize' });
         for (const other of state.elements) {
             if (other.id === e.id || other.kind === 'game' || !other.place || !other.place.overlay) continue;
@@ -313,7 +524,9 @@
             ev.preventDefault();
             o.x = clamp(o.x + mv[0], 0, 1 - o.w); o.y = clamp(o.y + mv[1], 0, 1 - o.h); paint();
         });
+        if (key === 'phone') box.classList.add('is-phone');
         f.append(box, el('small', 'se-hint', { text: 'Drag it; drag its corner to size it. Arrow keys move it too.' }));
+        if (key === 'phone') return f;
         const sw = el('div', 'se-row');
         sw.append(el('span', 'se-label', { text: 'Over the video on Live' }), toggle(draft.place.on_stream !== false, 'Over the video on Live', (v) => { draft.place.on_stream = v; }));
         f.append(sw);
