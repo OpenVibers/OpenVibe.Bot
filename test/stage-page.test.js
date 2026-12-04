@@ -31,6 +31,17 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
             assert.strictEqual((await get('/panel/stage-editor.js')).status, 200);
         });
 
+        await check('a sprite sheet from a video or GIF: the maker is served, and the page may play the owner\'s clip from memory', async () => {
+            const r = await get(`/panel/${robot.id}/stage`, alex);
+            const html = await r.text();
+            assert.ok(html.indexOf('/panel/stage-sprites.js') > -1 && html.indexOf('/panel/stage-sprites.js') < html.indexOf('/panel/stage-editor.js'), 'before the editor');
+            const csp = r.headers.get('content-security-policy');
+            assert.match(csp, /media-src 'self' blob:/);
+            assert.match(csp, /default-src 'self'/);
+            assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+            assert.strictEqual((await get('/panel/stage-sprites.js')).status, 200);
+        });
+
         await check('the owner\'s panel links to it', async () => {
             const html = await (await get(`/panel/${robot.id}`, alex)).text();
             assert.ok(html.includes(`href="/panel/${robot.id}/stage"`));

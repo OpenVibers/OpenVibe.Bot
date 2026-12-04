@@ -250,6 +250,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // The stage (server/stage): the one renderer of a stream's elements and game, in the overlay and in the panel.
     r.get('/panel/stage-view.js', asset('stage-view.js', 'application/javascript'));
     r.get('/panel/stage-editor.js', asset('stage-editor.js', 'application/javascript'));   // the Stage page (server/stage/page.js)
+    r.get('/panel/stage-sprites.js', asset('stage-sprites.js', 'application/javascript'));   // its sheets from a video or GIF
     // A stage's uploaded pictures, by their sha256: the same bytes forever, so a year of cache; only what the bytes said
     // they were when they were checked (PNG, WebP, GIF), and nothing in them can run.
     r.get('/stage-assets/:id([0-9a-f]{64}).:ext(png|webp|gif)', async (req, res, next) => {
@@ -1358,6 +1359,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     };
     r.get('/panel/:id/stage', page(async (req, res) => {
         const robot = await stageOwner(req, req.params.id);
+        // The panel's own policy, and a video the owner picks played from memory (blob:) to make a sprite sheet of.
+        res.setHeader('Content-Security-Policy', ["default-src 'self'", "script-src 'self' https://static.cloudflareinsights.com", "connect-src 'self' https://openvibe.chat https://cloudflareinsights.com",
+            "media-src 'self' blob:", "frame-ancestors 'self'", "object-src 'none'", "base-uri 'self'"].join('; '));
         const liveOrigin = (config.embed && config.embed.origins && config.embed.origins[0]) || null;
         res.type('html').send(require('../stage/page').renderStageEditor({ robot, liveUrl: liveOrigin, isPublic: !!robot.embed_public }));
     }));
