@@ -25,7 +25,9 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
             assert.throws(() => cleanElement({ kind: 'button', props: { label: 'Go', action: 'robot.delete', name: 'x' } }), /game.owner/);
             assert.strictEqual(cleanElement({ kind: 'button', props: { label: 'Feed', action: 'game.owner', name: 'food', who: 'everyone' } }).props.who, 'owner', 'an owner tool is the owner\'s whatever it says');
             const game = cleanElement({ kind: 'game', props: { template: 'shrimp-quest' }, place: { overlay: { x: 0.5, w: 0.1 } } });
-            assert.deepStrictEqual([game.place.overlay.x, game.place.overlay.w], [0, 1], 'a game covers the whole video');
+            assert.deepStrictEqual([game.place.overlay.x, game.place.overlay.w, game.place.overlay.z], [0.5, 0.2, 0], 'a play area: at least a fifth of the video, under every element');
+            const whole = cleanElement({ kind: 'game', props: { template: 'shrimp-quest' } });
+            assert.deepStrictEqual([whole.place.overlay.x, whole.place.overlay.w, whole.place.overlay.h], [0, 1, 1], 'no area given: the whole video');
             const v = cleanView({ sprites: [{ id: 'a', x: 9, y: 0.5, label: 'x'.repeat(99), style: '<b>' }, { id: 'b', x: 'no' }], dots: [{ x: 0.5, y: 0.5, color: 'red' }], hud: { 'bad key': 1, food: 3 }, events: [{ type: 'eat', x: 2 }] });
             assert.deepStrictEqual([v.sprites.length, v.sprites[0].x, v.sprites[0].label.length, v.sprites[0].style], [1, 1.2, 32, '']);
             assert.deepStrictEqual([v.dots[0].color, v.hud, v.events[0].x], ['#d9a066', { food: 3 }, 1]);
