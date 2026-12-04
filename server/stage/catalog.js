@@ -44,6 +44,9 @@ const KINDS = Object.freeze({
     shape: { label: 'Shape', words: 'A box, a frame or a band of colour, to lay things out on.', props: ['fill', 'fill_to', 'opacity'] },
     rule: { label: 'Rule', words: 'Something the stage does by itself: every few minutes, at a time each day, or when a number crosses a line.', overlay: 'none', props: ['trigger', 'actions', 'note'] },
     poll: { label: 'Poll', words: 'A question viewers vote on, counted live on the stream.', props: ['question', 'choices', 'who', 'results', 'chat'] },
+    // Live's own Elements (the Viewer Deck: buttons, channel points) over the stream. Live hands the overlay the deck and
+    // does every press as the viewer (OpenVibe.Live public/js/bot-embed.js); off Live it shows nothing.
+    deck: { label: 'Viewer Deck', words: 'Your OpenVibe.Live channel\'s elements (its Viewer Deck: buttons, channel points), pressed over the stream. On Live only.', props: ['title', 'layout', 'only', 'notes'] },
 });
 const NO_STYLE = new Set(['game', 'rule']);
 const FONTS = ['system', 'rounded', 'serif', 'mono', 'display'];
@@ -354,6 +357,10 @@ function cleanKindProps(kind, p) {
     }
     if (kind === 'goal') {
         return { label: str(p.label, 'label', 40), value: binding(p.value, 'value') || '', target: num(p.target, 1, 1e9, 100), unit: str(p.unit, 'unit', 12), color: COLOR.test(String(p.color || '')) ? p.color : '' };
+    }
+    if (kind === 'deck') {
+        const only = (Array.isArray(p.only) ? p.only : []).map((x) => String(x)).filter((x) => /^[A-Za-z0-9_-]{1,64}$/.test(x)).slice(0, 24);
+        return { title: str(p.title, 'title', 40), layout: p.layout === 'column' ? 'column' : 'row', only, notes: p.notes === true };
     }
     if (kind === 'ticker') {
         const text = str(p.text, 'text', 280, { required: true });

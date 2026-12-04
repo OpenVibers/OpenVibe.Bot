@@ -132,6 +132,7 @@
         const bottom = overlayMode && !pageAspect ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
         Object.assign(hit.style, { left: `${A.x}px`, top: `${A.y}px`, width: `${A.w}px`, height: `${Math.max(0, bottom - A.y)}px` });
         placeElements();
+        if (elsBox) for (const d of elsBox.querySelectorAll('.stage-deck')) d.classList.toggle('is-compact', box.w > 0 && box.w < 560);
         if (frame && frame.game && isNarrow() !== narrowNow) renderChrome();   // turned: the phone's way or the computer's
         else fitBar();
         draw();
@@ -1212,6 +1213,12 @@
         win.addEventListener('message', (e) => {
             if (e.source !== win.parent || !parents.includes(e.origin)) return;
             const d = e.data || {};
+            if (d.type === 'ov-bot-deck') {
+                if (d.robot_id != null && d.robot_id !== main.dataset.robotId) return;
+                deckSnap = d.deck && typeof d.deck === 'object' ? d.deck : null;
+                paintDeck();
+                return;
+            }
             if (d.type !== 'ov-bot-video') return;
             const w = Number(d.width); const h = Number(d.height);
             const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;
@@ -1449,6 +1456,7 @@
             if (e.kind === 'meter') { node.append(el('span', 'stage-stat-label', { text: p.label || '' }), el('span', 'stage-meter-track')); node.lastChild.append(el('span', 'stage-meter-fill')); }
             if (e.kind === 'leaderboard') { if (p.title) node.append(el('span', 'stage-stat-label', { text: p.title })); node.append(el('ol', 'stage-board')); }
             if (e.kind === 'image') { const img = el('img', '', { alt: p.alt || '', src: `/stage-assets/${p.asset}.png`, decoding: 'async' }); img.style.objectFit = p.fit || 'contain'; node.append(img); }
+            if (e.kind === 'deck') node.hidden = true;   // until Live hands over the deck (paintDeck)
             if (e.kind === 'button') {
                 if (p.who === 'owner' && !frame.tools) continue;
                 const b = el('button', 'stage-chip is-primary', { type: 'button', text: p.label || p.name, 'data-bot-hit': '' });
@@ -1471,6 +1479,57 @@
         }
         for (const id of Object.keys(polls)) paintPoll(id);
         paintTimers();
+        paintDeck();
+        askDeck();
+    }
+
+    // ── Live's Viewer Deck (kind deck) ────────────────────────────────────────────────────────────────────────────────
+    // OpenVibe.Live's channel page owns the deck (its elements, the viewer's points and cooldowns): asked once
+    // (ov-bot-deck-want), it hands this overlay what its own deck shows (ov-bot-deck { deck: { title, live, enabled,
+    // items: [{ id, label, meta, disabled, busy, note }] } }) and again on every change, and a press here goes back to it
+    // (ov-bot-deck-press { id }), where Live presses as the viewer and checks everything. Off Live nothing answers: hidden.
+    let deckSnap = null;
+    let deckAsked = false;
+    function frameParents() {
+        const main = doc.querySelector('#panel');
+        return { robot: main && main.dataset.robotId, origins: (main && main.dataset.parentOrigins ? main.dataset.parentOrigins.split(' ') : []).filter(Boolean) };
+    }
+    function toParent(msg) {
+        const { robot, origins } = frameParents();
+        for (const origin of origins) {
+            try { win.parent.postMessage({ ...msg, robot_id: robot }, origin); } catch { /* not that origin */ }
+        }
+    }
+    function askDeck() {
+        if (deckAsked || !overlayMode || win.parent === win) return;
+        if (!((frame && frame.elements) || []).some((e) => e.kind === 'deck')) return;
+        deckAsked = true;
+        toParent({ type: 'ov-bot-deck-want' });
+    }
+    function paintDeck() {
+        if (!elsBox) return;
+        for (const node of elsBox.querySelectorAll('.stage-deck')) {
+            const p = (node._el && node._el.props) || {};
+            const all = deckSnap && deckSnap.enabled !== false && Array.isArray(deckSnap.items) ? deckSnap.items.slice(0, 24) : [];
+            const items = p.only && p.only.length ? all.filter((it) => p.only.includes(it.id)) : all;
+            node.textContent = '';
+            node.hidden = !items.length;
+            if (!items.length) continue;
+            if (p.title) node.append(el('span', 'stage-stat-label', { text: p.title }));
+            // On a small video (a phone) the deck is one row of names that scrolls sideways: the words under each go.
+            node.classList.toggle('is-compact', box.w > 0 && box.w < 560);
+            const list = el('div', `stage-deck-list is-${p.layout === 'column' ? 'column' : 'row'}`, { 'data-bot-hit': '' });
+            for (const it of items) {
+                const b = el('button', 'stage-chip is-primary stage-deck-btn', { type: 'button', 'data-bot-hit': '' });
+                b.append(el('span', 'stage-deck-label', { text: String(it.label || '').slice(0, 60) }));
+                if (it.meta) b.append(el('small', 'stage-deck-meta', { text: String(it.meta).slice(0, 80) }));
+                b.disabled = !!(it.disabled || it.busy || deckSnap.live === false);
+                b.addEventListener('click', () => { b.disabled = true; toParent({ type: 'ov-bot-deck-press', id: String(it.id) }); });
+                list.append(b);
+                if (p.notes && it.note) list.append(el('small', 'stage-deck-note', { text: String(it.note).slice(0, 120) }));
+            }
+            node.append(list);
+        }
     }
     function placeElements() {
         if (!elsBox) return;

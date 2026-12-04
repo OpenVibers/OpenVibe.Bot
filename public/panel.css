@@ -1726,3 +1726,16 @@ html[data-ov-motion="off"] .stage-pad-key { transition: none; }
 .sg-robots { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; padding: 0; list-style: none; }
 .sg-robots form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .sg-robots button { min-height: 44px; }
+/* Live's Viewer Deck on the stage (kind deck): Live's own buttons, drawn here, pressed there. */
+.stage-deck { overflow: visible; }
+.stage-deck-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.stage-deck-list.is-column { flex-direction: column; align-items: flex-start; }
+.stage-deck-btn { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 44px; height: auto; padding: 6px 14px; line-height: 1.2; text-align: left; }
+.stage-deck-btn:disabled { opacity: 0.6; cursor: default; }
+.stage-deck-meta { font: 500 12px/1.2 system-ui, sans-serif; opacity: 0.85; }
+.stage-deck-note { display: block; max-width: 28em; font: 500 12px/1.3 system-ui, sans-serif; color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); }
+.stage-deck.is-compact .stage-deck-list { flex-wrap: nowrap; flex-direction: row; max-width: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; pointer-events: auto; }
+.stage-deck.is-compact .stage-deck-list::-webkit-scrollbar { display: none; }
+.stage-deck.is-compact .stage-deck-btn { flex: none; min-height: 40px; padding: 0 12px; }
+.stage-deck.is-compact .stage-deck-meta, .stage-deck.is-compact .stage-deck-note { display: none; }
+.stage-deck.is-compact > .stage-stat-label { font-size: 12px; }
