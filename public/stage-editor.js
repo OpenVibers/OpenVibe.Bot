@@ -264,6 +264,9 @@
             for (const [n, w] of [['food', 'Drop food'], ['clear_food', 'Clear food'], ['reset', 'Reset']]) { const c = el('button', 'se-chip is-small', { type: 'button', text: w }); c.addEventListener('click', () => { p.name = n; name2.value = n; if (!label.value) { label.value = w; p.label = w; } }); ownerTools.append(c); }
             bodyBox.append(field('Words on it', label), field('What it does', chips([['game.owner', 'An owner tool'], ['game.input', 'A move for viewers']], p.action, (v) => { p.action = v; p.who = v === 'game.owner' ? 'owner' : 'everyone'; }, 'What it does')));
             const nf = field('Tool or move', name2, 'The game\'s own name for it: food, reset, jump …'); nf.append(ownerTools); bodyBox.append(nf);
+            const word = textInput(p.chat ? `!${p.chat}` : '', { maxlength: '41', spellcheck: 'false', autocapitalize: 'off', placeholder: '!feed' });
+            word.addEventListener('input', () => { p.chat = word.value.trim().replace(/^!/, '').toLowerCase(); });
+            bodyBox.append(field('From chat', word, 'Typed in your channel\'s chat, it presses this button: an owner tool for you and your Mods, a move for anyone.'));
         }
         kindForm(e.kind, p, bodyBox);
         bodyBox.append(field('Who sees it', chips([['everyone', 'Everyone'], ['signed_in', 'Signed in'], ['owner', 'You and your Mods']], draft.visible, (v) => { draft.visible = v; }, 'Who sees it')));
@@ -401,6 +404,9 @@
             bodyBox.append(field('Answers', list, 'Two to six. Changing them keeps the votes on the answers still there.'));
             bodyBox.append(field('Who votes', chips([['everyone', 'Everyone watching'], ['signed_in', 'Signed in']], p.who || 'everyone', (v) => { p.who = v; }, 'Who votes')));
             bodyBox.append(field('Results', chips([['live', 'Live, as votes come'], ['after', 'When you close it']], p.results || 'live', (v) => { p.results = v; }, 'Results')));
+            const cv = el('div', 'se-row');
+            cv.append(el('span', 'se-label', { text: 'Votes from chat (!1, !2 … or the answer\'s word)' }), toggle(p.chat !== false, 'Votes from chat', (on) => { p.chat = on; }));
+            bodyBox.append(cv);
             bodyBox.append(el('small', 'se-hint', { text: 'You close, open and reset it from the poll itself, on your stream.' }));
         }
     }

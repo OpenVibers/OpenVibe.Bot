@@ -1638,3 +1638,4 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 /* A sprite sheet in one long row: its thumbnail shows its first frame, not a thin line. */
 .se-pics img.is-strip, .se-pic-pick img.is-strip { object-fit: cover; object-position: left center; }
 .se-style .se-chips .se-btn { white-space: nowrap; }
+.stage-poll-chat { opacity: 0.85; font-variant-numeric: tabular-nums; white-space: nowrap; }

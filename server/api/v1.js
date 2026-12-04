@@ -591,6 +591,26 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         if (hub) hub.broadcast(robot.id);
         res.json({ robot_id: robot.id, queue });
     }));
+    // The stage from a bound channel's chat (12-03): OpenVibe.Live forwards a viewer's !word (bot.robot.control +
+    // X-OV-Subject, like the commands below). A poll's vote (!1 .. !6, an answer's word) or a stage button's chat word
+    // (!feed), with the same rules as on the stream: the owner's tools for the owner and Mods, time-outs kept.
+    // → { handled, ok, message }; handled false: the word is not the stage's (Live presses the robot's button instead).
+    r.post('/robots/:id/stage/chat', commandControl, wrap(async (req, res) => {
+        requireControlCap(req);
+        const subject = actedFor(req);
+        if (!/^usr_/.test(String(subject || ''))) fail(401, 'bot.sign_in', 'Sign in to use the stream\'s commands.');
+        const word = String((req.body && req.body.word) || '').replace(/^!/, '').toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_.-]{0,39}$/.test(word)) fail(422, 'bot.invalid_input', 'a chat word: letters, digits, - _ or .');
+        const robot = await domain.robots.get(req.params.id);
+        if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
+        if (!stageGames) return res.json({ handled: false });
+        let role = await domain.members.roleOf(robot.id, subject);
+        if (robot.owner_subject === subject) role = 'owner';
+        const timeouts = domain.moderation ? domain.moderation.list(robot.id) : {};
+        const viewer = { robotId: robot.id, playerId: subject, name: (req.body && typeof req.body.name === 'string' ? req.body.name.slice(0, 40) : '') || 'Someone',
+            guest: false, role: role || 'viewer', signedIn: true, timedOut: !!(timeouts && timeouts[subject]) };
+        res.json(await stageGames.chat(viewer, word));
+    }));
     r.post('/robots/:id/commands', commandControl, wrap(async (req, res) => {
         requireControlCap(req);
         const subject = actedFor(req);
