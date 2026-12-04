@@ -16,7 +16,7 @@ const bad = (msg) => new BotError(422, 'bot.invalid_element', msg);
 
 // A value an element can show: the game's own numbers, the stage's counts, the robot's telemetry.
 // game.you.* is the viewer's own (each viewer reads their own line of the game's view.players).
-const BINDING = /^(game\.(hud\.[A-Za-z0-9_]{1,32}|you\.[A-Za-z0-9_]{1,32}|board\.[A-Za-z0-9_]{1,32}|players)|stage\.(viewers|players)|robot\.[A-Za-z0-9_.]{1,64})$/;
+const BINDING = /^(game\.(hud\.[A-Za-z0-9_]{1,32}|you\.[A-Za-z0-9_]{1,32}|board\.[A-Za-z0-9_]{1,32}|players)|stage\.(viewers|players)|poll\.[A-Za-z0-9_]{1,40}\.(total|leader|leader_votes)|robot\.[A-Za-z0-9_.]{1,64})$/;
 // What a button does: a game's own action (owner tools are the owner's and Mods'), or a viewer input to the game.
 const ACTION = /^(game\.owner|game\.input)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -31,7 +31,16 @@ const KINDS = Object.freeze({
     image: { label: 'Image', words: 'A picture you uploaded (PNG, WebP or GIF).', props: ['asset', 'alt', 'fit'] },
     button: { label: 'Button', words: 'A press: a game action for viewers, or an owner tool (drop food, reset).', props: ['label', 'action', 'name', 'args', 'who', 'color'] },
     leaderboard: { label: 'Leaderboard', words: 'A game\'s ranking, live: the biggest shrimp, the top scores.', props: ['board', 'title', 'rows', 'value_label', 'color'] },
+    timer: { label: 'Timer', words: 'A countdown to a moment, a stopwatch from one, or the clock.', props: ['mode', 'to', 'since', 'label', 'done'] },
+    goal: { label: 'Goal', words: 'Progress toward a number: a bar, the count and the target.', props: ['label', 'value', 'target', 'unit', 'color'] },
+    ticker: { label: 'Ticker', words: 'Words that scroll across, with live values in {braces}.', props: ['text', 'speed'] },
+    shape: { label: 'Shape', words: 'A box, a frame or a band of colour, to lay things out on.', props: ['fill', 'fill_to', 'opacity'] },
+    poll: { label: 'Poll', words: 'A question viewers vote on, counted live on the stream.', props: ['question', 'choices', 'who', 'results'] },
 });
+const NO_STYLE = new Set(['game']);
+const FONTS = ['system', 'rounded', 'serif', 'mono', 'display'];
+const ANIMATIONS = ['none', 'fade', 'pop', 'slide', 'pulse', 'float', 'glow'];
+const OPS = ['>', '>=', '<', '<=', '=', '!=', 'set', 'empty'];
 const VISIBLE = new Set(['everyone', 'signed_in', 'owner']);
 
 const num = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
@@ -55,15 +64,48 @@ function bindingsOf(text) {
     return out;
 }
 
-function cleanPlace(p, kind) {
-    const o = (p && p.overlay) || {};
-    const full = KINDS[kind] && KINDS[kind].overlay === 'full';
-    const overlay = full ? { x: 0, y: 0, w: 1, h: 1, z: num(o.z, 0, 9, 0) } : {
+function box(o, full) {
+    const b = full ? { x: 0, y: 0, w: 1, h: 1, z: num(o.z, 0, 9, 0) } : {
         x: num(o.x, 0, 0.98, 0.02), y: num(o.y, 0, 0.98, 0.02), w: num(o.w, 0.04, 1, 0.24), h: num(o.h, 0.03, 1, 0.1), z: num(o.z, 0, 9, 1),
     };
-    overlay.x = Math.min(overlay.x, 1 - overlay.w); overlay.y = Math.min(overlay.y, 1 - overlay.h);
+    b.x = Math.min(b.x, 1 - b.w); b.y = Math.min(b.y, 1 - b.h);
+    return b;
+}
+function cleanPlace(p, kind) {
+    const full = KINDS[kind] && KINDS[kind].overlay === 'full';
+    const overlay = box((p && p.overlay) || {}, full);
     const panel = { order: Math.round(num(p && p.panel && p.panel.order, 0, 999, 100)), show: !(p && p.panel && p.panel.show === false) };
-    return { overlay, panel, on_stream: !(p && p.on_stream === false) };
+    const out = { overlay, panel, on_stream: !(p && p.on_stream === false) };
+    // On a phone (a video under 560 px wide) an element may sit elsewhere: its own box.
+    if (!full && p && p.phone && typeof p.phone === 'object') out.phone = box(p.phone, false);
+    // Shown only while a live value says so: { value: a binding, op, than }.
+    if (p && p.when && typeof p.when === 'object' && p.when.value) {
+        const value = binding(p.when.value, 'when.value');
+        const op = OPS.includes(p.when.op) ? p.when.op : 'set';
+        const than = typeof p.when.than === 'number' && Number.isFinite(p.when.than) ? p.when.than : str(p.when.than, 'when.than', 40);
+        out.when = { value, op, ...(op === 'set' || op === 'empty' ? {} : { than }) };
+    }
+    return out;
+}
+
+/** Any element's look (not a game's): font, size, weight, colours, backing, border, corners, padding, shadow, opacity,
+ *  alignment and how it moves. Every field optional; nothing set is the kind's own look. */
+function cleanStyle(s) {
+    if (!s || typeof s !== 'object') return {};
+    const o = {};
+    if (FONTS.includes(s.font)) o.font = s.font;
+    if (s.size !== undefined) o.size = num(s.size, 0.5, 4, 1);
+    if ([400, 600, 800].includes(Number(s.weight))) o.weight = Number(s.weight);
+    for (const k of ['color', 'bg', 'border']) if (COLOR.test(String(s[k] || ''))) o[k] = s[k];
+    if (s.bg_opacity !== undefined) o.bg_opacity = num(s.bg_opacity, 0, 1, 0.45);
+    if (s.border_width !== undefined) o.border_width = Math.round(num(s.border_width, 0, 6, 0));
+    if (s.radius !== undefined) o.radius = Math.round(num(s.radius, 0, 40, 10));
+    if (s.padding !== undefined) o.padding = num(s.padding, 0, 2, 0.4);
+    if (typeof s.shadow === 'boolean') o.shadow = s.shadow;
+    if (s.opacity !== undefined) o.opacity = num(s.opacity, 0.1, 1, 1);
+    if (['left', 'center', 'right'].includes(s.align)) o.align = s.align;
+    if (ANIMATIONS.includes(s.animation)) o.animation = s.animation;
+    return o;
 }
 
 function cleanSettings(s = {}) {
@@ -76,6 +118,13 @@ function cleanSettings(s = {}) {
 
 function cleanProps(kind, props = {}) {
     const p = props && typeof props === 'object' ? props : {};
+    const own = cleanKindProps(kind, p);
+    if (NO_STYLE.has(kind)) return own;
+    const style = cleanStyle(p.style);
+    return Object.keys(style).length ? { ...own, style } : own;
+}
+
+function cleanKindProps(kind, p) {
     if (kind === 'game') {
         const styles = {};
         for (const [name, s] of Object.entries(p.styles && typeof p.styles === 'object' ? p.styles : {}).slice(0, 12)) {
@@ -117,6 +166,28 @@ function cleanProps(kind, props = {}) {
         const board = str(p.board, 'board', 32, { required: true });
         if (!/^[A-Za-z0-9_]{1,32}$/.test(board)) throw bad('a leaderboard names one of the game\'s boards: biggest, score …');
         return { board, title: str(p.title, 'title', 40), rows: Math.round(num(p.rows, 1, 20, 5)), value_label: str(p.value_label, 'value label', 20), color: COLOR.test(String(p.color || '')) ? p.color : '' };
+    }
+    if (kind === 'timer') {
+        const mode = ['countdown', 'stopwatch', 'clock'].includes(p.mode) ? p.mode : 'countdown';
+        const when = (v, field) => { if (!v) return ''; const t = Date.parse(String(v)); if (!Number.isFinite(t)) throw bad(`${field} must be a date and time`); return new Date(t).toISOString(); };
+        return { mode, to: mode === 'countdown' ? when(p.to, 'to') : '', since: mode === 'stopwatch' ? when(p.since, 'since') : '', label: str(p.label, 'label', 40), done: str(p.done, 'done', 60) };
+    }
+    if (kind === 'goal') {
+        return { label: str(p.label, 'label', 40), value: binding(p.value, 'value') || '', target: num(p.target, 1, 1e9, 100), unit: str(p.unit, 'unit', 12), color: COLOR.test(String(p.color || '')) ? p.color : '' };
+    }
+    if (kind === 'ticker') {
+        const text = str(p.text, 'text', 280, { required: true });
+        for (const b of bindingsOf(text)) binding(b, `{${b}}`);
+        return { text, speed: num(p.speed, 0.25, 4, 1) };
+    }
+    if (kind === 'shape') {
+        return { fill: COLOR.test(String(p.fill || '')) ? p.fill : '#000000', fill_to: COLOR.test(String(p.fill_to || '')) ? p.fill_to : '', opacity: num(p.opacity, 0, 1, 0.4) };
+    }
+    if (kind === 'poll') {
+        const question = str(p.question, 'question', 120, { required: true });
+        const choices = (Array.isArray(p.choices) ? p.choices : []).map((c, i) => str(c, `choice ${i + 1}`, 40)).filter(Boolean).slice(0, 6);
+        if (choices.length < 2) throw bad('a poll needs two choices or more (six at most)');
+        return { question, choices, who: p.who === 'signed_in' ? 'signed_in' : 'everyone', results: p.results === 'after' ? 'after' : 'live' };
     }
     if (kind === 'button') {
         const action = str(p.action, 'action', 20, { required: true });
@@ -311,4 +382,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions };
+module.exports = { KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };

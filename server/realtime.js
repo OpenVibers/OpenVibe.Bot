@@ -1189,7 +1189,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'operators': return onOperatorsAction(conn, msg);
             case 'give_back': return onGiveBack(conn);
             case 'moderate': return onModerate(conn, msg);
-            case 'stage_input': case 'stage_owner': return onStageMessage(conn, msg);
+            case 'stage_input': case 'stage_owner': case 'stage_vote': case 'stage_poll': return onStageMessage(conn, msg);
             default: return sendError(conn, 'bot.unknown_message', `unknown type ${msg.type}`);
         }
     }
@@ -1640,7 +1640,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (msg.type === 'join') return onWatchJoin(conn, msg);
         if (msg.type === 'leave') { if (conn.guestTurn) await onGuestLeave(conn); unsubscribe(conn); conn.robotId = null; return undefined; }
         if (msg.type === 'take_turn') return onGuestTake(conn, msg);
-        if (msg.type === 'stage_input') return onStageMessage(conn, msg);
+        if (msg.type === 'stage_input' || msg.type === 'stage_vote') return onStageMessage(conn, msg);
         if (msg.type === 'leave_turn') return onGuestLeave(conn, true);
         // A guest holding a place drives through the same gate as anyone (prepare: a queue robot whose owner lets guests
         // take turns, and only the turn's holder).
@@ -2026,6 +2026,15 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const viewer = stageViewer(conn);
         const id = msg.id != null ? String(msg.id).slice(0, 64) : null;
         const reply = (r) => sendFrame(conn, 'stage_result', { id, ok: r.ok !== false, ...(r.error ? { error: r.error } : {}) });
+        // A poll: a vote from anyone who sees it; close, open or reset from the owner and Mods.
+        if (msg.type === 'stage_vote' || msg.type === 'stage_poll') {
+            const tool = msg.type === 'stage_poll';
+            return Promise.resolve(tool ? stage.pollTool(viewer, msg) : stage.vote(viewer, msg)).then((r) => {
+                if (r.quiet) return;
+                reply(r);
+                if (r.ok && tool) noteAction(conn.robotId, { subject: viewer.playerId, name: viewer.name, role: conn.role, what: `${String(msg.action).slice(0, 8) === 'reset' ? 'resets' : `${String(msg.action).slice(0, 8)}s`} a poll` });
+            }).catch((e) => { log.warn(`[Bot] stage poll: ${e.message}`); reply({ ok: false, error: 'That did not work: try again.' }); });
+        }
         const owner = msg.type === 'stage_owner';
         const r = owner ? stage.owner(viewer, msg, reply) : stage.input(viewer, msg, reply);
         if (!r.ok) return r.quiet ? undefined : reply(r);

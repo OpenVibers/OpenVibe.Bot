@@ -29,7 +29,13 @@ const tool = (name, title, description, properties = {}, { required = [], annota
 });
 
 const INSTRUCTIONS = 'The stage is what the person shows on their stream: elements drawn over the video on OpenVibe Live and in the robot\'s panel '
-    + `on OpenVibe Bot. Kinds: ${Object.keys(KINDS).join(', ')}. Place each with place.overlay { x, y, w, h } as shares of the video (0 to 1). `
+    + `on OpenVibe Bot. Kinds: ${Object.keys(KINDS).join(', ')}. Place each with place.overlay { x, y, w, h } as shares of the video (0 to 1); `
+    + 'place.phone is its own box on phones (a video under 560 px wide) and place.when { value: a binding, op: > >= < <= = != set empty, than } '
+    + 'shows it only while that holds. Any element but a game takes props.style { font: system|rounded|serif|mono|display, size 0.5-4, weight '
+    + '400|600|800, color, bg, bg_opacity, border, border_width, radius, padding, shadow, opacity, align, animation: fade|pop|slide|pulse|float|glow }. '
+    + 'A timer is { mode: countdown|stopwatch|clock, to or since (ISO time), label, done }; a goal { label, value: a binding, target, unit }; a '
+    + 'ticker { text with {bindings}, speed }; a shape { fill, fill_to, opacity }; a poll { question, choices (2-6), who: everyone|signed_in, '
+    + 'results: live|after } that viewers vote on over the stream, its count bound as {poll.<element id>.total} and {poll.<element id>.leader}. '
     + 'Text shows live values in {braces}: {game.hud.<name>}, {game.players}, {robot.<telemetry path>}. A button is { label, action: game.owner '
     + '(an owner tool) or game.input (a viewer\'s move), name, args }. A game is JavaScript run on Bot in a sandbox (no network or files, 20 ms '
     + 'a turn): module.exports = { meta: { name, tick_hz, styles }, init(world), join(world, player, args, save), leave(world, player), '

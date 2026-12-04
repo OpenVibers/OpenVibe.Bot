@@ -9,8 +9,14 @@
  *   stage_view    { element, n, view }                    the game's world, about ten times a second
  *   stage_result  { id, ok, error }                       the answer to a move or a tool
  *   robot_state   { state }                               the robot's telemetry, for robot.* bindings
- * and it sends stage_input { input: { type: 'join', style } | { type: 'tap', x, y } | { type, args } } and stage_owner
- * { action, args }. Bot decides everything; this only draws and asks.
+ *   stage_poll    { element, counts, total, closed, mine, can_vote }   a poll's count, live
+ * and it sends stage_input { input: { type: 'join', style } | { type: 'tap', x, y } | { type, args } }, stage_owner
+ * { action, args }, stage_vote { element, choice } and stage_poll { element, action }. Bot decides everything; this
+ * only draws and asks.
+ *
+ * Every element but the game takes a style (font, size, colours, backing, border, corners, shadow, opacity, how it
+ * moves), may sit elsewhere on a phone (place.phone, a video under 560 px wide) and may show only while a live value
+ * says so (place.when).
  *
  * The game is eased between views (each sprite from where it was toward where the last view put it over one tick), so ten
  * views a second move smoothly at the screen's own rate. A style with an uploaded sprite sheet draws its frames; one
@@ -39,6 +45,10 @@
     let robotState = null;
     let you = null;              // this viewer's own line of the view: { hud, actions }
     let pageAspect = null;       // the stream's own shape, from the page around the overlay (Live's player)
+    let polls = {};              // poll element id → { counts, total, closed, mine, can_vote }
+    let skew = 0;                // Bot's clock minus this one (timers count to Bot's moment)
+    let clockTimer = 0;
+    const shownOnce = new Set(); // elements whose entrance already played
     const images = new Map();    // asset id → HTMLImageElement
     const effects = [];          // bubbles, rings and words that fade
     const pending = new Map();   // request id → what it was
@@ -116,9 +126,12 @@
         if (m.type === 'stage') return applyStage(m);
         if (m.type === 'stage_view') return applyView(m);
         if (m.type === 'stage_result') return applyResult(m);
+        if (m.type === 'stage_poll' && m.element) { polls[m.element] = m; paintPoll(m.element); return paintBindings(); }
     }
     function applyStage(m) {
         frame = m;
+        polls = m.polls || {};
+        if (typeof m.now === 'number') skew = m.now - Date.now();
         if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; return; }
         build();
         if (!layer) return;
@@ -182,6 +195,7 @@
         if (was === 'join') { playing = true; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
         if (was === 'leave') { playing = false; renderChrome(); }
         if (was === 'move') toast('Done');
+        if (was === 'vote') toast('Voted');
     }
     function ask(type, body, what) {
         if (!send) return false;
@@ -568,6 +582,7 @@
     // ── The other elements: text, stats, meters, pictures, buttons ───────────────────────────────────────────────
     function valueOf(name) {
         if (name === 'game.players' || name === 'stage.players') return sprites.size;
+        if (name.startsWith('poll.')) { const parts = name.split('.'); return pollValue(parts[1], parts[2]); }
         if (name.startsWith('game.hud.')) { const v = hud[name.slice(9)]; return v === undefined ? '' : v; }
         if (name.startsWith('game.you.')) { const v = you && you.hud ? you.hud[name.slice(9)] : undefined; return v === undefined ? '' : v; }
         if (name.startsWith('robot.') && robotState) {
@@ -578,6 +593,185 @@
         return '';
     }
     const fill = (text) => String(text).replace(/\{([^{}]{1,80})\}/g, (_, k) => String(valueOf(k.trim())));
+    function pollValue(id, what) {
+        const p = polls[id];
+        const e = frame && (frame.elements || []).find((x) => x.id === id);
+        if (!p || !e) return '';
+        if (what === 'total') return p.total || 0;
+        if (!p.counts) return '';
+        let best = -1; let n = 0;
+        p.counts.forEach((c, i) => { if (c > n) { n = c; best = i; } });
+        if (what === 'leader_votes') return n;
+        return best >= 0 ? e.props.choices[best] : '';
+    }
+
+    // ── Any element's look: the owner's style over the kind's own ────────────────────────────────────────────────
+    const FONTS = { system: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', rounded: 'ui-rounded, "SF Pro Rounded", Nunito, "Varela Round", system-ui, sans-serif', serif: 'ui-serif, Georgia, "Times New Roman", serif', mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace', display: '"Space Grotesk", "Archivo Black", Impact, system-ui, sans-serif' };
+    const ENTRANCES = new Set(['fade', 'pop', 'slide']);
+    const rgba = (hex, a) => { const n = parseInt(String(hex).slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; };
+    function styleNode(node, e) {
+        const s = (e.props && e.props.style) || null;
+        if (!s) return;
+        node.classList.add('has-style');
+        const st = node.style;
+        if (s.font) st.fontFamily = FONTS[s.font] || '';
+        if (s.size) st.setProperty('--stage-size', String(s.size));
+        if (s.weight) st.fontWeight = String(s.weight);
+        if (s.color) st.color = s.color;
+        if (s.bg) st.background = rgba(s.bg, s.bg_opacity ?? 0.45);
+        else if (s.bg_opacity !== undefined) st.background = `rgba(0, 0, 0, ${s.bg_opacity})`;
+        if (s.border) st.border = `${s.border_width ?? 2}px solid ${s.border}`;
+        if (s.radius !== undefined) st.borderRadius = `${s.radius}px`;
+        if (s.padding !== undefined) st.padding = `${s.padding}em ${s.padding * 1.4}em`;
+        if (s.shadow === true) { st.boxShadow = '0 0.4em 1.2em rgba(0, 0, 0, 0.45)'; }
+        if (s.shadow === false) { st.textShadow = 'none'; st.boxShadow = 'none'; }
+        if (s.opacity !== undefined) st.opacity = String(s.opacity);
+        if (s.align) { st.textAlign = s.align; st.alignItems = { left: 'flex-start', center: 'center', right: 'flex-end' }[s.align]; }
+        if (s.animation && s.animation !== 'none') {
+            const entrance = ENTRANCES.has(s.animation);
+            if (!entrance || !shownOnce.has(e.id)) node.classList.add(`stage-anim-${s.animation}`);
+            if (s.color || s.border) st.setProperty('--stage-glow', s.border || s.color);
+        }
+        shownOnce.add(e.id);
+    }
+    /** place.when: shown only while a live value says so. */
+    function shown(e) {
+        const w = e.place && e.place.when;
+        if (!w || !w.value) return true;
+        const raw = valueOf(w.value);
+        const empty = raw === '' || raw === null || raw === undefined || raw === 0 || raw === '0' || raw === false;
+        if (w.op === 'set') return !empty;
+        if (w.op === 'empty') return empty;
+        const a = Number(raw); const b = Number(w.than);
+        const nums = raw !== '' && Number.isFinite(a) && Number.isFinite(b);
+        if (w.op === '=') return nums ? a === b : String(raw) === String(w.than);
+        if (w.op === '!=') return nums ? a !== b : String(raw) !== String(w.than);
+        if (!nums) return false;
+        return w.op === '>' ? a > b : w.op === '>=' ? a >= b : w.op === '<' ? a < b : a <= b;
+    }
+
+    // ── Timers: a countdown to a moment, a stopwatch from one, the clock ─────────────────────────────────────────
+    const two = (n) => String(n).padStart(2, '0');
+    function span(ms) {
+        const s = Math.max(0, Math.floor(ms / 1000));
+        const d = Math.floor(s / 86400); const h = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60); const r = s % 60;
+        if (d) return `${d}d ${two(h)}:${two(m)}:${two(r)}`;
+        return h ? `${h}:${two(m)}:${two(r)}` : `${m}:${two(r)}`;
+    }
+    function timerText(p) {
+        const t = Date.now() + skew;
+        if (p.mode === 'clock') return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (p.mode === 'stopwatch') return p.since ? span(t - Date.parse(p.since)) : '0:00';
+        if (!p.to) return '0:00';
+        const left = Date.parse(p.to) - t;
+        return left <= 0 ? (p.done || '0:00') : span(left);
+    }
+    function paintTimers() {
+        if (!elsBox) return;
+        let any = false;
+        for (const node of elsBox.children) {
+            const e = node._el;
+            if (!e || e.kind !== 'timer') continue;
+            any = true;
+            const v = node.querySelector('.stage-timer-value');
+            const text = timerText(e.props || {});
+            if (v && v.textContent !== text) v.textContent = text;
+            node.classList.toggle('is-done', e.props.mode === 'countdown' && !!e.props.to && Date.parse(e.props.to) <= Date.now() + skew);
+        }
+        if (any && !clockTimer) clockTimer = setInterval(paintTimers, 1000);
+        if (!any && clockTimer) { clearInterval(clockTimer); clockTimer = 0; }
+    }
+
+    // ── Polls ────────────────────────────────────────────────────────────────────────────────────────────────────
+    function choicesFor(e) {
+        const p = e.props || {};
+        const list = el('div', 'stage-poll-choices', { role: 'group', 'aria-label': p.question || 'Poll' });
+        (p.choices || []).forEach((c, i) => {
+            const b = el('button', 'stage-poll-choice', { type: 'button', 'aria-pressed': 'false' });
+            b.append(el('span', 'stage-poll-bar', { 'aria-hidden': 'true' }), el('span', 'stage-poll-label', { text: c }), el('span', 'stage-poll-pct'));
+            b.addEventListener('click', () => {
+                const now = polls[e.id];
+                if (now && now.closed) return toast('The poll is closed.');
+                if (now && now.can_vote === false) return toast(now.why || 'Sign in to vote.');
+                polls[e.id] = { ...(now || {}), mine: i };
+                paintPoll(e.id);
+                ask('stage_vote', { element: e.id, choice: i }, 'vote');
+            });
+            list.append(b);
+        });
+        return list;
+    }
+    function footFor(e) {
+        const foot = el('div', 'stage-poll-foot');
+        foot.append(el('span', 'stage-poll-total'));
+        if (frame && frame.tools) {
+            const close = el('button', 'stage-chip is-small', { type: 'button', 'data-poll-tool': 'close' });
+            close.addEventListener('click', () => { const s = polls[e.id]; ask('stage_poll', { element: e.id, action: s && s.closed ? 'open' : 'close' }, 'poll'); });
+            const reset = el('button', 'stage-chip is-small', { type: 'button', text: 'Reset' });
+            reset.addEventListener('click', () => {
+                if (!reset.dataset.sure) { reset.dataset.sure = '1'; reset.textContent = 'Every vote?'; setTimeout(() => { reset.dataset.sure = ''; reset.textContent = 'Reset'; }, 3000); return; }
+                ask('stage_poll', { element: e.id, action: 'reset' }, 'poll');
+            });
+            foot.append(close, reset);
+        }
+        return foot;
+    }
+    /** A poll: its answers in place; on a phone, or in a box too small for them, a line and a Vote button that opens them. */
+    function buildPoll(node, e) {
+        node.setAttribute('data-bot-hit', '');
+        node.append(el('span', 'stage-poll-q', { text: (e.props && e.props.question) || '' }), choicesFor(e), footFor(e));
+        const compact = el('div', 'stage-poll-compact');
+        const open = el('button', 'stage-chip is-primary', { type: 'button', 'data-poll-open': '' });
+        open.addEventListener('click', () => openPoll(e));
+        compact.append(el('span', 'stage-poll-lead'), open);
+        node.append(compact);
+    }
+    function openPoll(e) {
+        closeSheet();
+        const q = (e.props && e.props.question) || 'Poll';
+        sheet = el('div', 'stage-sheet stage-poll-sheet', { role: 'dialog', 'aria-label': q, 'data-bot-hit': '', 'data-poll': e.id });
+        const head = el('div', 'stage-sheet-head');
+        head.append(el('strong', '', { text: q }));
+        const x = el('button', 'stage-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        sheet.append(head, choicesFor(e), footFor(e));
+        chrome.append(sheet);
+        paintPoll(e.id);
+    }
+    function paintPoll(id) {
+        if (!elsBox) return;
+        const node = [...elsBox.children].find((n) => n._el && n._el.id === id);
+        if (!node) return;
+        const e = node._el;
+        const s = polls[id] || {};
+        const counts = s.counts || null;
+        const total = counts ? counts.reduce((a, b) => a + b, 0) : (s.total || 0);
+        const votes = `${total} ${total === 1 ? 'vote' : 'votes'}`;
+        node.classList.toggle('is-closed', !!s.closed);
+        node.classList.toggle('has-results', !!counts);
+        const boxes = [node, ...(sheet && sheet.dataset.poll === id ? [sheet] : [])];
+        for (const b0 of boxes) {
+            [...b0.querySelectorAll('.stage-poll-choice')].forEach((b, i) => {
+                const k = counts && total ? counts[i] / total : 0;
+                b.setAttribute('aria-pressed', String(s.mine === i));
+                b.style.setProperty('--k', String(k));
+                const pct = b.querySelector('.stage-poll-pct');
+                if (pct) pct.textContent = counts ? `${Math.round(k * 100)}%` : (s.mine === i ? '✓' : '');
+                b.disabled = !!s.closed;
+            });
+            const t = b0.querySelector('.stage-poll-total');
+            if (t) t.textContent = `${s.closed ? 'Closed · ' : ''}${votes}${!counts && !s.closed ? ' · results when it closes' : ''}`;
+            const tool = b0.querySelector('[data-poll-tool]');
+            if (tool) tool.textContent = s.closed ? 'Open' : 'Close';
+        }
+        let best = -1; let n = 0;
+        if (counts) counts.forEach((c, i) => { if (c > n) { n = c; best = i; } });
+        const lead = node.querySelector('.stage-poll-lead');
+        if (lead) lead.textContent = s.closed ? `Closed · ${best >= 0 ? `${e.props.choices[best]} won` : votes}` : best >= 0 ? `${e.props.choices[best]} leads · ${votes}` : votes;
+        const open = node.querySelector('[data-poll-open]');
+        if (open) open.textContent = s.closed ? 'Results' : s.mine !== null && s.mine !== undefined ? 'Change vote' : 'Vote';
+    }
     function renderElements() {
         if (!elsBox) return;
         elsBox.textContent = '';
@@ -588,7 +782,18 @@
             const node = el('div', `stage-el stage-${e.kind}`);
             node.dataset.id = e.id;
             if (p.color) node.style.setProperty('--stage-color', p.color);
-            if (e.kind === 'text') { node.dataset.text = p.text; node.style.setProperty('--stage-size', String(p.size || 1)); node.style.textAlign = p.align || 'left'; node.classList.toggle('has-bg', p.background !== false); }
+            styleNode(node, e);
+            if (e.kind === 'timer') { if (p.label) node.append(el('span', 'stage-stat-label', { text: p.label })); node.append(el('strong', 'stage-timer-value')); }
+            if (e.kind === 'goal') { if (p.label) node.append(el('span', 'stage-stat-label', { text: p.label })); node.append(el('span', 'stage-meter-track'), el('span', 'stage-goal-count')); node.children[node.children.length - 2].append(el('span', 'stage-meter-fill')); }
+            if (e.kind === 'ticker') {
+                const run = el('span', 'stage-ticker-run');
+                run.append(el('span', 'stage-ticker-text'), el('span', 'stage-ticker-text', { 'aria-hidden': 'true' }));
+                run.style.setProperty('--stage-ticker-s', `${Math.max(6, String(p.text || '').length * 0.22) / (p.speed || 1)}s`);
+                node.append(run);
+            }
+            if (e.kind === 'shape') { node.style.background = p.fill_to ? `linear-gradient(135deg, ${p.fill}, ${p.fill_to})` : (p.fill || '#000000'); if (!(p.style && p.style.opacity !== undefined)) node.style.opacity = String(p.opacity ?? 0.4); }
+            if (e.kind === 'poll') buildPoll(node, e);
+            if (e.kind === 'text') { node.dataset.text = p.text; node.style.setProperty('--stage-size', String((p.style && p.style.size) || p.size || 1)); node.style.textAlign = (p.style && p.style.align) || p.align || 'left'; node.classList.toggle('has-bg', p.background !== false); }
             if (e.kind === 'stat') { node.append(el('span', 'stage-stat-label', { text: p.label || '' }), el('strong', 'stage-stat-value'), el('span', 'stage-stat-unit', { text: p.unit || '' })); }
             if (e.kind === 'meter') { node.append(el('span', 'stage-stat-label', { text: p.label || '' }), el('span', 'stage-meter-track')); node.lastChild.append(el('span', 'stage-meter-fill')); }
             if (e.kind === 'leaderboard') { if (p.title) node.append(el('span', 'stage-stat-label', { text: p.title })); node.append(el('ol', 'stage-board')); }
@@ -607,11 +812,17 @@
         }
         placeElements();
         paintBindings();
+        for (const id of Object.keys(polls)) paintPoll(id);
+        paintTimers();
     }
     function placeElements() {
         if (!elsBox) return;
+        const phone = box.w > 0 && box.w < 560;
         for (const node of elsBox.children) {
-            const o = (node._el && node._el.place && node._el.place.overlay) || {};
+            const pl = (node._el && node._el.place) || {};
+            const o = (phone && pl.phone) || pl.overlay || {};
+            // A poll whose answers do not fit its box (a phone's small video) folds to a line and a Vote button.
+            if (node._el && node._el.kind === 'poll') node.classList.toggle('is-compact', phone || (o.h || 0.08) * box.h < 64 + 40 * ((node._el.props.choices || []).length));
             Object.assign(node.style, { left: `${box.x + (o.x || 0) * box.w}px`, top: `${box.y + (o.y || 0) * box.h}px`, width: `${(o.w || 0.2) * box.w}px`, minHeight: `${(o.h || 0.08) * box.h}px`, zIndex: String(2 + (o.z || 0)) });
             node.style.setProperty('--stage-h', `${box.h}px`);
         }
@@ -621,7 +832,20 @@
         for (const node of elsBox.children) {
             const e = node._el; if (!e) continue;
             const p = e.props || {};
-            if (e.kind === 'text') node.textContent = fill(p.text);
+            const on = shown(e);
+            if (node.hidden === on) node.hidden = !on;
+            if (e.kind === 'text') { const t = fill(p.text); if (node.textContent !== t) node.textContent = t; }
+            if (e.kind === 'ticker') { const t = fill(p.text); for (const s of node.querySelectorAll('.stage-ticker-text')) if (s.textContent !== t) s.textContent = t; }
+            if (e.kind === 'goal') {
+                const raw = Number(valueOf(p.value));
+                const n = Number.isFinite(raw) ? raw : 0;
+                const k = clamp(n / (p.target || 1), 0, 1);
+                const f = node.querySelector('.stage-meter-fill'); if (f) f.style.width = `${Math.round(k * 100)}%`;
+                const c = node.querySelector('.stage-goal-count');
+                const words = `${Math.round(n * 100) / 100} / ${p.target}${p.unit ? ` ${p.unit}` : ''}`;
+                if (c && c.textContent !== words) c.textContent = words;
+                node.classList.toggle('is-done', n >= p.target);
+            }
             if (e.kind === 'stat') { const v = node.querySelector('.stage-stat-value'); if (v) v.textContent = String(valueOf(p.value)); }
             if (e.kind === 'leaderboard') {
                 const ol = node.querySelector('.stage-board');
