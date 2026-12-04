@@ -65,7 +65,9 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'animation; set it on the game with stage_element_save props.styles { [character key]: { asset, frame_w, frame_h, faces: left|right, '
     + 'anims: { idle, swim, settle, turn: { row, frames, fps } } } } (Shrimp Quest plays swim while a shrimp swims, settle while it slows '
     + 'and sinks at its point, idle while it hovers; a missing row plays idle) and list it in props.options.characters [{ key, label, color }] '
-    + 'so viewers can pick it. A change to props replaces them: send the whole props (stage answers them). '
+    + 'so viewers can pick it. No art needed: a style with no asset is drawn live in each viewer\'s browser, in its look { look: '
+    + 'plain|glass|robot|paper|neon|pixel, color, accent, pattern: none|stripes|spots|band }, with all of its motion. A sheet of one frame '
+    + 'per row swims anyway (its body bends; still: "still" keeps it still). A change to props replaces them: send the whole props (stage answers them). '
     + `A pack does all of that at once: one .zip with a pack.json { format: "${packs.FORMAT}", name, by, template, characters: [{ key, label, `
     + 'color, sheet: "path in the zip", frame_w, frame_h, faces, anims }], sounds: { [event]: { file, volume } }, pictures: [{ file, name }] } '
     + 'and the files it names: stage_pack_import (mode replace: the pack\'s characters become the game\'s; merge: added to them). '

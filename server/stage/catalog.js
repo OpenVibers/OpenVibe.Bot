@@ -132,6 +132,10 @@ function cleanProps(kind, props = {}) {
     return Object.keys(style).length ? { ...own, style } : own;
 }
 
+// A drawn character's looks and markings (public/stage-view.js draws them).
+const LOOKS = ['plain', 'glass', 'robot', 'paper', 'neon', 'pixel'];
+const PATTERNS = ['none', 'stripes', 'spots', 'band'];
+
 function cleanKindProps(kind, p) {
     if (kind === 'game') {
         const styles = {};
@@ -146,6 +150,12 @@ function cleanKindProps(kind, p) {
             styles[name] = {
                 asset: s.asset ? String(s.asset) : null, frame_w: Math.round(num(s.frame_w, 1, 4096, 64)), frame_h: Math.round(num(s.frame_h, 1, 4096, 64)),
                 faces: s.faces === 'left' ? 'left' : 'right', anims, color: COLOR.test(String(s.color || '')) ? s.color : null,
+                // Drawn (no sheet, or under one): how — plain, glass, robot, paper, neon, pixel; an accent; markings.
+                ...(LOOKS.includes(s.look) ? { look: s.look } : {}),
+                ...(COLOR.test(String(s.accent || '')) ? { accent: s.accent } : {}),
+                ...(PATTERNS.includes(s.pattern) ? { pattern: s.pattern } : {}),
+                // A picture of one frame swims (its body bends); still: it does not.
+                ...(s.still === 'still' ? { still: 'still' } : {}),
             };
         }
         // The game's own options (its meta.options says what they are): kept as set, checked against the schema when the
@@ -451,4 +461,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { LOOKS, PATTERNS, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
