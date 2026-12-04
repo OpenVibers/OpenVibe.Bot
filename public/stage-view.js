@@ -507,7 +507,8 @@
             body(); g.strokeStyle = shade(color, -0.25); g.lineWidth = Math.max(0.6, L * 0.008); g.stroke();
         }
         const seam = { plain: shade(color, -0.35), glass: shade(color, 0.4), robot: shade(color, -0.65), paper: shade(color, 0.28), neon: color }[look];
-        g.strokeStyle = seam; g.lineWidth = Math.max(0.6, L * (look === 'robot' ? 0.016 : 0.01)); g.globalAlpha = look === 'neon' ? 0.55 : 1;
+        // Glass: faint segment lines (a clear shell shows its joints, not a grid).
+        g.strokeStyle = seam; g.lineWidth = Math.max(0.6, L * (look === 'robot' ? 0.016 : 0.01)); g.globalAlpha = look === 'neon' ? 0.55 : look === 'glass' ? 0.3 : 1;
         for (let i = 2; i < N - 1; i++) { const [px, py, w] = pts[i]; g.beginPath(); g.moveTo(px, py - w); g.lineTo(px - 0.015 * L, py + w * 0.7); g.stroke(); }
         g.globalAlpha = 1;
         if (look === 'robot') {
