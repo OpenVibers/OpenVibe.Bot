@@ -254,7 +254,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/stage-sprites.js', asset('stage-sprites.js', 'application/javascript'));   // its sheets from a video or GIF
     // A stage's uploaded pictures, by their sha256: the same bytes forever, so a year of cache; only what the bytes said
     // they were when they were checked (PNG, WebP, GIF), and nothing in them can run.
-    r.get('/stage-assets/:id([0-9a-f]{64}).:ext(png|webp|gif)', async (req, res, next) => {
+    r.get('/stage-assets/:id([0-9a-f]{64}).:ext(png|webp|gif|mp3|ogg|wav)', async (req, res, next) => {
         try {
             const a = domain.stage ? await domain.stage.asset(req.params.id) : null;
             if (!a) return res.status(404).type('text/plain').send('no such picture');

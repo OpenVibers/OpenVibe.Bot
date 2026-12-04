@@ -1649,3 +1649,10 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 /* A game's earlier versions (the Code tab). */
 .se-version { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .se-version-words { flex: 1; min-width: 12em; font-size: 14px; }
+/* The Stage page's sounds. */
+.se-sounds { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.se-sound { display: flex; align-items: center; gap: 10px; }
+.se-sound-words { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.se-sound-words strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.se-sound-card { gap: 10px; }
+.se-style-name.is-plain { text-transform: none; }

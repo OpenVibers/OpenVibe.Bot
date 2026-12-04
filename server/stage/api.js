@@ -19,10 +19,12 @@
 const express = require('express');
 const { fail } = require('../util');
 const { KINDS } = require('./catalog');
-const { present, sniffImage } = require('./store');
+const { present, sniffImage, sniffAudio } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
 
 const MAX_ASSET = 1024 * 1024;
+const MAX_SOUND = 512 * 1024;   // an event sound: short
+const SOUND_TYPES = ['audio/mpeg', 'audio/mp3', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/wave'];
 const MAX_SIDE = 4096;
 
 /**
@@ -143,13 +145,20 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         await owner(req, req.params.id);
         res.json(await stageGames.check(String((req.body && req.body.code) || '')));
     }));
-    r.post(`${P}/assets`, ...m, express.raw({ type: ['image/png', 'image/webp', 'image/gif'], limit: MAX_ASSET }), wrap(async (req, res) => {
+    r.post(`${P}/assets`, ...m, express.raw({ type: ['image/png', 'image/webp', 'image/gif', ...SOUND_TYPES], limit: MAX_ASSET }), wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
         const bytes = Buffer.isBuffer(req.body) ? req.body : null;
-        if (!bytes || !bytes.length) fail(415, 'bot.invalid_asset', 'send the picture\'s bytes as image/png, image/webp or image/gif');
+        if (!bytes || !bytes.length) fail(415, 'bot.invalid_asset', 'send the file\'s bytes: a PNG, WebP or GIF picture, or an MP3, OGG or WAV sound');
+        // A sound (the stage's event sounds): known by its bytes too, at most MAX_SOUND.
+        const sound = sniffImage(bytes) ? null : sniffAudio(bytes);
+        if (sound) {
+            if (bytes.length > MAX_SOUND) fail(413, 'bot.invalid_asset', `a sound is at most ${MAX_SOUND / 1024} KB: keep it short`);
+            const sname = String(req.query.name || 'sound').replace(/[^\w .()-]/g, '').slice(0, 80) || 'sound';
+            return res.status(201).json({ asset: await store.putAsset(robot.id, me(req), { name: sname, mime: sound.mime, bytes, width: 0, height: 0 }) });
+        }
         const kind = sniffImage(bytes);
-        if (!kind) fail(415, 'bot.invalid_asset', 'that is not a PNG, WebP or GIF picture');
+        if (!kind) fail(415, 'bot.invalid_asset', 'that is not a PNG, WebP or GIF picture, nor an MP3, OGG or WAV sound');
         if (!kind.width || !kind.height || kind.width > MAX_SIDE || kind.height > MAX_SIDE) fail(422, 'bot.invalid_asset', `a picture is at most ${MAX_SIDE} px on a side`);
         const name = String(req.query.name || 'picture').replace(/[^\w .()-]/g, '').slice(0, 80) || 'picture';
         res.status(201).json({ asset: await store.putAsset(robot.id, me(req), { name, mime: kind.mime, bytes, width: kind.width, height: kind.height }) });

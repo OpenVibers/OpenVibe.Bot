@@ -187,6 +187,7 @@
         lastViewAt = t;
         if (frame && frame.you && !playing && sprites.has(frame.you)) { playing = true; renderChrome(); }
         if (motion() !== 'off') for (const e of v.events || []) effect(e);
+        for (const e of v.events || []) sound(e.type);
         paintBindings();
         loop();
     }
@@ -205,6 +206,56 @@
         pending.set(id, what || type);
         if (pending.size > 50) pending.delete(pending.keys().next().value);
         return send({ type, id, ...body });
+    }
+
+    // ── Sounds: the owner's sound for a game event, played here (Web Audio, after this viewer taps; Sound mutes) ───
+    let audio = null;
+    let soundOn = true;
+    try { soundOn = win.localStorage.getItem('ov-stage-sound') !== 'off'; } catch { /* storage refused: on */ }
+    const buffers = new Map();   // asset id → Promise<AudioBuffer|null>
+    const lastSound = new Map(); // event type → when it last played (a burst of eats is one plop, not twenty)
+    let playingNow = 0;
+    const soundsOf = () => { const ge = frame && frame.game ? (frame.elements || []).find((x) => x.id === frame.game.element) : null; return (ge && ge.props && ge.props.sounds) || {}; };
+    function unlockAudio() {
+        if (!soundOn || !Object.keys(soundsOf()).length) return;
+        const C = win.AudioContext || win.webkitAudioContext;
+        if (!C) return;
+        if (!audio) { try { audio = new C(); } catch { return; } }
+        if (audio.state === 'suspended') audio.resume().catch(() => {});
+    }
+    doc.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+    doc.addEventListener('keydown', unlockAudio, { capture: true });
+    function bufferOf(s) {
+        if (!buffers.has(s.asset)) {
+            buffers.set(s.asset, fetch(`/stage-assets/${s.asset}.${s.ext || 'mp3'}`).then((r) => (r.ok ? r.arrayBuffer() : null))
+                .then((b) => (b && audio ? audio.decodeAudioData(b) : null)).catch(() => null));
+        }
+        return buffers.get(s.asset);
+    }
+    function sound(type) {
+        const s = soundsOf()[type];
+        if (!soundOn || !s || !audio || audio.state !== 'running' || playingNow >= 6) return;
+        const t = performance.now();
+        if (t - (lastSound.get(type) || 0) < 120) return;
+        lastSound.set(type, t);
+        bufferOf(s).then((buf) => {
+            if (!buf || !audio) return;
+            const src = audio.createBufferSource(); src.buffer = buf;
+            const gain = audio.createGain(); gain.gain.value = Math.max(0, Math.min(1, s.volume ?? 0.8));
+            src.connect(gain); gain.connect(audio.destination);
+            playingNow += 1; src.onended = () => { playingNow = Math.max(0, playingNow - 1); };
+            src.start();
+        });
+    }
+    function soundChip() {
+        const b = el('button', 'stage-chip' + (soundOn ? ' is-on' : ''), { type: 'button', 'aria-pressed': String(soundOn), text: soundOn ? 'Sound on' : 'Sound off' });
+        b.addEventListener('click', () => {
+            soundOn = !soundOn;
+            try { win.localStorage.setItem('ov-stage-sound', soundOn ? 'on' : 'off'); } catch { /* not kept */ }
+            if (soundOn) unlockAudio();
+            renderChrome();
+        });
+        return b;
     }
 
     // ── Drawing ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -461,6 +512,7 @@
                 bar.append(drop, rand, people);
             }
         }
+        if (Object.keys(soundsOf()).length) bar.append(soundChip());
         if (bar.childNodes.length) { chrome.append(bar); fitBar(); }
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
     }

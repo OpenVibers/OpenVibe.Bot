@@ -139,12 +139,18 @@
         }
     }
 
-    // ── Pictures ─────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── Pictures and sounds ──────────────────────────────────────────────────────────────────────────────────────
+    const isSound = (a) => /^audio\//.test(a.mime || '');
+    const pictures = () => state.assets.filter((a) => !isSound(a));
+    const sounds = () => state.assets.filter(isSound);
+    const extOf = (a) => ({ 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' }[a.mime] || 'mp3');
+    let preview = null;
+    const playSound = (url, volume = 0.8) => { try { if (preview) preview.pause(); preview = new Audio(url); preview.volume = volume; preview.play().catch(() => {}); } catch { /* no audio */ } };
     function renderPictures() {
         const box = $('[data-se-pictures]');
         box.textContent = '';
         const grid = el('div', 'se-pics');
-        for (const a of state.assets) {
+        for (const a of pictures()) {
             const card = el('figure', 'se-pic');
             card.append(el('img', a.width / a.height > 3 ? 'is-strip' : '', { src: a.url, alt: '', loading: 'lazy' }));
             const cap = el('figcaption');
@@ -154,11 +160,23 @@
             card.append(cap, rm);
             grid.append(card);
         }
-        box.append(grid, uploadButton('Upload a picture', async () => { await load(); }));
+        const list = el('div', 'se-sounds');
+        for (const a of sounds()) {
+            const row = el('div', 'se-sound');
+            const play = el('button', 'se-btn', { type: 'button', text: 'Play', 'aria-label': `Play ${a.name}` });
+            play.addEventListener('click', () => playSound(a.url));
+            const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove ${a.name}` });
+            rm.addEventListener('click', async () => { try { await call('DELETE', `/assets/${a.id}`); await load(); } catch (err) { flash(err.message); } });
+            const words = el('span', 'se-sound-words');
+            words.append(el('strong', '', { text: a.name }), el('small', '', { text: `${extOf(a).toUpperCase()} · ${Math.ceil(a.size / 1024)} KB` }));
+            row.append(play, words, rm);
+            list.append(row);
+        }
+        box.append(grid, list, uploadButton('Upload a picture or a sound', async () => { await load(); }));
     }
     function uploadButton(label, done) {
         const wrap = el('label', 'se-btn se-upload');
-        const input = el('input', '', { type: 'file', accept: 'image/png,image/webp,image/gif', 'data-ov-native': '' });
+        const input = el('input', '', { type: 'file', accept: 'image/png,image/webp,image/gif,audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav', 'data-ov-native': '' });
         wrap.append(input, el('span', '', { text: label }));
         input.addEventListener('change', async () => {
             const f = input.files && input.files[0];
@@ -246,13 +264,13 @@
             const grid = el('div', 'se-pics is-pick', { role: 'radiogroup', 'aria-label': 'Picture' });
             const fill = () => {
                 grid.textContent = '';
-                for (const a of state.assets) {
+                for (const a of pictures()) {
                     const b = el('button', 'se-pic-pick', { type: 'button', role: 'radio', 'aria-checked': String(a.id === p.asset), 'aria-label': a.name });
                     b.append(el('img', a.width / a.height > 3 ? 'is-strip' : '', { src: a.url, alt: '' }));
                     b.addEventListener('click', () => { p.asset = a.id; for (const c of grid.children) c.setAttribute('aria-checked', String(c === b)); });
                     grid.append(b);
                 }
-                if (!state.assets.length) grid.append(el('p', 'se-empty', { text: 'Upload a picture first.' }));
+                if (!pictures().length) grid.append(el('p', 'se-empty', { text: 'Upload a picture first.' }));
             };
             fill();
             bodyBox.append(field('Picture', grid), uploadButton('Upload one', async (a) => { await load(); p.asset = a.id; fill(); }));
@@ -674,7 +692,7 @@
         const tabs = el('div', 'se-tabs', { role: 'tablist' });
         const panes = {};
         const pick = (name) => { for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.tab === name)); for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== name; };
-        for (const [k, w] of [['rules', 'Rules'], ['look', 'Look'], ['code', 'Code']]) {
+        for (const [k, w] of [['rules', 'Rules'], ['look', 'Look'], ['sound', 'Sound'], ['code', 'Code']]) {
             const b = el('button', 'se-tab', { type: 'button', role: 'tab', 'data-tab': k, text: w });
             b.addEventListener('click', () => pick(k));
             tabs.append(b);
@@ -704,6 +722,36 @@
             for (const st of stylesOf(p)) lookList.append(styleCard(st.key, p, st));
         }
         lookRefresh();
+        // Sound: each event the game says it sends (meta.events), a sound and how loud.
+        p.sounds = p.sounds || {};
+        const soundBox = el('div', 'se-looks');
+        panes.sound.append(el('p', 'se-sub', { text: 'Viewers hear these as they happen, once they tap the stream. The stream has a Sound switch for anyone who wants quiet.' }), soundBox);
+        function soundRefresh() {
+            soundBox.textContent = '';
+            const events = { ...((state.game_meta && state.game_meta.events) || {}) };
+            for (const k of Object.keys(p.sounds)) if (!events[k]) events[k] = k;
+            if (!Object.keys(events).length) { soundBox.append(el('p', 'se-hint', { text: 'This game says no events. A game lists them in meta.events.' })); return; }
+            for (const [ev, words] of Object.entries(events)) {
+                const card = el('div', 'se-style se-sound-card');
+                card.append(el('strong', 'se-style-name is-plain', { text: words }), el('small', 'se-hint', { text: ev }));
+                const cur = p.sounds[ev] || null;
+                const opts = [['', 'None'], ...sounds().map((a) => [a.id, a.name])];
+                card.append(field('Sound', chips(opts, cur ? cur.asset : '', (id) => {
+                    if (!id) delete p.sounds[ev];
+                    else { const a = sounds().find((x) => x.id === id); p.sounds[ev] = { asset: id, ext: extOf(a), volume: (p.sounds[ev] && p.sounds[ev].volume) ?? 0.8 }; playSound(a.url, p.sounds[ev].volume); }
+                    soundRefresh();
+                }, `${words}: sound`)));
+                if (cur) {
+                    card.append(field('How loud', chips([[0.3, 'Quiet'], [0.6, 'Medium'], [0.9, 'Loud']], [0.3, 0.6, 0.9].reduce((b, v) => (Math.abs(v - cur.volume) < Math.abs(b - cur.volume) ? v : b), 0.6), (v) => {
+                        cur.volume = v; const a = sounds().find((x) => x.id === cur.asset); if (a) playSound(a.url, v);
+                    }, `${words}: how loud`)));
+                }
+                soundBox.append(card);
+            }
+            if (!sounds().length) soundBox.append(el('p', 'se-hint', { text: 'Upload a short sound first (MP3, OGG or WAV, up to 512 KB).' }));
+            soundBox.append(uploadButton('Upload a sound', async () => { await load(); soundRefresh(); }));
+        }
+        soundRefresh();
         // Code
         const code = el('textarea', 'se-input se-code', { rows: '18', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'The game\'s code' });
         code.value = e.code || '';
@@ -883,7 +931,7 @@
             const none = el('button', 'se-chip is-small', { type: 'button', role: 'radio', 'aria-checked': String(!s.asset), text: 'Drawn for you' });
             none.addEventListener('click', () => { s.asset = null; fill(); });
             sheetPick.append(none);
-            for (const a of state.assets) {
+            for (const a of pictures()) {
                 const b = el('button', 'se-pic-pick', { type: 'button', role: 'radio', 'aria-checked': String(a.id === s.asset), 'aria-label': a.name });
                 b.append(el('img', a.width / a.height > 3 ? 'is-strip' : '', { src: a.url, alt: '' }));
                 b.addEventListener('click', () => { s.asset = a.id; if (!s.frame_w || s.frame_w === 64) { s.frame_w = a.width; s.frame_h = a.height; } fill(); fields(); });

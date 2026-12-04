@@ -490,6 +490,8 @@ function metaOf(meta, fallbackName) {
         options: cleanOptionSchema(m.options),
         actions: typeof m.actions === 'string' ? m.actions.slice(0, 30) : 'Your moves',
         you: Object.fromEntries(Object.entries(m.you && typeof m.you === 'object' ? m.you : {}).filter(([k, v]) => /^[A-Za-z0-9_]{1,32}$/.test(k) && typeof v === 'string').slice(0, 8).map(([k, v]) => [k, v.slice(0, 24)])),
+        // The events its view sends (for sounds on the Stage page): { eat: 'A shrimp eats a pellet' }.
+        events: Object.fromEntries(Object.entries(m.events && typeof m.events === 'object' ? m.events : {}).filter(([k, v]) => /^[A-Za-z0-9_-]{1,32}$/.test(k) && typeof v === 'string').slice(0, 16).map(([k, v]) => [k, v.slice(0, 60)])),
         ...(typeof m.description === 'string' ? { description: m.description.slice(0, 280) } : {}),
     };
 }
