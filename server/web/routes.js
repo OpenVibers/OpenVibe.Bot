@@ -48,7 +48,7 @@ function linkApkUrl() {
     const v = String(process.env.LINK_ANDROID_APK_URL || '').trim();
     return /^https:\/\/(github\.com\/OpenVibers\/OpenVibe\.Link\/releases\/|openvibe\.link\/)[^\s"'<>]+$/.test(v) ? v : null;
 }
-const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider } = require('./render');
+const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderStageFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider } = require('./render');
 const sharedServe = require('openvibe-shared/serve');
 const layoutStore = require('./layouts');
 const surface = require('./surface');
@@ -131,7 +131,7 @@ const LLMS_PAGES = [
     {
         path: '/docs/stage', title: 'The stage: games and elements on your stream',
         note: 'A game every viewer plays together, live counters, pictures and buttons on your stream, hosted by OpenVibe.Bot.',
-        text: 'How to put things on your stream with OpenVibe.Bot\'s stage: elements (game, text, stat, meter, image, button) drawn over your video on your OpenVibe.Live channel and over the camera in your robot\'s panel, placed as shares of the video, with live values in braces ({game.hud.name}, {game.players}, {robot.battery.percent}). A game is JavaScript (module.exports = { meta, init, join, leave, input, owner, tick, view, saves }) that Bot runs in a QuickJS sandbox (no network or files, 16 MB, 20 ms a turn) and draws for every viewer from one world: sprites eased between views, dots, a hud and events. Bot keeps who may play (signed in, guests while allowed), the tap pace, the player cap, time-outs, owner tools for the owner and Mods, and progress for signed-in players. Sprites are PNG sprite sheets with transparency, one row per animation. Shrimp Quest is the first game: spawn a shrimp, tap where it swims, eat the food the owner drops, grow. The API (GET and POST /api/v1/robots/:id/stage, elements, assets, actions) and the agent tools on POST /mcp (stage, stage_template, stage_game_check, stage_element_save, stage_element_remove, stage_tool, stage_asset_add, stage_pack_import). The stage kit makes any game: meta.art draws characters from data (the shrimp, shapes, emoji, or vector parts that swing, bob and blink), meta.tools are the owner\'s buttons, meta.effects what each event looks like (ring, burst, bubbles, sparkle, confetti, word, flash, shake), meta.input takes taps, aiming and keys; the view adds shapes and speech bubbles; require(\'stage/kit\') has movement, collisions, timers, keys and leaderboards; a pack carries a whole game (game.js, art, sounds, options). The guide for AI agents, as Markdown: /docs/stage.md; the example games as text: /docs/stage/templates/star-catch.js and the rest.',
+        text: 'How to put things on your stream with OpenVibe.Bot\'s stage: elements (game, text, stat, meter, image, button) drawn over your video on your OpenVibe.Live channel and over the camera in your robot\'s panel, placed as shares of the video, with live values in braces ({game.hud.name}, {game.players}, {robot.battery.percent}). A game is JavaScript (module.exports = { meta, init, join, leave, input, owner, tick, view, saves }) that Bot runs in a QuickJS sandbox (no network or files, 16 MB, 20 ms a turn) and draws for every viewer from one world: sprites eased between views, dots, a hud and events. Bot keeps who may play (signed in, guests while allowed), the tap pace, the player cap, time-outs, owner tools for the owner and Mods, and progress for signed-in players. Sprites are PNG sprite sheets with transparency, one row per animation. Shrimp Quest is the first game: spawn a shrimp, tap where it swims, eat the food the owner drops, grow. The API (GET and POST /api/v1/robots/:id/stage, elements, assets, actions) and the agent tools on POST /mcp (stage, stage_template, stage_game_check, stage_element_save, stage_element_remove, stage_tool, stage_asset_add, stage_pack_import). The stage kit makes any game: meta.art draws characters from data (the shrimp, shapes, emoji, or vector parts that swing, bob and blink), meta.tools are the owner\'s buttons, meta.effects what each event looks like (ring, burst, bubbles, sparkle, confetti, word, flash, shake), meta.input takes taps, aiming and keys; the view adds shapes and speech bubbles; require(\'stage/kit\') has movement, collisions, timers, keys and leaderboards; a pack carries a whole game (game.js, art, sounds, options); games are shared on OpenVibe.Design\'s gallery and used on any robot (stage_gallery, stage_gallery_use; /stage/gallery/<listing> plays one with pretend viewers). The guide for AI agents, as Markdown: /docs/stage.md; the example games as text: /docs/stage/templates/star-catch.js and the rest.',
     },
     {
         path: '/docs/computers', title: 'Your computer for your agents',
@@ -172,7 +172,7 @@ const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
 
-function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, releaseLastmod } = {}) {
+function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, stageGallery = null, releaseLastmod } = {}) {
     const r = express.Router();
     // The machines hub belongs to OpenVibe Link (owner, 11-09): every /machines path answers a 301 to Link's hub,
     // signed in or not, so nobody sees a sign-in bounce on the way. There is no page behind this path here any more.
@@ -807,6 +807,77 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         await store.shared(robot.id, m.id, m.source, out.listing.id);
         return res.redirect(303, `/panel/${robot.id}#mixer-${m.id}`);
     }));
+    // ── Stage games on OpenVibe.Design's gallery (server/stage/gallery.js) ────────────────────────────────────────────
+    // A listing's recording: the game fetched from Design and played by pretend viewers here (games.play), kept per
+    // listing version; Design's listing page frames /stage/gallery/<id>, which fetches it.
+    const galleryPlays = new Map();   // listing id or slug → { key, checked, out }
+    const playing = new Map();        // listing id or slug → the play in progress
+    async function galleryPlay(id) {
+        const hit = galleryPlays.get(id);
+        if (hit && Date.now() - hit.checked < 120000) return hit.out;
+        if (playing.has(id)) return playing.get(id);
+        const run = (async () => {
+            const listing = await stageGallery.listing(id);
+            if (!listing) { galleryPlays.delete(id); return null; }
+            const key = `${listing.id}:${listing.updated_at || ''}`;
+            if (hit && hit.key === key) { hit.checked = Date.now(); return hit.out; }
+            const p = (listing.document && listing.document.props) || {};
+            const out = await stageGames.play(listing.document.source, { seconds: 10, options: p.options, styles: p.styles });
+            galleryPlays.set(id, { key, checked: Date.now(), out });
+            if (galleryPlays.size > 40) galleryPlays.delete(galleryPlays.keys().next().value);
+            return out;
+        })();
+        playing.set(id, run);
+        try { return await run; } finally { playing.delete(id); }
+    }
+    const LISTING = /^[A-Za-z0-9_-]{3,120}$/;
+    r.get('/stage/gallery/:listing', (req, res) => {
+        if (!stageGallery || !stageGames || !LISTING.test(req.params.listing)) return res.status(404).type('text/plain').send('no such game');
+        // Framed by the listing's page on OpenVibe.Design (and Bot's own "Use on your robot").
+        res.setHeader('Content-Security-Policy', ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
+            `frame-ancestors 'self' ${stageGallery.origin()}`, "object-src 'none'", "base-uri 'self'"].join('; '));
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.type('html').send(require('../stage/page').renderReplay({ listing: req.params.listing, card: req.query.card === '1' }));
+    });
+    r.get('/stage/gallery/:listing/play.json', async (req, res, next) => {
+        try {
+            if (!stageGallery || !stageGames || !LISTING.test(req.params.listing)) return res.status(404).json({ code: 'bot.listing_not_found', detail: 'no such game' });
+            const out = await galleryPlay(req.params.listing);
+            if (!out) return res.status(404).json({ code: 'bot.listing_not_found', detail: 'that game is not on the gallery (or OpenVibe.Design did not answer)' });
+            res.setHeader('Cache-Control', 'public, max-age=120');
+            return res.json({ ok: out.ok, ...(out.error ? { error: out.error } : {}), game: out.game, styles: out.styles || {}, hz: out.hz, frames: out.frames || [], tally: out.tally || null });
+        } catch (e) { return next(e); }
+    });
+    // "Use on your robot" from a stage game's listing: one button per robot of yours; the game replaces the one there.
+    const stageFromGallery = async (req, res, { status = 200, error = null } = {}) => {
+        const me = requireUser(req);
+        if (!stageGallery || !domain.stage) throw new BotError(503, 'bot.unavailable', 'the gallery is not available here');
+        const listing = await stageGallery.listing(req.params.listing);
+        if (!listing) throw new BotError(404, 'bot.listing_not_found', 'that game is not on the gallery (or OpenVibe.Design did not answer)');
+        const mine = await domain.robots.list(me.subject);
+        const robots = [];
+        for (const x of mine.slice(0, 50)) {
+            const game = (await domain.stage.list(x.id)).find((e) => e.kind === 'game');
+            robots.push({ id: x.id, name: x.name, game: game ? game.name : null });
+        }
+        res.status(status).type('html').send(renderStageFromGallery({ listing, robots, listingUrl: stageGallery.url(listing), error }));
+    };
+    r.get('/stage/from-design/:listing', page(async (req, res) => { await stageFromGallery(req, res); }));
+    r.post('/stage/from-design/:listing', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const me = requireUser(req);
+        if (!stageGallery || !domain.stage || !stageGames) throw new BotError(503, 'bot.unavailable', 'the gallery is not available here');
+        const listing = await stageGallery.listing(req.params.listing);
+        if (!listing) throw new BotError(404, 'bot.listing_not_found', 'that game is not on the gallery (or OpenVibe.Design did not answer)');
+        const robot = await domain.robots.get(String((req.body || {}).robot || ''));
+        if (!robot || robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner puts a game on a robot\'s stage');
+        try {
+            await require('../stage/gallery').useListing({ store: domain.stage, stageGames, robot, subject: me.subject, listing });
+        } catch (e) {
+            if (e.status !== 422) throw e;
+            return stageFromGallery(req, res, { status: 422, error: e.detail || e.message });
+        }
+        return res.redirect(303, `/panel/${robot.id}/stage?from=gallery`);
+    }));
     // "Use on your robot" from a gallery listing: pick one of your crowd robots; it gets a copy to replay and pick.
     const fromGallery = async (req, res, { status = 200, error = null } = {}) => {
         const me = requireUser(req);
@@ -1396,7 +1467,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             if (!sameOrigin(req) || (site && site !== 'same-origin')) return res.status(403).json({ code: 'bot.forbidden', detail: 'the stage is changed from openvibe.bot itself' });
             return next();
         };
-        require('../stage/api').stageRoutes(r, { domain, owner: stageOwner, manage, wrap: stageJson, me: (req) => requireUser(req).subject, stageGames,
+        require('../stage/api').stageRoutes(r, { domain, owner: stageOwner, manage, wrap: stageJson, me: (req) => requireUser(req).subject, stageGames, stageGallery,
             prefix: '/panel/:id/stage/api', guard: [fromHere, express.json({ limit: '64kb' })] });
     }
 

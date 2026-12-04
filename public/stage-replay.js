@@ -2,8 +2,9 @@
 /**
  * A recorded game played back (games.play: pretend viewers in the sandbox, nobody watching), in the stage's own
  * renderer (stage-view.js, in overlay mode), so a recording looks exactly as the stream would. The Stage page's Try it
- * hands it the recording: postMessage { type: 'ov-stage-replay', play } from this site only. It loops; it takes no
- * moves (a recording has no one to send them to).
+ * hands it the recording: postMessage { type: 'ov-stage-replay', play } from this site only. A stage game on the
+ * gallery (data-listing) fetches its own: /stage/gallery/<listing>/play.json. It loops; it takes no moves (a recording
+ * has no one to send them to).
  */
 (function () {
     const V = window.OVStage;
@@ -41,4 +42,15 @@
         play(e.data.play);
     });
     window.OVStageReplay = { play };
+    const listing = document.querySelector('[data-listing]');
+    if (listing) {
+        if (tag) tag.textContent = 'Pretend viewers are playing it…';
+        fetch(`/stage/gallery/${encodeURIComponent(listing.getAttribute('data-listing'))}/play.json`, { credentials: 'omit' })
+            .then((r) => r.json())
+            .then((r) => {
+                if (r && r.frames && r.frames.length) play(r);
+                if (tag && r && !r.ok) tag.textContent = r.error ? `It broke when played: ${r.error}` : 'It did not play here.';
+            })
+            .catch(() => { if (tag) tag.textContent = 'It did not load. Try again in a minute.'; });
+    }
 })();

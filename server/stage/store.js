@@ -68,8 +68,10 @@ function createStageStore({ db, now = () => Date.now() }) {
             await db.query(`DELETE FROM stage_code_versions WHERE element_id = $1 AND revision NOT IN
                 (SELECT revision FROM stage_code_versions WHERE element_id = $1 ORDER BY revision DESC LIMIT ${VERSIONS})`, [id]);
         }
+        // New code is no longer what was shared: sharing again shares it (gallery_listing_id cleared).
         await db.query(`UPDATE stage_elements SET name = $3, props = $4, place = $5, visible = $6, enabled = $7,
-            code = CASE WHEN $8 THEN $9 ELSE code END, revision = revision + CASE WHEN $8 THEN 1 ELSE 0 END, updated_at = $10
+            code = CASE WHEN $8 THEN $9 ELSE code END, revision = revision + CASE WHEN $8 THEN 1 ELSE 0 END, updated_at = $10,
+            gallery_listing_id = CASE WHEN $8 THEN NULL ELSE gallery_listing_id END
             WHERE id = $1 AND robot_id = $2`,
         [id, robotId, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, codeChanged, code === undefined ? null : code, iso(now())]);
         return get(robotId, id);
@@ -137,10 +139,40 @@ function createStageStore({ db, now = () => Date.now() }) {
         return presentAsset({ id, name, mime, width, height, size: bytes.length });
     }
     const assets = async (robotId) => (await db.many('SELECT id, name, mime, width, height, size, created_at FROM stage_assets WHERE robot_id = $1 ORDER BY created_at', [robotId])).map(presentAsset);
-    const asset = (id) => (ASSET_ID.test(String(id || '')) ? db.maybe('SELECT id, mime, bytes FROM stage_assets WHERE id = $1 LIMIT 1', [id]) : Promise.resolve(null));
+    // A stage's own file, else one a shared game keeps on the gallery (its recording draws it; a copy takes it).
+    const asset = (id) => (ASSET_ID.test(String(id || '')) ? db.maybe(`SELECT id, mime, bytes FROM stage_assets WHERE id = $1
+        UNION ALL SELECT id, mime, bytes FROM stage_gallery_files WHERE id = $1 LIMIT 1`, [id]) : Promise.resolve(null));
     async function removeAsset(robotId, id) {
         if (!ASSET_ID.test(String(id || ''))) return false;
         return (await db.exec('DELETE FROM stage_assets WHERE robot_id = $1 AND id = $2', [robotId, id])) > 0;
+    }
+
+    // ── The gallery (server/stage/gallery.js): what a shared game keeps, and what a copy takes ─────────────────────
+    /** The game was shared as listingId (null: not shared, or its code changed since). */
+    const shared = (robotId, id, listingId) => db.query('UPDATE stage_elements SET gallery_listing_id = $3 WHERE id = $1 AND robot_id = $2', [id, robotId, listingId || null]);
+    /** The game was taken from listingId: sharing it names that listing as the original it remixes. */
+    const remixed = (robotId, id, listingId) => db.query('UPDATE stage_elements SET remix_of = $3 WHERE id = $1 AND robot_id = $2', [id, robotId, listingId || null]);
+    /** Keep this stage's files ids on the gallery (by sha256, once). → [{ id, mime, name }] the ones it had */
+    async function keepFiles(robotId, ids) {
+        const want = [...new Set(ids)].filter((x) => ASSET_ID.test(String(x)));
+        if (!want.length) return [];
+        await db.query(`INSERT INTO stage_gallery_files (id, mime, bytes, width, height, size, created_at)
+            SELECT DISTINCT ON (id) id, mime, bytes, width, height, size, $3 FROM stage_assets WHERE robot_id = $1 AND id = ANY($2::text[])
+            ON CONFLICT (id) DO NOTHING`, [robotId, want, iso(now())]);
+        return db.many('SELECT id, mime, name FROM stage_assets WHERE robot_id = $1 AND id = ANY($2::text[]) ORDER BY created_at', [robotId, want]);
+    }
+    /** Copy gallery files onto this stage (names from the listing), as far as it has room. → how many were new */
+    async function takeFiles(robotId, subject, files) {
+        const want = files.filter((f) => f && ASSET_ID.test(String(f.id)));
+        if (!want.length) return 0;
+        const before = await db.maybe('SELECT count(*)::int AS n FROM stage_assets WHERE robot_id = $1', [robotId]);
+        const room = Math.max(0, MAX_ASSETS - (before ? before.n : 0));
+        const names = Object.fromEntries(want.map((f) => [f.id, String(f.name || 'From the gallery').slice(0, 80)]));
+        const copied = await db.exec(`INSERT INTO stage_assets (robot_id, id, name, mime, bytes, width, height, size, created_by, created_at)
+            SELECT $1, g.id, COALESCE(($3::jsonb ->> g.id), 'From the gallery'), g.mime, g.bytes, g.width, g.height, g.size, $4, $5 FROM stage_gallery_files g
+            WHERE g.id = ANY($2::text[]) AND NOT EXISTS (SELECT 1 FROM stage_assets b WHERE b.robot_id = $1 AND b.id = g.id)
+            LIMIT $6 ON CONFLICT (robot_id, id) DO NOTHING`, [robotId, want.map((f) => f.id), JSON.stringify(names), subject || null, iso(now()), room]);
+        return Number(copied) || 0;
     }
 
     // ── Saves and worlds ──────────────────────────────────────────────────────────────────────────────────────────
@@ -183,7 +215,7 @@ function createStageStore({ db, now = () => Date.now() }) {
         return true;
     }
 
-    return { copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
+    return { shared, remixed, keepFiles, takeFiles, copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };
@@ -197,7 +229,7 @@ function present(e, { code = false } = {}) {
     return {
         id: e.id, kind: e.kind, name: e.name, props: e.props || {}, place: e.place || {}, visible: e.visible, enabled: e.enabled,
         revision: e.revision, updated_at: iso(new Date(e.updated_at).getTime()),
-        ...(e.kind === 'game' && code ? { code: e.code || null } : {}),
+        ...(e.kind === 'game' && code ? { code: e.code || null, gallery_listing_id: e.gallery_listing_id || null, remix_of: e.remix_of || null } : {}),
     };
 }
 
