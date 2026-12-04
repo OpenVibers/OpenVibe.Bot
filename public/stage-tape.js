@@ -7,6 +7,10 @@
  * and the video's size (ov-bot-video, read by stage-view.js). It fetches the pieces around that time itself, holds the
  * last frame between kept ones, and shows what happened (a catch, a splash) only while the video plays on. It takes no
  * moves; with nothing on tape at that time it shows nothing.
+ *
+ * Live (data-live, /stage/tape/<robot>?live=1: a channel's card on OpenVibe.Live's home): no page hands it a time. It
+ * reads the last few seconds (live.json, the same answer for everyone for two seconds) and plays them a few seconds
+ * behind, so the card shows the game as it is now over the stream's picture.
  */
 (function () {
     const V = window.OVStage;
@@ -16,6 +20,9 @@
     const robot = main.getAttribute('data-tape');
     const parents = (main.getAttribute('data-parent-origins') || '').split(' ').filter(Boolean);
     const BEFORE = 30 * 1000; const AFTER = 150 * 1000;
+    const live = main.hasAttribute('data-live');
+    const LIVE_POLL = 2000; const LIVE_DELAY = 4500;   // behind now: two seconds of polling and two of caching
+    let skew = 0;
 
     const pieces = new Map();   // t0 → { t0, hz, head, frames }
     let loaded = null;          // [from, to] already asked for
@@ -37,6 +44,7 @@
     const blank = () => { headKey = ''; shown = null; V.onFrame({ type: 'stage', polls: {}, you: null, tools: false, owner: false, now: Date.now(), elements: [], game: null }); };
 
     function load(t) {
+        if (live) return;
         if (loading || (loaded && t - BEFORE / 2 >= loaded[0] && t + AFTER / 2 <= loaded[1])) return;
         const from = Math.round(t - BEFORE); const to = Math.round(t + AFTER);
         loading = fetch(`/stage/tape/${encodeURIComponent(robot)}/pieces.json?from=${from}&to=${to}`, { credentials: 'omit' })
@@ -56,11 +64,15 @@
         let best = null;
         for (const p of pieces.values()) if (p.t0 <= t && (!best || p.t0 > best.t0)) best = p;
         if (!best || !best.frames.length) return null;
-        const last = best.frames[best.frames.length - 1].t;
-        return t - best.t0 <= Math.max(last, 0) + 5000 ? best : null;
+        // Until the game stopped (end), not only until its view last changed: a still tank still shows.
+        const end = Number.isFinite(Number(best.end)) ? Number(best.end) + 1500 : best.frames[best.frames.length - 1].t + 5000;
+        return t - best.t0 <= end ? best : null;
     }
 
-    function now() { return at == null ? null : at + (playing ? (Date.now() - told) * rate : 0); }
+    function now() {
+        if (live) return Date.now() + skew - LIVE_DELAY;
+        return at == null ? null : at + (playing ? (Date.now() - told) * rate : 0);
+    }
 
     function paint() {
         const t = now();
@@ -99,6 +111,35 @@
     });
     // Between the page's messages (a few a second) the time runs on by itself while the video plays.
     setInterval(() => { if (playing) paint(); }, 100);
+    if (live) {
+        playing = true;
+        let asking = false;
+        const poll = () => {
+            if (asking || document.hidden) return;
+            asking = true;
+            fetch(`/stage/tape/${encodeURIComponent(robot)}/live.json`, { credentials: 'omit' })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((r) => {
+                    if (!r) return;
+                    if (Number.isFinite(Number(r.now))) skew = Number(r.now) - Date.now();
+                    const p = r.piece;
+                    if (!p || !Array.isArray(p.frames)) { pieces.clear(); return; }
+                    const had = pieces.get(p.t0);
+                    if (had) {
+                        const lastT = had.frames.length ? had.frames[had.frames.length - 1].t : -1;
+                        for (const f of p.frames) if (f.t > lastT) had.frames.push(f);
+                        had.end = p.end;
+                    } else pieces.set(p.t0, { ...p, frames: p.frames.slice() });
+                    // A minute or two is plenty for a picture that only ever shows now.
+                    for (const k of [...pieces.keys()]) if (k < p.t0 - 2 * 60 * 1000) pieces.delete(k);
+                })
+                .catch(() => {})
+                .then(() => { asking = false; });
+        };
+        poll();
+        setInterval(poll, LIVE_POLL);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    }
     if (window.parent !== window) {
         for (const origin of parents) { try { window.parent.postMessage({ type: 'ov-stage-tape-ready', robot_id: robot }, origin); } catch { /* not that page */ } }
     }

@@ -271,7 +271,16 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             res.setHeader('Content-Security-Policy', ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
                 `frame-ancestors 'self' ${tapeOrigins.join(' ')}`, "object-src 'none'", "base-uri 'self'"].join('; '));
             res.setHeader('Cache-Control', 'public, max-age=300');
-            return res.type('html').send(require('../stage/page').renderTape({ robot: req.params.robot, parentOrigins: tapeOrigins }));
+            return res.type('html').send(require('../stage/page').renderTape({ robot: req.params.robot, parentOrigins: tapeOrigins, live: req.query.live === '1' }));
+        } catch (e) { return next(e); }
+    });
+    // The game as it is now, for a live picture (?live=1): the same answer for everyone for two seconds, so a home page
+    // full of visitors costs Bot one read per robot every two seconds.
+    r.get('/stage/tape/:robot/live.json', async (req, res, next) => {
+        try {
+            if (!await tapeRobot(req.params.robot)) return res.status(404).json({ code: 'bot.robot_not_found', detail: 'no such stage' });
+            res.setHeader('Cache-Control', 'public, max-age=2');
+            return res.json(await stageTape.recent(req.params.robot));
         } catch (e) { return next(e); }
     });
     r.get('/stage/tape/:robot/pieces.json', async (req, res, next) => {

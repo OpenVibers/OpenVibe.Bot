@@ -271,7 +271,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                     const you = v && v.playerId ? players[v.playerId] : undefined;
                     hub.send(conn, 'stage_view', { element: g.element.id, n: g.viewSeq, view, ...(you ? { you } : {}) });
                 }
-            }
+            } else if (tape && g.settings.tape !== false) tape.touch(g.robotId);   // still running, as it looks
         } finally { g.busy = false; }
     }
 

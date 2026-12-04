@@ -111,7 +111,8 @@ function loadConfig(env = process.env) {
     checkInstallerSource(installerSource);
     const embedOrigins = parseEmbedOrigins(env.BOT_EMBED_ORIGINS, isProduction);
     // BOT_TAPE_ORIGINS: the pages that may frame a stage's tape (a stream's recording played with its game over it).
-    const tapeOrigins = parseEmbedOrigins(env.BOT_TAPE_ORIGINS, isProduction, ['https://openvibe.video'], 'BOT_TAPE_ORIGINS');
+    // OpenVibe.Video's watch pages (a recording) and OpenVibe.Live's home (a live channel's card: ?live=1).
+    const tapeOrigins = parseEmbedOrigins(env.BOT_TAPE_ORIGINS, isProduction, ['https://openvibe.video', 'https://openvibe.live', 'https://www.openvibe.live'], 'BOT_TAPE_ORIGINS');
     return {
         nodeEnv,
         isProduction,

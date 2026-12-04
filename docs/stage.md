@@ -477,12 +477,17 @@ food, the effects, and the text and numbers on the stage. Nothing to do in the g
   your stream's recordings too".
 - Only a stage that is on its stream (shown to viewers) has a tape anyone can read.
 - `GET /stage/tape/<robot id>/pieces.json?from=<ms>&to=<ms>` returns the pieces over that stretch (at most 5 minutes):
-  `{ pieces: [{ t0, hz, head: { game, styles, elements }, frames: [{ t, v?, e? }] }] }`. `t` is ms after `t0`, `v` a
-  view (left out while it did not change), `e` what happened since the last frame.
+  `{ pieces: [{ t0, hz, end, head: { game, styles, elements }, frames: [{ t, v?, e? }] }] }`. `t` is ms after `t0`,
+  `v` a view (left out while it did not change), `e` what happened since the last frame, `end` how long the game ran
+  (a quiet stretch keeps its last view). Each piece starts with a whole view.
+- `GET /stage/tape/<robot id>/live.json` is the game as it is now: the piece being taped (its last few seconds), or
+  the last view kept if it stopped in the last ten minutes (`still: true`). Cached two seconds.
+- `/stage/tape/<robot id>?live=1` plays that, a few seconds behind, with no page handing it a time: OpenVibe.Live puts
+  it over a live channel's picture on its home page.
 - `/stage/tape/<robot id>` is the player that a watch page frames over its video. It is see-through in the light colour
   scheme, so give the frame `color-scheme: light` (a frame whose scheme differs from its document's is painted solid). The page sends
   `{ type: 'ov-stage-time', at: <epoch ms>, playing, rate }` a few times a second and `{ type: 'ov-bot-video', width,
-  height }`. Only the origins in `BOT_TAPE_ORIGINS` (https://openvibe.video) may frame it.
+  height }`. Only the origins in `BOT_TAPE_ORIGINS` (https://openvibe.video and https://openvibe.live) may frame it.
 
 ## The gallery: share a game, use someone else's
 

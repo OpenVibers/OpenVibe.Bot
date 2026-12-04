@@ -37,6 +37,23 @@ const { cleanSettings } = require('../server/stage/catalog');
             await tape.prune(30);
             assert.deepStrictEqual(await tape.pieces('rob_tape0001', 1_800_000_000_000, clock), [], 'gone after 30 days');
             assert.strictEqual(cleanSettings({}).tape, true, 'on unless the owner turns it off');
+
+            // A quiet tank: the view does not change, but the game runs on. The piece says how long (end), and the next
+            // minute's piece starts with the whole view.
+            clock = 1_900_000_000_000;
+            tape.frame('rob_tape0002', 'stg_game1', view(0.5), head);
+            clock += 20_000; tape.touch('rob_tape0002');
+            let r = await tape.recent('rob_tape0002');
+            assert.deepStrictEqual([r.piece.end, r.piece.frames.length, r.piece.frames[0].v.sprites[0].x], [20_000, 1, 0.5], 'live: the whole view, still running');
+            clock += 45_000; tape.touch('rob_tape0002');   // a minute on: written, and the next starts with the view
+            clock += 10_000; tape.touch('rob_tape0002');
+            await tape.close('rob_tape0002');
+            const quiet = await tape.pieces('rob_tape0002', 1_900_000_000_000, clock);
+            assert.deepStrictEqual(quiet.map((p) => [p.t0 - 1_900_000_000_000, p.end, p.frames.length, !!p.frames[0].v]), [[0, 65_000, 1, true], [65_000, 10_000, 1, true]]);
+            r = await tape.recent('rob_tape0002');
+            assert.deepStrictEqual([r.still, r.piece.frames.length, r.piece.frames[0].v.sprites[0].x], [true, 1, 0.5], 'nothing taping: the last view kept, as a still');
+            clock += 11 * 60_000;
+            assert.strictEqual((await tape.recent('rob_tape0002')).piece, null, 'ten minutes on, nothing');
             assert.strictEqual(cleanSettings({ tape: false }).tape, false);
         });
 
@@ -73,7 +90,14 @@ const { cleanSettings } = require('../server/stage/catalog');
             const page = await t.call('GET', `/stage/tape/${robot.id}`);
             assert.strictEqual(page.status, 200);
             assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'self' https:\/\/openvibe\.video/);
-            assert.match(page.text, /data-tape="rob_[^"]+" data-parent-origins="https:\/\/openvibe\.video"/);
+            assert.match(page.text, /data-tape="rob_[^"]+" data-parent-origins="https:\/\/openvibe\.video https:\/\/openvibe\.live https:\/\/www\.openvibe\.live"/);
+            assert.ok(!/data-live/.test(page.text), 'a recording by default');
+            const livePage = await t.call('GET', `/stage/tape/${robot.id}?live=1`);
+            assert.match(livePage.text, /data-tape="rob_[^"]+" data-live/);
+            const now = await t.call('GET', `/stage/tape/${robot.id}/live.json`);
+            assert.deepStrictEqual([now.status, now.headers.get('cache-control')], [200, 'public, max-age=2']);
+            assert.ok(now.json.piece && now.json.piece.frames[0].v, 'the piece being taped, from a whole view');
+            assert.strictEqual(now.json.piece.head.game.name, 'Shrimp Quest');
             assert.match(page.text, /\/panel\/stage-tape\.js/);
         });
 
@@ -108,6 +132,8 @@ const { cleanSettings } = require('../server/stage/catalog');
             assert.match(js, /if \(e\.source !== window\.parent \|\| !parents\.includes\(e\.origin\)\) return;/);
             assert.match(js, /if \(d\.type !== 'ov-stage-time'\) return;/);
             assert.match(js, /if \(!p\) \{ if \(headKey\) blank\(\); return; \}/);
+            assert.match(js, /const end = Number\.isFinite\(Number\(best\.end\)\) \? Number\(best\.end\) \+ 1500/, 'a still tank shows until the game stopped');
+            assert.match(js, /fetch\(`\/stage\/tape\/\$\{encodeURIComponent\(robot\)\}\/live\.json`/);
             assert.ok(!/innerHTML/.test(js));
         });
     } finally {
