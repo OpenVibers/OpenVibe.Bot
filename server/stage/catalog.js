@@ -131,6 +131,8 @@ function cleanSettings(s = {}) {
         max_players: Math.round(num(s.max_players, 1, 200, 40)),
         tap_ms: Math.round(num(s.tap_ms, 100, 10000, 250)),
         guests: s.guests !== false,
+        // Kept on tape while it runs, so the stream's recordings play the game too (server/stage/tape.js).
+        tape: s.tape !== false,
     };
 }
 

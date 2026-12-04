@@ -146,7 +146,7 @@ The file sets `module.exports`. Every handler is optional except `view`.
 - `player` is `{ id, name, role, guest }`. Guests (signed-out viewers) play only while the owner allows them and
   their progress is never kept.
 - `ctx` is `{ now, random, settings, options }`: `now` in ms (the only clock), `random()` a seeded generator (also
-  `Math.random`), `settings` Bot's rules (`max_players`, `tap_ms`, `guests`), `options` the owner's values for
+  `Math.random`), `settings` Bot's rules (`max_players`, `tap_ms`, `guests`, `tape`), `options` the owner's values for
   `meta.options`.
 - Owner actions Bot sends on its own: `remove` with `args.player` (the owner removed a player) and `reset` (the owner
   reset the game). Handle both.
@@ -467,6 +467,22 @@ can be shared, remixed and loaded on another robot.
   field of [Drawn characters](#drawn-characters)).
 - `sounds`: one per event type (MP3, OGG or WAV, 512 KB each).
 - At most 64 files, 16 MB zipped, 24 MB unpacked; pictures 1 MB and 4096 px.
+
+## In the stream's recordings
+
+While a game runs, Bot keeps what everyone saw on tape: up to 4 frames a second, in one-minute pieces, kept 30 days.
+A recording of the stream on OpenVibe.Video plays the game back over its video, in step with it: the characters, the
+food, the effects, and the text and numbers on the stage. Nothing to do in the game's code.
+- The owner turns it off with the game's `settings.tape: false`. On the Stage page it is in the game's Rules: "In
+  your stream's recordings too".
+- Only a stage that is on its stream (shown to viewers) has a tape anyone can read.
+- `GET /stage/tape/<robot id>/pieces.json?from=<ms>&to=<ms>` returns the pieces over that stretch (at most 5 minutes):
+  `{ pieces: [{ t0, hz, head: { game, styles, elements }, frames: [{ t, v?, e? }] }] }`. `t` is ms after `t0`, `v` a
+  view (left out while it did not change), `e` what happened since the last frame.
+- `/stage/tape/<robot id>` is the player that a watch page frames over its video. It is see-through and has no colour
+  scheme of its own, so give the frame `color-scheme: normal`. The page sends
+  `{ type: 'ov-stage-time', at: <epoch ms>, playing, rate }` a few times a second and `{ type: 'ov-bot-video', width,
+  height }`. Only the origins in `BOT_TAPE_ORIGINS` (https://openvibe.video) may frame it.
 
 ## The gallery: share a game, use someone else's
 

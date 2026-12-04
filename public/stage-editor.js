@@ -965,7 +965,7 @@
     // ── A game: Rules, Look, Code ────────────────────────────────────────────────────────────────────────────────
     function openGame(e, draft, tab, card, head, bodyBox, err) {
         const p = draft.props;
-        p.settings = { max_players: 40, tap_ms: 250, guests: true, ...(p.settings || {}) };
+        p.settings = { max_players: 40, tap_ms: 250, guests: true, tape: true, ...(p.settings || {}) };
         p.styles = p.styles || {};
         const tabs = el('div', 'se-tabs', { role: 'tablist' });
         const panes = {};
@@ -980,6 +980,8 @@
         const players = numInput(p.settings.max_players, 1, 200, 1); players.addEventListener('input', () => { p.settings.max_players = Number(players.value); });
         const pace = numInput(p.settings.tap_ms, 100, 10000, 50); pace.addEventListener('input', () => { p.settings.tap_ms = Number(pace.value); });
         const guests = el('div', 'se-row'); guests.append(el('span', 'se-label', { text: 'Guests play too (signed out; their progress is not kept)' }), toggle(p.settings.guests !== false, 'Guests play too', (v) => { p.settings.guests = v; }));
+        // The stage on tape (server/stage/tape.js): the stream's recordings on OpenVibe.Video play the game too.
+        const taped = el('div', 'se-row'); taped.append(el('span', 'se-label', { text: 'In your stream\'s recordings too (the game plays over the video)' }), toggle(p.settings.tape !== false, 'In your stream\'s recordings too', (v) => { p.settings.tape = v; }));
         const reset = el('button', 'se-btn is-quiet', { type: 'button', text: 'Start the world again' });
         reset.addEventListener('click', async () => {
             if (!reset.dataset.sure) { reset.dataset.sure = '1'; reset.textContent = 'Everyone leaves the game (progress is kept). Sure?'; return; }
@@ -999,7 +1001,7 @@
         areaBox.append(el('span', 'se-label', { text: 'Plays over' }), chips([['whole', 'The whole video'], ['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right'], ['own', 'A part I drag']], which, paintArea, 'Plays over'),
             el('small', 'se-hint', { text: 'A stream of several cameras in a grid: keep the game to the one with the tank. Taps elsewhere reach the video.' }), areaSlot);
         if (which === 'own') paintArea('own');
-        panes.rules.append(areaBox, controlsBox(e, p), el('div', 'se-pair'), guests, reset);
+        panes.rules.append(areaBox, controlsBox(e, p), el('div', 'se-pair'), guests, taped, reset);
         panes.rules.querySelector('.se-pair').append(field('Players at once', players), field('Fastest taps (ms apart)', pace));
         // The game's own options (its meta.options): drawn from its schema, grouped, each kept as set.
         const meta = state.game_meta || null;
