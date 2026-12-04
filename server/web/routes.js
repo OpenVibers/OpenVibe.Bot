@@ -237,6 +237,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // round trip on every page view.
     const asset = (file, type) => (req, res) => { res.setHeader('Cache-Control', cache.assetHeaders(req.path, { hashed: false })); res.type(type).sendFile(path.join(PUBLIC, file)); };
     r.get('/panel/panel.js', asset('panel.js', 'application/javascript'));
+    r.get('/panel/ov-style.js', asset('ov-style.js', 'application/javascript'));   // data-ov-style through CSSOM (the CSP refuses style attributes)
     // Controllers (12-01): what each gamepad or flight stick does, read by the panel and set up in its Controllers view.
     r.get('/panel/controllers.js', asset('controllers.js', 'application/javascript'));
     r.get('/panel/panel.css', asset('panel.css', 'text/css'));

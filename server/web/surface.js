@@ -278,7 +278,7 @@ function attrsFor(catalog, layout, device, id, { apply = true } = {}) {
         css.push(`grid-column:${e.place.x + 1} / span ${e.place.w}`, `grid-row:${e.place.y + 1} / span ${e.place.h}`);
     }
     if (e.visible === false) bits.push('hidden');
-    bits.push(`style="${css.join(';')}"`);
+    bits.push(`data-ov-style="${escAttr(css.join(';'))}"`);
     return bits.join(' ');
 }
 
@@ -286,16 +286,16 @@ function attrsFor(catalog, layout, device, id, { apply = true } = {}) {
 function surfaceAttrs(catalog, layout, device, apply = true) {
     const cols = GRID.columns[device] || 12;
     const cell = GRID.cell_px[device] || 64;
-    if (!apply) return `data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" style="--ov-cols:${cols};--ov-cell:${cell}px"`;
-    return `data-ov-arranged="true" data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" style="--ov-cols:${cols};--ov-cell:${cell}px;grid-template-columns:repeat(${cols}, minmax(0, 1fr));grid-auto-rows:minmax(${cell}px, auto)"`;
+    if (!apply) return `data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" data-ov-style="--ov-cols:${cols};--ov-cell:${cell}px"`;
+    return `data-ov-arranged="true" data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" data-ov-style="--ov-cols:${cols};--ov-cell:${cell}px;grid-template-columns:repeat(${cols}, minmax(0, 1fr));grid-auto-rows:minmax(${cell}px, auto)"`;
 }
 
 /** The overlay surface's attributes (no grid template: its parts dock to the edges). */
 function overlaySurfaceAttrs(catalog, layout, device, apply = true) {
     const cols = GRID.columns[device] || 4;
     const cell = GRID.cell_px[device] || 64;
-    if (!apply) return `data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" style="--ov-cols:${cols};--ov-cell:${cell}px"`;
-    return `data-ov-arranged="true" data-ov-custom="true" data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" style="--ov-cols:${cols};--ov-cell:${cell}px"`;
+    if (!apply) return `data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" data-ov-style="--ov-cols:${cols};--ov-cell:${cell}px"`;
+    return `data-ov-arranged="true" data-ov-custom="true" data-ov-surface="${escAttr(catalog.id)}" data-ov-device="${escAttr(device)}" data-ov-cols="${cols}" data-ov-cell="${cell}" data-ov-style="--ov-cols:${cols};--ov-cell:${cell}px"`;
 }
 
 module.exports = { deviceClass, partsOf, controlsCatalog, overlayCatalog, defaultLayout, overlayDefaultLayout, attrsFor, surfaceAttrs, overlaySurfaceAttrs, styleOf, partOf, entryOf, THEME_TOKENS, GRID, DEVICES };
