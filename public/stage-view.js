@@ -1495,6 +1495,17 @@
             if (e.kind === 'leaderboard') { if (p.title) node.append(el('span', 'stage-stat-label', { text: p.title })); node.append(el('ol', 'stage-board')); }
             if (e.kind === 'image') { const img = el('img', '', { alt: p.alt || '', src: `/stage-assets/${p.asset}.png`, decoding: 'async' }); img.style.objectFit = p.fit || 'contain'; node.append(img); }
             if (e.kind === 'deck') node.hidden = true;   // until Live hands over the deck (paintDeck)
+            // A custom element (server/stage/mod.js): its own HTML in a sealed frame, fed its live values (paintMod). Taps
+            // reach it only when it may press something; otherwise they pass through to the video.
+            if (e.kind === 'mod') {
+                const main = doc.querySelector('#panel');
+                const robot = main && main.dataset.robotId;
+                if (!robot) continue;   // a replay with no robot: nothing to frame
+                const f = el('iframe', 'stage-mod-frame', { title: p.title || e.name || 'Custom element', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer',
+                    src: `/stage/mod/${encodeURIComponent(robot)}/${encodeURIComponent(e.id)}?r=${encodeURIComponent(String(e.revision || 1))}` });
+                if ((p.presses || []).length) node.setAttribute('data-bot-hit', ''); else node.classList.add('is-passive');
+                node.append(f);
+            }
             if (e.kind === 'button') {
                 if (p.who === 'owner' && !frame.tools) continue;
                 const b = el('button', 'stage-chip is-primary', { type: 'button', text: p.label || p.name, 'data-bot-hit': '' });
@@ -1607,6 +1618,40 @@
             done.push({ left: it.r.left, right: it.r.right, top, bottom: top + it.r.height });
         }
     }
+    // ── Custom elements (kind mod) ──
+    // Its frame is sealed (an opaque origin): the values go to it with '*', and they are only what the stage shows anyway.
+    function paintMod(node, e) {
+        const f = node.querySelector('iframe.stage-mod-frame');
+        if (!f || !f.contentWindow) return;
+        const values = {};
+        for (const name of (e.props && e.props.values) || []) { const v = valueOf(name); values[name] = v === undefined ? null : v; }
+        const key = JSON.stringify(values);
+        if (node._modSent === key) return;
+        node._modSent = key;
+        try { f.contentWindow.postMessage({ type: 'ov-stage-mod', values }, '*'); } catch { /* gone */ }
+    }
+    function modNodeOf(source) {
+        if (!elsBox || !source) return null;
+        for (const n of elsBox.children) { const f = n._el && n._el.kind === 'mod' ? n.querySelector('iframe.stage-mod-frame') : null; if (f && f.contentWindow === source) return n; }
+        return null;
+    }
+    win.addEventListener('message', (ev) => {
+        const d = ev.data;
+        if (!d || typeof d !== 'object' || (d.type !== 'ov-stage-mod-ready' && d.type !== 'ov-stage-mod-press')) return;
+        const node = modNodeOf(ev.source);
+        if (!node) return;
+        if (d.type === 'ov-stage-mod-ready') { node._modSent = null; paintMod(node, node._el); return; }
+        // A press: only a game action its owner allowed, at most four a second, with small arguments.
+        const name = String(d.name || '');
+        if (!((node._el.props && node._el.props.presses) || []).includes(name)) return;
+        const at = Date.now();
+        if (node._modPressAt && at - node._modPressAt < 250) return;
+        node._modPressAt = at;
+        let args = d.args && typeof d.args === 'object' && !Array.isArray(d.args) ? d.args : {};
+        try { if (JSON.stringify(args).length > 1024) args = {}; } catch { args = {}; }
+        ask('stage_input', { input: { type: name, args } });
+    });
+
     function paintBindings() {
         if (!elsBox) return;
         for (const node of elsBox.children) {
@@ -1627,6 +1672,7 @@
                 node.classList.toggle('is-done', n >= p.target);
             }
             if (e.kind === 'stat') { const v = node.querySelector('.stage-stat-value'); if (v) v.textContent = String(valueOf(p.value)); }
+            if (e.kind === 'mod') paintMod(node, e);
             if (e.kind === 'leaderboard') {
                 const ol = node.querySelector('.stage-board');
                 if (ol) {

@@ -29,11 +29,13 @@ function createStageStore({ db, now = () => Date.now() }) {
     const list = (robotId) => db.many('SELECT * FROM stage_elements WHERE robot_id = $1 ORDER BY created_at, id', [robotId]);
     const get = (robotId, id) => (ELEMENT_ID.test(String(id || '')) ? db.maybe('SELECT * FROM stage_elements WHERE id = $1 AND robot_id = $2', [id, robotId]) : Promise.resolve(null));
 
+    // A game's code (run by Bot) or a custom element's (HTML drawn in a sealed frame, server/stage/mod.js).
     function codeOf(body, kind) {
-        if (kind !== 'game' || body.code === undefined) return undefined;
+        if ((kind !== 'game' && kind !== 'mod') || body.code === undefined) return undefined;
         if (body.code === null || body.code === '') return null;
-        if (typeof body.code !== 'string') throw new BotError(422, 'bot.invalid_element', 'a game\'s code is text');
-        if (body.code.length > MAX_CODE) throw new BotError(422, 'bot.invalid_element', `a game is at most ${MAX_CODE} characters`);
+        const what = kind === 'game' ? 'a game' : 'a custom element';
+        if (typeof body.code !== 'string') throw new BotError(422, 'bot.invalid_element', `${what}'s code is text`);
+        if (body.code.length > MAX_CODE) throw new BotError(422, 'bot.invalid_element', `${what} is at most ${MAX_CODE} characters`);
         return body.code;
     }
 
@@ -230,6 +232,7 @@ function present(e, { code = false } = {}) {
         id: e.id, kind: e.kind, name: e.name, props: e.props || {}, place: e.place || {}, visible: e.visible, enabled: e.enabled,
         revision: e.revision, updated_at: iso(new Date(e.updated_at).getTime()),
         ...(e.kind === 'game' && code ? { code: e.code || null, gallery_listing_id: e.gallery_listing_id || null, remix_of: e.remix_of || null } : {}),
+        ...(e.kind === 'mod' && code ? { code: e.code || null } : {}),
     };
 }
 
