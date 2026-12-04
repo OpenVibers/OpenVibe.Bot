@@ -51,7 +51,7 @@ ${card ? '' : '<p class="stage-replay-tag" data-replay-status>Played by pretend 
  * sizes it to that video (ov-bot-video).
  */
 function renderTape({ robot, parentOrigins = [] }) {
-    const body = `<main id="panel" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}" data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
+    const body = `<main id="panel" class="stage-tape-host" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}" data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
     // See-through over the video: a frame shows the page behind it only when both use the same colour scheme, so this
     // one uses none (the watch page gives its frame `color-scheme: normal`).
     return page('A game, on tape', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-tape.js'], bodyClass: 'stage-replay-body is-tape', htmlClass: 'is-tape', colorScheme: 'normal', robots: 'noindex' });

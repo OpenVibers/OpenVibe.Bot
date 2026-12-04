@@ -1728,7 +1728,7 @@ html[data-ov-motion="off"] .stage-pad-key { transition: none; }
    frame's makes the browser paint the frame solid). */
 html.is-tape { color-scheme: normal; background: transparent; }
 .stage-replay-body.is-tape { background: transparent; min-height: 0; height: 100vh; }
-.stage-replay-body.is-tape #panel { position: fixed; inset: 0; }
+.stage-tape-host { position: fixed; inset: 0; }
 .stage-replay-tag { position: fixed; left: 6px; bottom: 6px; z-index: 2; margin: 0; padding: 2px 8px; border-radius: 999px; background: rgba(12, 16, 22, 0.55);
     color: #fff; font: 600 12px/1.4 system-ui, sans-serif; pointer-events: none; }
 /* The Stage page's Try it: the recording above the code. */
