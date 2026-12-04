@@ -247,7 +247,8 @@ const isStage = (profile) => !!(profile && Array.isArray(profile.capabilities) &
 function panelScripts(profile, local = false, embed = false) {
     // controllers.js before panel.js: the gamepad loop reads each controller through its setup (12-01).
     // stage-view.js before panel.js: the panel hands the stage its socket when it starts (public/stage-view.js).
-    const frame = embed ? ['/panel/embed-frame.js'] : [];
+    // ov-style.js first: the layout the server drew (data-ov-style) goes on before anything measures it.
+    const frame = embed ? ['/panel/ov-style.js', '/panel/embed-frame.js'] : ['/panel/ov-style.js'];
     if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js'];
     return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
 }

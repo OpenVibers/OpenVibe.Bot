@@ -40,6 +40,8 @@ stored.parts.find((p) => p.id === 'battery').visible = false;
 const withLayout = panel({ layout: stored, layoutSource: 'account' });
 assert.ok(/data-ov-arranged="true"/.test(withLayout), 'a stored layout draws the arranged grid on the server');
 assert.ok(/grid-column:1 \/ span 2/.test(withLayout), 'the stick is drawn in its cells');
+assert.ok(!/\sstyle="/.test(withLayout), 'no style attribute anywhere on the panel: its CSP refuses them');
+assert.ok(withLayout.indexOf('/panel/ov-style.js') > -1 && withLayout.indexOf('/panel/ov-style.js') < withLayout.indexOf('/panel/panel.js'), 'the layout goes on before the panel runs');
 assert.ok(/data-ov-part="battery"[^>]*hidden/.test(withLayout) || /hidden[^>]*data-ov-part="battery"/.test(withLayout), 'a hidden readout is hidden before first paint');
 
 // Only the owner gets Arrange: a framed, signed-out watcher of a public robot sees the controls, not the editor.
