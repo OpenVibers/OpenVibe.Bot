@@ -34,11 +34,15 @@ ${isPublic ? '' : `<form class="se-warn" method="post" action="/robots/${id}/on-
     return page(`Stage · ${robot.name}`, body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-sprites.js', '/panel/stage-editor.js'], bodyClass: 'stage-editor-body', robots: 'noindex' });
 }
 
-/** A recorded game played back (games.play; public/stage-replay.js): the overlay's renderer over a plain backdrop. */
-function renderReplay() {
-    const body = `<div data-bot-overlay hidden></div>
-<p class="stage-replay-tag" data-replay-status>Played by pretend viewers</p>`;
-    return page('A game, played', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-replay.js'], bodyClass: 'stage-replay-body', robots: 'noindex' });
+/**
+ * A recorded game played back (games.play; public/stage-replay.js): the overlay's renderer over a plain backdrop. With
+ * a listing (a stage game on OpenVibe.Design's gallery) it fetches that game's recording itself.
+ */
+function renderReplay({ listing = null, card = false } = {}) {
+    // card: a gallery card's moving picture (Design's list), without the words.
+    const body = `<div data-bot-overlay hidden${listing ? ` data-listing="${esc(listing)}"` : ''}></div>
+${card ? '' : '<p class="stage-replay-tag" data-replay-status>Played by pretend viewers</p>'}`;
+    return page('A game, played', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-replay.js'], bodyClass: `stage-replay-body${card ? ' is-card' : ''}`, robots: 'noindex' });
 }
 
 module.exports = { renderStageEditor, renderReplay };

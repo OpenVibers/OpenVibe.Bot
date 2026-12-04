@@ -146,6 +146,7 @@
         if (!hasGame) section('A game');
         if (!hasGame) {
             for (const t of state.templates) chip(t.name, t.words, async () => { try { await call('POST', '/elements', { kind: 'game', name: t.name, props: { template: t.id } }); await load(); reloadPreview(); flash(`${t.name} is on your stage.`); } catch (err) { flash(err.message); } });
+            if (state.gallery) chip('From the gallery', 'Games people made and shared: watch one played, then use it', openGallery);
             chip('Your own game', 'Start from Star Catch, the kit\'s example (critters, stars, taps and keys), and make it anything.', async () => {
                 try {
                     const tpl = await call('GET', '/templates/star-catch');
@@ -176,6 +177,7 @@
             }
         }
         section('Copy');
+        if (state.gallery && hasGame) chip('A game from the gallery', 'Games people shared: watch one played, use it instead of yours', openGallery);
         chip('From another robot', 'A stage you made elsewhere', openCopy);
         chip('A pack', 'Characters, sounds and pictures in one .zip, in or out', openPack);
     }
@@ -398,6 +400,71 @@
         });
         return rm;
     }
+    /** Stage games on OpenVibe.Design's gallery: watch one played by pretend viewers, then put it on this stage. */
+    function openGallery() {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Games from the gallery' });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: 'Games from the gallery' }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        const hasGame = state.elements.some((e) => e.kind === 'game');
+        body.append(el('p', 'se-hint', { text: `Games people made and shared on OpenVibe.Design, free. Watch one played by pretend viewers, then use it${hasGame ? ': it takes your game\'s place, and your game\'s code stays in its Code history' : ''}.` }));
+        const q = textInput('', { type: 'search', placeholder: 'Search games', 'aria-label': 'Search games', enterkeyhint: 'search' });
+        const note = el('p', 'se-hint', { role: 'status' });
+        const list = el('div', 'se-gallery');
+        body.append(q, note, list);
+        let timer = 0; let asked = 0;
+        const find = async () => {
+            const n = ++asked;
+            note.textContent = 'Looking…';
+            try {
+                const r = await call('GET', `/gallery${q.value.trim() ? `?q=${encodeURIComponent(q.value.trim())}` : ''}`);
+                if (n !== asked) return;
+                list.textContent = '';
+                note.textContent = r.listings.length ? '' : (q.value.trim() ? 'No game matches that yet.' : 'No games shared yet. Share yours from its Share tab.');
+                for (const l of r.listings) list.append(galleryRow(l, hasGame));
+            } catch (ex) { if (n === asked) note.textContent = ex.message; }
+        };
+        q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, 300); });
+        card.append(head, body);
+        show(card);
+        find();
+    }
+    function galleryRow(l, hasGame) {
+        const row = el('div', 'se-g-row');
+        const text = el('div', 'se-g-text');
+        text.append(el('strong', '', { text: l.name }), el('span', 'se-g-by', { text: `${l.by}${l.remix_of ? ' · a remix' : ''}` }));
+        if (l.summary) text.append(el('span', 'se-g-line', { text: l.summary }));
+        const box = el('div', 'se-replay');
+        box.hidden = true;
+        const watch = el('button', 'se-btn is-quiet', { type: 'button', text: 'Watch', 'aria-expanded': 'false' });
+        watch.addEventListener('click', () => {
+            const open = box.hidden;
+            box.hidden = !open;
+            watch.textContent = open ? 'Stop' : 'Watch';
+            watch.setAttribute('aria-expanded', String(open));
+            if (open) box.append(el('iframe', '', { src: `/stage/gallery/${encodeURIComponent(l.id)}`, title: `${l.name}, played by pretend viewers` }));
+            else box.textContent = '';
+        });
+        const use = el('button', 'se-btn is-primary', { type: 'button', text: hasGame ? 'Use instead' : 'Use it' });
+        use.addEventListener('click', async () => {
+            use.disabled = true;
+            try {
+                const r = await call('POST', `/gallery/${encodeURIComponent(l.id)}/use`);
+                closeSheet(); await load(); reloadPreview();
+                flash(`${l.name} is your game now${r.files ? `, with ${r.files} picture${r.files === 1 ? '' : 's'} and sound${r.files === 1 ? '' : 's'}` : ''}.`);
+            } catch (ex) { flash(ex.message); use.disabled = false; }
+        });
+        const acts = el('div', 'se-actions is-left');
+        acts.append(watch, use);
+        row.append(text, acts, box);
+        return row;
+    }
+
     /** A pack (one .zip: pack.json and the files it names): load one here, or download this stage as one. */
     function openPack() {
         closeSheet();
@@ -821,7 +888,7 @@
         const tabs = el('div', 'se-tabs', { role: 'tablist' });
         const panes = {};
         const pick = (name) => { for (const b of tabs.children) b.setAttribute('aria-selected', String(b.dataset.tab === name)); for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== name; };
-        for (const [k, w] of [['rules', 'Rules'], ['look', 'Look'], ['sound', 'Sound'], ['code', 'Code']]) {
+        for (const [k, w] of [['rules', 'Rules'], ['look', 'Look'], ['sound', 'Sound'], ['code', 'Code'], ...(e.id && state.gallery ? [['share', 'Share']] : [])]) {
             const b = el('button', 'se-tab', { type: 'button', role: 'tab', 'data-tab': k, text: w });
             b.addEventListener('click', () => pick(k));
             tabs.append(b);
@@ -950,6 +1017,34 @@
             } catch (ex) { hbody.append(el('p', 'se-error', { text: ex.message })); }
         });
         panes.code.append(replay, code, codeNote, codeActions, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        // Share: the saved game on OpenVibe.Design's gallery, as you; pretend viewers play it first.
+        if (panes.share) {
+            const listingUrl = (id) => `${state.gallery.listing_base}${encodeURIComponent(id)}`;
+            const sName = textInput(e.name || '', { maxlength: '80', 'aria-label': 'Its name on the gallery' });
+            const sLine = el('textarea', 'se-input', { rows: '3', maxlength: '500', 'aria-label': 'What it is' });
+            const sNote = el('p', 'se-sub', { role: 'status' });
+            const sBtn = el('button', 'se-btn is-primary', { type: 'button', text: 'Share it' });
+            const linkTo = (id) => { const a = el('a', '', { href: listingUrl(id), rel: 'noopener', target: '_blank', text: 'See it on the gallery' }); sNote.append(' ', a); };
+            if (e.gallery_listing_id) { sBtn.textContent = 'Shared'; sBtn.disabled = true; sNote.textContent = 'This version is on the gallery. Save new code to share a new version.'; linkTo(e.gallery_listing_id); }
+            sBtn.addEventListener('click', async () => {
+                sBtn.disabled = true;
+                sNote.textContent = 'Pretend viewers are playing it first…';
+                try {
+                    const r = await call('POST', '/share', { name: sName.value, description: sLine.value });
+                    sBtn.textContent = 'Shared';
+                    sNote.textContent = 'Shared, free, crediting you.';
+                    linkTo(r.listing.id);
+                    e.gallery_listing_id = r.listing.id;
+                } catch (ex) { sNote.textContent = ex.message; sBtn.disabled = false; }
+            });
+            const sActs = el('div', 'se-actions is-left');
+            sActs.append(sBtn);
+            panes.share.append(
+                el('p', 'se-sub', { text: 'Put this game on OpenVibe.Design\'s gallery, free, with its characters, pictures and sounds. Anyone can watch it played and use it on their stream; what they change and share back credits you. It shares the saved game: save your changes first.' }),
+                field('Name', sName), field('What it is', sLine, 'A line or two: what viewers do, what you do.'), sNote, sActs,
+                ...(e.remix_of ? [el('p', 'se-hint', { text: 'It came from the gallery: sharing it names the game it came from.' })] : []),
+            );
+        }
         bodyBox.append(tabs, ...Object.values(panes));
         pick(tab || 'rules');
         const actions = el('div', 'se-actions');

@@ -674,6 +674,33 @@ ${choose}
     return page(`${doc.name || 'A crowd mixer'}: use it on your robot`, body, { robots: 'noindex, nofollow' });
 }
 
+/**
+ * "Use on your robot" for a stage game on OpenVibe.Design's gallery: pretend viewers playing it, then one button per
+ * robot of yours (a stage plays one game: it replaces the one there, whose code stays in its Code history).
+ * robots: [{ id, name, game }] (game: the name of the game on its stage now, or null).
+ */
+function renderStageFromGallery({ listing, robots = [], listingUrl = null, error = null }) {
+    const doc = listing.document || {};
+    const name = listing.name || doc.name || 'A stage game';
+    const by = listing.author && listing.author.name ? ` by ${listing.author.name}` : '';
+    const id = encodeURIComponent(listing.id);
+    const choose = robots.length
+        ? `<ul class="sg-robots">${robots.map((x) => `<li><form method="post" action="/stage/from-design/${esc(id)}"><input type="hidden" name="robot" value="${esc(x.id)}">
+<button type="submit" class="${robots.length === 1 ? 'primary' : ''}">Put it on ${esc(x.name)}</button>${x.game ? `<span class="setting-note">Replaces ${esc(x.game)}; its code stays in the Code tab's history.</span>` : ''}</form></li>`).join('')}</ul>`
+        : '<p class="setting-note">You have no robot yet. A stream with a stage is a robot here: add one (a stream works without hardware), then come back.</p>';
+    const body = `${topbar('')}
+<main class="page">
+${kit.pageHead({ title: name, icon: 'spark', back: listingUrl ? { href: listingUrl, label: 'On the gallery' } : { href: '/robots', label: 'Robots' } })}
+<p>A stage game${esc(by)}.${listing.summary ? ` ${esc(listing.summary)}` : ''}</p>
+<div class="sg-play"><iframe src="/stage/gallery/${esc(id)}" title="${esc(name)}, played by pretend viewers"></iframe></div>
+${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
+${choose}
+<p class="setting-note">It goes on that robot's stage, over its stream, with its pictures and sounds. Change anything on the Stage page, and share your version back: it credits the original.</p>
+<details class="mixer-edit"><summary>The code</summary><pre class="mixer-code"><code>${esc(doc.source || '')}</code></pre></details>
+</main>`;
+    return page(`${name}: use it on your stream`, body, { robots: 'noindex, nofollow' });
+}
+
 /** The owner's embed switch: plain markup, works without JavaScript. On the panel it is a card; in the robots list, a compact row. */
 function embedForm(robot, { card = true } = {}) {
     const form = `<form class="embed-form${card ? '' : ' embed-inline'}" method="post" action="/robots/${esc(robot.id)}/embed" data-embed-form>
@@ -1612,4 +1639,4 @@ function renderControllersPage({ robot, parentOrigins = [] }) {
     return page(`Controllers: ${robot.name}`, body, { scripts: ['/panel/embed-frame.js', '/panel/controllers.js'], bodyClass: 'embed-page ctl-body-page', htmlClass: 'embed-page', robots: 'noindex, nofollow' });
 }
 
-module.exports = { isStage, renderControllersPage, renderMixerFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+module.exports = { isStage, renderControllersPage, renderMixerFromGallery, renderStageFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };

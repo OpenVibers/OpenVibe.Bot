@@ -21,6 +21,7 @@ const { KINDS } = require('./catalog');
 const { present, ELEMENT_ID, MAX_CODE } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
 const packs = require('./pack');
+const { useListing } = require('./gallery');
 const { fetchPublic } = require('../net/fetch-public');
 
 // What a tool call may carry as base64 (the /mcp body is 4 MB): bigger goes by link.
@@ -85,6 +86,7 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'angle, toward, steer, keep, bounce, wrap, hits, nearest, pick, chance, between, id, every, fx, drain, press, held, axis and board. '
     + 'A pack may carry the whole game: pack.json game: "game.js" and options. '
     + 'Read stage_template star-catch first: it is the kit\'s example (shrimp-quest, shrimp-race and pixel-board too). '
+    + 'Games people shared are on OpenVibe.Design\'s gallery: stage_gallery finds them, stage_gallery_use puts one on a robot. '
     + 'Try code with stage_game_check before saving it. Bot keeps the rules: who may play, the tap pace, the player cap, time-outs.';
 
 const TOOLS = [
@@ -117,6 +119,12 @@ const TOOLS = [
     tool('stage_tool', 'Use a game\'s owner tool', 'Do what the owner does from the overlay: drop food (args { x, y, count } or none for a random spot), clear_food, remove (args { player }), reset, or the game\'s own tool.', {
         robot: ROBOT, action: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$', description: 'The tool: food, clear_food, remove, reset, …' }, args: { type: 'object', description: 'The tool\'s arguments.' },
     }, { required: ['robot', 'action'], annotations: WRITE }),
+    tool('stage_gallery', 'Stage games on the gallery', 'Search the stage games people shared on OpenVibe.Design\'s gallery (free): each with its id, name, line, who made it, and its page. Anyone can watch one played by pretend viewers at https://openvibe.bot/stage/gallery/<id>; put one on a robot with stage_gallery_use.', {
+        q: { type: 'string', maxLength: 120, description: 'Words to look for; empty answers the newest.' },
+    }, { annotations: { ...READ, openWorldHint: true } }),
+    tool('stage_gallery_use', 'Use a game from the gallery', 'Put a stage game from the gallery on one of the person\'s robots: its code is checked again here, its pictures and sounds come with it, and it becomes the robot\'s game (the game there before keeps its code in the history). Sharing it later from the Stage page names the original.', {
+        robot: ROBOT, listing: { type: 'string', pattern: '^[A-Za-z0-9_-]{3,120}$', description: 'The listing id from stage_gallery.' },
+    }, { required: ['robot', 'listing'], annotations: { ...WRITE, openWorldHint: true } }),
 ];
 
 /** A tool's file: from its link (fetched from public addresses only) or its base64. → bytes */
@@ -135,7 +143,7 @@ async function fileOf(a, max, fetchUrl) {
     throw new BotError(422, 'bot.invalid_input', 'Send the file: url (a public HTTPS link) or data (base64).');
 }
 
-function createStageMcp({ domain, stageGames, fetchUrl = fetchPublic }) {
+function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fetchPublic }) {
     async function ownRobot(me, id) {
         const robot = await domain.robots.get(String(id || ''));
         if (!robot || robot.owner_subject !== me) throw new BotError(404, 'bot.robot_not_found', 'You have no robot with that id: robots lists yours.');
@@ -216,6 +224,21 @@ function createStageMcp({ domain, stageGames, fetchUrl = fetchPublic }) {
             const out = await packs.importPack({ store: domain.stage, stageGames, templates: TEMPLATES }, robot.id, me, bytes, { mode: a.mode === 'merge' ? 'merge' : 'replace' });
             const el = (await domain.stage.list(robot.id)).find((e) => e.kind === 'game');
             return { imported: out, game: el ? present(el) : null, ...(robot.embed_public ? {} : { note: 'The robot is not public: only its members see this until the owner shows it on their stream.' }) };
+        },
+        async stage_gallery(me, a) {
+            if (!stageGallery) throw new BotError(503, 'bot.unavailable', 'The gallery is not available here.');
+            const out = await stageGallery.search({ q: String(a.q || '') });
+            if (!out.ok) throw new BotError(502, 'bot.gallery_down', out.reason);
+            return { listings: out.listings.map((l) => ({ ...l, watch: `https://openvibe.bot/stage/gallery/${encodeURIComponent(l.id)}` })) };
+        },
+        async stage_gallery_use(me, a) {
+            ready();
+            if (!stageGallery) throw new BotError(503, 'bot.unavailable', 'The gallery is not available here.');
+            const robot = await ownRobot(me, a.robot);
+            const listing = await stageGallery.listing(a.listing);
+            if (!listing) throw new BotError(404, 'bot.listing_not_found', 'That game is not on the gallery: stage_gallery lists them.');
+            const got = await useListing({ store: domain.stage, stageGames, robot, subject: me, listing });
+            return { element: present(got.element, { code: false }), files: got.files, replaced: got.replaced, name: listing.name };
         },
         async stage_tool(me, a) {
             ready();

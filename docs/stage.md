@@ -28,7 +28,7 @@ viewer's browser draws it and sends their taps, drags and keys back.
    (JSON-RPC, `Authorization: Bearer <the person's OpenVibe token>`). On OpenVibe.Codes and OpenVibe.Actor the agent
    has them once the person gives **OpenVibe Bot** read and write on https://openvibe.network/apps. The tools:
    `stage`, `stage_template`, `stage_game_check`, `stage_element_save`, `stage_element_remove`, `stage_tool`,
-   `stage_asset_add`, `stage_pack_import`.
+   `stage_asset_add`, `stage_pack_import`, `stage_gallery`, `stage_gallery_use`.
 4. **The REST API** with the same token: see [API](#api).
 
 Always try a game before saving it: `stage_game_check`, `POST /api/v1/robots/<id>/stage/play { code }`, or the Code
@@ -457,6 +457,28 @@ can be shared, remixed and loaded on another robot.
 - `sounds`: one per event type (MP3, OGG or WAV, 512 KB each).
 - At most 64 files, 16 MB zipped, 24 MB unpacked; pictures 1 MB and 4096 px.
 
+## The gallery: share a game, use someone else's
+
+Stage games are shared on OpenVibe.Design's gallery (https://openvibe.design/gallery?kind=game), free.
+
+- **Share:** the game's **Share** tab on the Stage page, or `POST /api/v1/robots/<id>/stage/share { name, description }`
+  with the owner's own token.
+  - Pretend viewers play it first; a game that breaks is not shared.
+  - It goes with the owner's options, characters' looks and sounds. Its pictures and sounds are kept by sha256, so a
+    copy still gets them after the sharer deletes theirs.
+  - New code ends the share; share again to put the new version up.
+- **Watch:** anyone sees a listing played by pretend viewers at `https://openvibe.bot/stage/gallery/<listing id>`. The
+  listing's page on Design shows it, with the code as text.
+- **Use:** "Use on your robot" on the listing, **Add → From the gallery** on the Stage page,
+  `POST …/stage/gallery/<listing id>/use`, or `stage_gallery_use`.
+  - The code is checked again on Bot, and its files are copied over.
+  - It becomes the robot's game. The game there before keeps its code in the Code tab's history.
+- **Remix:** change the copy and share it. The listing names the game it came from.
+
+Agents: `stage_gallery { q }` finds games (each with its `watch` link); `stage_gallery_use { robot, listing }` puts one
+on a robot. A shared game is a listing of `bot.stage-game@1`:
+`{ name, description, source, props: { options, styles, sounds, settings }, assets: [{ id, ext, name }] }`.
+
 ## Other stage elements
 
 Beside the game, a stage holds `text`, `stat`, `meter`, `image`, `button`, `leaderboard`, `timer`, `goal`, `ticker`,
@@ -475,6 +497,9 @@ https://openvibe.bot/docs/stage.
 | `GET /api/v1/robots/<id>/stage` | the stage: elements (the game with its code), pictures, templates, `game_meta`, how the game runs |
 | `GET /api/v1/robots/<id>/stage/templates/<template>` | a template's code |
 | `POST /api/v1/robots/<id>/stage/check { code }` | load a game in the sandbox: one join, tap, tool and key |
+| `POST /api/v1/robots/<id>/stage/share { name, description }` | share the stage's game on the gallery (the owner's own token) |
+| `GET /api/v1/robots/<id>/stage/gallery?q=` | stage games on the gallery |
+| `POST /api/v1/robots/<id>/stage/gallery/<listing id>/use` | put one on this stage (it becomes the game) |
 | `POST /api/v1/robots/<id>/stage/play { code?, seconds? }` | pretend viewers play it (the code, or the stage's own game): `{ ok, error?, tally, frames, game }` |
 | `POST /api/v1/robots/<id>/stage/elements { kind: 'game', name, code, props: { options, styles, settings } }` | add the game |
 | `PATCH /api/v1/robots/<id>/stage/elements/<element id> { code, props }` | change it (new code starts a new world; `props` is replaced whole) |
@@ -486,7 +511,7 @@ https://openvibe.bot/docs/stage.
 
 The MCP tools do the same: `stage` (read), `stage_template`, `stage_game_check`, `stage_element_save` (add or change
 an element; code is tried first), `stage_element_remove`, `stage_tool` (an owner tool), `stage_asset_add`,
-`stage_pack_import`.
+`stage_pack_import`, `stage_gallery` (find shared games), `stage_gallery_use` (put one on a robot).
 
 ## Checklist for an agent
 

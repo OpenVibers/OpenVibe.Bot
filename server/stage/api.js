@@ -11,6 +11,10 @@
  *   POST   /robots/:id/stage/check              { code } → does this game load, take a join and a tap, and answer a view
  *   POST   /robots/:id/stage/play               { code?, seconds? } → the game (this code, or the stage's own) played by
  *                                               pretend viewers for a few seconds: its recording and what happened
+ *   POST   /robots/:id/stage/share              { name?, description? } → the stage's game on OpenVibe.Design's gallery,
+ *                                               as its owner (their own token); pretend viewers must play it first
+ *   GET    /robots/:id/stage/gallery?q=         stage games on the gallery
+ *   POST   /robots/:id/stage/gallery/:listing/use   put one on this stage (checked again; it replaces the game)
  *   POST   /robots/:id/stage/assets?name=       a picture's bytes (image/png, image/webp, image/gif; 1 MB, 4096 px)
  *   DELETE /robots/:id/stage/assets/:aid
  *   POST   /robots/:id/stage/actions            { action, args } an owner tool of the game: food, reset, remove …
@@ -25,6 +29,10 @@ const { present, sniffImage, sniffAudio } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
 const packs = require('./pack');
 const { fetchPublic } = require('../net/fetch-public');
+const { shareGame, useListing } = require('./gallery');
+
+/** The person's own Network token on this request (Bot's session cookie, or the Bearer they called with). */
+const personToken = (req) => (req.cookies && req.cookies.ov_token) || (/^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || '')) || [])[1] || null;
 
 const MAX_ASSET = 1024 * 1024;
 const MAX_SOUND = 512 * 1024;   // an event sound: short
@@ -36,7 +44,7 @@ const PACK_TYPES = ['application/zip', 'application/x-zip-compressed', 'applicat
  * Mounted twice: on /api/v1 (prefix /robots/:id/stage; a token, a service, an agent) and on Bot's own pages (prefix
  * /panel/:id/stage/api; the owner's session cookie, every change from this site only: guard). Same calls, same checks.
  */
-function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = '/robots/:id/stage', guard = [], fetchUrl = fetchPublic }) {
+function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery = null, prefix = '/robots/:id/stage', guard = [], fetchUrl = fetchPublic }) {
     const P = prefix;
     const m = [...(Array.isArray(manage) ? manage : [manage]), ...guard];
     const store = domain.stage;
@@ -66,6 +74,8 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         res.json({
             elements: list.map((e) => present(e, { code: true })),
             assets: await store.assets(robot.id),
+            // Where a shared game's listing lives (its id after this), for the Share tab's link.
+            ...(stageGallery ? { gallery: { listing_base: stageGallery.url({ id: '' }) } } : {}),
             catalog: Object.entries(KINDS).map(([kind, k]) => ({ kind, label: k.label, words: k.words, props: k.props })),
             templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
             game: stageGames.running(robot.id),
@@ -185,6 +195,33 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         const p = (el && el.props) || {};
         res.setHeader('Cache-Control', 'no-store');
         res.json(await stageGames.play(code, { seconds: body.seconds, options: p.options, styles: p.styles }));
+    }));
+    // The gallery (OpenVibe.Design's, server/stage/gallery.js): share this stage's game, find others, take one.
+    const galleryReady = () => { if (!stageGallery) fail(503, 'bot.unavailable', 'the gallery is not available here'); };
+    r.post(`${P}/share`, ...m, wrap(async (req, res) => {
+        ready(); galleryReady();
+        const robot = await owner(req, req.params.id);
+        const el = (await store.list(robot.id)).find((e) => e.kind === 'game') || null;
+        const code = el ? (el.code || templateCode(el.props && el.props.template)) : null;
+        const body = req.body || {};
+        const out = await shareGame({ gallery: stageGallery, store, stageGames, robot, el, code, token: personToken(req), name: body.name, description: body.description });
+        if (!out.ok) fail(out.status >= 400 && out.status < 600 ? out.status : 502, 'bot.share_refused', out.reason);
+        res.status(201).json({ listing: { id: out.listing.id, slug: out.listing.slug, url: stageGallery.url(out.listing) } });
+    }));
+    r.get(`${P}/gallery`, ...m, wrap(async (req, res) => {
+        ready(); galleryReady();
+        await owner(req, req.params.id);
+        const out = await stageGallery.search({ q: typeof req.query.q === 'string' ? req.query.q : '' });
+        if (!out.ok) fail(502, 'bot.gallery_down', out.reason);
+        res.json({ listings: out.listings });
+    }));
+    r.post(`${P}/gallery/:listing/use`, ...m, wrap(async (req, res) => {
+        ready(); galleryReady();
+        const robot = await owner(req, req.params.id);
+        const listing = await stageGallery.listing(req.params.listing);
+        if (!listing) fail(404, 'bot.listing_not_found', 'that game is not on the gallery (or OpenVibe.Design did not answer)');
+        const got = await useListing({ store, stageGames, robot, subject: me(req), listing });
+        res.status(201).json({ element: present(got.element, { code: true }), files: got.files, replaced: got.replaced });
     }));
     r.post(`${P}/assets`, ...m, express.raw({ type: ['image/png', 'image/webp', 'image/gif', ...SOUND_TYPES], limit: MAX_ASSET }), wrap(async (req, res) => {
         ready();

@@ -130,7 +130,7 @@ const AI_KIND = 'ai';
  */
 const WATCH_LINK_SERVICES = new Set(['svc:actor']);
 
-function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null }) {
+function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null, stageGallery = null }) {
     const r = express.Router();
     r.use(limits.reads('bot.read'));
     // Control first (bot.resource.control), then the index (bot.resource.read) for everything else under /resources.
@@ -418,7 +418,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         res.json({ replay, mixer: presentMixer(mixer) });
     }));
     // ── The stage (server/stage/api.js): elements, a game, pictures; the owner, their service or their agent ─────────
-    require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames });
+    require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery });
     r.post('/robots/:id/crowd-mixers/:mid/use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
         const m = await crowdManage.useMixer(robot, req.params.mid);

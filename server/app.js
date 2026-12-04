@@ -94,6 +94,8 @@ function createApp(opts = {}) {
     domain.stage = require('./stage/store').createStageStore({ db, now });
     const stageGames = opts.stageGames || require('./stage/games').createStageGames({ store: domain.stage, hub: hub.stageHub(), log, now });
     hub.bindStage(stageGames);
+    // Stage games on OpenVibe.Design's gallery (server/stage/gallery.js): shared as their owner, taken onto a robot.
+    const stageGallery = opts.stageGallery || require('./stage/gallery').createStageGallery({ config, fetchImpl, log });
     const submissions = createSubmissions({ db, config, now, log });
     // Devices that ask to be added (the installer with no code, /link): the approval makes the robot; once its device
     // has paired, what the owner asked for is turned on (server/claims.js).
@@ -237,13 +239,13 @@ function createApp(opts = {}) {
     app.use(/^\/api\/v1\/jobs$/, express.json({ limit: '1mb' }));
     // A clip of speech for a robot's speaker (POST /robots/:id/speech): the channel's chat TTS, base64.
     app.use(/^\/api\/v1\/robots\/[^/]+\/speech$/, express.json({ limit: '1100kb' }));
-    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames }));
+    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames, stageGallery }));
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
     // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the
     // person's own or a delegated one naming Bot; never a cookie, so no page's session can be ridden here.
     // …and the stage's tools on the same endpoint (server/stage/mcp.js): the person's agent puts things on their stream.
     const crowdMcp = require('./crowd/mcp').createCrowdMcp({ domain, crowdManage: require('./crowd/manage').createCrowdManage({ domain, hub }), verify: (t) => userAuth.verifyForMcp(t),
-        extra: require('./stage/mcp').createStageMcp({ domain, stageGames }) });
+        extra: require('./stage/mcp').createStageMcp({ domain, stageGames, stageGallery }) });
     // 4 MB: the stage's tools take a picture or a small pack as base64 (server/stage/mcp.js, MAX_INLINE 2 MB).
     app.post('/mcp', express.json({ limit: '4mb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); crowdMcp.handler(req, res).catch(next); });
     app.all('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json({ error: 'POST a JSON-RPC request.' }));
@@ -256,7 +258,7 @@ function createApp(opts = {}) {
     app.use(viewerMiddleware(userAuth));
     // Crowd mixers shared on OpenVibe.Design's gallery and copied from it (plan §H2 stage 3).
     const mixerGallery = opts.mixerGallery || require('./crowd/gallery').createMixerGallery({ config, fetchImpl, log });
-    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
+    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, stageGallery, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
     // The stage guide for agents (docs/stage.md, server/web/stage-guide.js): hand-written Markdown, ahead of the agent
     // layer's twins. /docs/stage.md, and /docs/stage for a request that asks for Markdown; the page names it in a Link.
     {

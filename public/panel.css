@@ -1714,3 +1714,15 @@ html[data-ov-motion="off"] .stage-pad-key { transition: none; }
 /* The Stage page's Try it: the recording above the code. */
 .se-replay { aspect-ratio: 16 / 9; max-width: 100%; margin-bottom: 10px; border-radius: 12px; overflow: hidden; background: #0a141c; }
 .se-replay iframe { display: block; width: 100%; height: 100%; border: 0; }
+/* The gallery (server/stage/gallery.js): a game listing's rows on the Stage page, and "Use on your robot". */
+.se-gallery { display: flex; flex-direction: column; gap: 10px; }
+.se-g-row { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; }
+.se-g-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.se-g-text strong { font-size: 16px; }
+.se-g-by, .se-g-line { font-size: 13px; opacity: 0.8; overflow-wrap: anywhere; }
+.se-g-row .se-replay { margin-bottom: 0; }
+.sg-play { aspect-ratio: 16 / 9; max-width: 720px; margin: 12px 0; border-radius: 12px; overflow: hidden; background: #0a141c; }
+.sg-play iframe { display: block; width: 100%; height: 100%; border: 0; }
+.sg-robots { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; padding: 0; list-style: none; }
+.sg-robots form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sg-robots button { min-height: 44px; }
