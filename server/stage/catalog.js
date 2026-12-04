@@ -24,7 +24,7 @@ const ASSET = /^[0-9a-f]{64}$/;
 const NAME = /^[A-Za-z0-9_-]{1,32}$/;
 
 const KINDS = Object.freeze({
-    game: { label: 'Game', words: 'A game played over the whole video: every viewer sees the same world, Bot runs it.', overlay: 'full', props: ['template', 'settings', 'styles'] },
+    game: { label: 'Game', words: 'A game played over the whole video: every viewer sees the same world, Bot runs it.', overlay: 'full', props: ['template', 'settings', 'styles', 'options', 'sounds'] },
     text: { label: 'Text', words: 'Words over the stream, with live values in {braces}: "{game.hud.shrimp} shrimp in the tank".', props: ['text', 'size', 'color', 'align', 'background'] },
     stat: { label: 'Stat', words: 'A label and one live value, big.', props: ['label', 'value', 'unit', 'color'] },
     meter: { label: 'Meter', words: 'A bar between two numbers, filled by a live value.', props: ['label', 'value', 'min', 'max', 'color'] },
@@ -149,7 +149,13 @@ function cleanKindProps(kind, p) {
         let options = p.options && typeof p.options === 'object' && !Array.isArray(p.options) ? p.options : {};
         if (JSON.stringify(options).length > 8192) throw bad('a game\'s options are at most 8 KB');
         options = JSON.parse(JSON.stringify(options));
-        return { template: p.template ? str(p.template, 'template', 40) : '', settings: cleanSettings(p.settings), styles, options };
+        // Its sounds: one of its events (meta.events: eat, food …) → an uploaded sound and how loud.
+        const sounds = {};
+        for (const [ev, v] of Object.entries(p.sounds && typeof p.sounds === 'object' && !Array.isArray(p.sounds) ? p.sounds : {}).slice(0, 16)) {
+            if (!NAME.test(ev) || !v || typeof v !== 'object' || !ASSET.test(String(v.asset || ''))) continue;
+            sounds[ev] = { asset: String(v.asset), ext: ['mp3', 'ogg', 'wav'].includes(v.ext) ? v.ext : 'mp3', volume: num(v.volume, 0, 1, 0.8) };
+        }
+        return { template: p.template ? str(p.template, 'template', 40) : '', settings: cleanSettings(p.settings), styles, options, ...(Object.keys(sounds).length ? { sounds } : {}) };
     }
     if (kind === 'text') {
         const text = str(p.text, 'text', 280, { required: true });

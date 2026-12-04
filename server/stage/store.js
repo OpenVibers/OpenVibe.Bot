@@ -148,7 +148,7 @@ function createStageStore({ db, now = () => Date.now() }) {
     return { versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
 }
 
-const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };
 function presentAsset(a) {
     return { id: a.id, name: a.name, mime: a.mime, width: a.width, height: a.height, size: a.size, url: `/stage-assets/${a.id}.${EXT[a.mime] || 'png'}`, ...(a.created_at ? { created_at: iso(new Date(a.created_at).getTime()) } : {}) };
 }
@@ -181,4 +181,13 @@ function sniffImage(buf) {
     return null;
 }
 
-module.exports = { createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_CODE, EXT };
+/** What a sound's bytes say it is: { mime } for MP3 (ID3 or a frame sync), OGG or WAV, else null. Never the name. */
+function sniffAudio(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 16) return null;
+    if (buf.toString('ascii', 0, 4) === 'OggS') return { mime: 'audio/ogg' };
+    if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WAVE') return { mime: 'audio/wav' };
+    if (buf.toString('ascii', 0, 3) === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0 && (buf[1] & 0x06) !== 0)) return { mime: 'audio/mpeg' };
+    return null;
+}
+
+module.exports = { sniffAudio, createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_CODE, EXT };

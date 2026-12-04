@@ -23,6 +23,7 @@ const META = {
   join: 'Pick your shrimp',
   tap: 'Tap to swim there',
   actions: 'Upgrades',
+  events: { eat: 'A shrimp eats a pellet', food: 'Food drops in', upgrade: 'A shrimp gets an upgrade' },
   you: { size: 'Size', pellets: 'Pellets', eaten: 'Eaten' },
   options: [
     { key: 'characters', type: 'list', styles: true, label: 'Shrimp to pick from', group: 'Shrimp', min_items: 1, max_items: 8,
