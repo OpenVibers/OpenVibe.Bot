@@ -660,7 +660,8 @@ ${code(STAGE_STYLE)}</section>
 <section class="card"><h2>Write a game</h2>
 <p>A game is JavaScript that sets <code>module.exports</code>. Bot runs it on its own worker in QuickJS: no network, no files, no clock but the <code>now</code> it is given, 16 MB of memory and 20 ms a turn. Its world stays inside the sandbox between turns; ten times a second (or <code>meta.tick_hz</code>, 2 to 20) Bot hands it the moves that came in, calls <code>tick</code>, and sends what <code>view</code> answers to every viewer. Every handler but <code>view</code> is optional. A handler that returns a string refuses the move in those words.</p>
 ${code(STAGE_GAME)}
-<p>Copy ${inLink('/docs/stage#star-catch', 'Star Catch')} or ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, its first tool, a key when it takes keys); code that fails is refused in words.</p></section>
+<p>Copy ${inLink('/docs/stage#star-catch', 'Star Catch')} or ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, its first tool, a key when it takes keys); code that fails is refused in words.</p>
+<p><strong>Try it</strong> in the game's Code tab goes further: three pretend viewers play your code for ten seconds (they join, tap, drag, hold the arrow keys, and your tools are used), and the recording plays above the code, drawn as your viewers would see it, with what happened in a line. Nothing reaches your stream until you save. Your agent gets the same answer from <code>stage_game_check</code>.</p></section>
 <section class="card" id="kit"><h2>The stage kit: make anything</h2>
 <p>Nothing on the stage belongs to one game: Shrimp Quest is made of the same parts as yours. A game declares, in its <code>meta</code>:</p>
 <ul>

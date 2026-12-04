@@ -14,7 +14,11 @@
  *   createStageGames({ store, hub, log, now, limits, WorkerImpl, templates }) → {
  *     attach(robotId), frameFor(robotId, viewer), input(viewer, msg), owner(viewer, msg), left(viewer),
  *     changed(robotId), running(robotId), close(),
+ *     play(code, { seconds, players, options, styles }),
  *   }
+ *   play: the game played by pretend viewers for a few seconds in the same sandbox, nobody watching: they join, tap,
+ *   steer, press keys, and the owner's tools are used (never one that asks first). Its views, recorded, are what the
+ *   Stage page's Try it and the gallery play back (public/stage-replay.js); its tally is what an agent reads.
  *   hub: { send(conn, type, fields), subscribers(robotId) → [conn], viewerOf(conn) → viewer }
  *   viewer: { conn, robotId, playerId, name, guest, role, signedIn }
  */
@@ -34,6 +38,16 @@ const SNAPSHOT_MS = 30000;
 const SAVES_EVERY_MS = 5000;
 const IDLE_DROP_MS = 60000;
 const MAX_CALLS = 200;
+const PLAY_MAX_STEPS = 240;
+const PLAY_NAMES = ['Ada', 'Bo', 'Cy', 'Dee'];
+const DIRS = ['up', 'down', 'left', 'right'];
+/** A small seeded generator (mulberry32): the same game and seed play the same way every time. */
+function seeded(seed) {
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** A view with its numbers cut to 4 places: a recording is a tenth of the size and draws the same. */
+const compact = (v) => JSON.parse(JSON.stringify(v, (k, x) => (typeof x === 'number' && !Number.isInteger(x) ? Math.round(x * 1e4) / 1e4 : x)));
 
 const TEMPLATES = Object.freeze({
     'shrimp-quest': { name: 'Shrimp Quest', file: path.join(__dirname, 'templates', 'shrimp-quest.js'), words: 'Viewers spawn a shrimp, tap where it swims, and grow by eating the food you drop.' },
@@ -481,6 +495,116 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     }
     const running = (robotId) => { const g = games.get(robotId); return g ? { element: g.element.id, running: !!g.timer && !g.error, error: g.error, last_error: g.lastError || null, players: g.players.size, meta: g.meta } : null; };
     /** Check a game's code without keeping it: it loads, starts, takes a join and a tap, and answers a view. */
+    // ── A game played by pretend viewers ─────────────────────────────────────────────────────────────────────────
+    // One at a time: the worker is the live stages' too, and a play is a burst of steps.
+    let playQueue = Promise.resolve();
+    function play(code, opts = {}) {
+        const run = playQueue.then(() => playOnce(code, opts));
+        playQueue = run.catch(() => {});
+        return run;
+    }
+    async function playOnce(code, { seconds = 10, players = 3, options = null, styles = null, seed = 7 } = {}) {
+        if (typeof code !== 'string' || !code.trim()) return { ok: false, error: 'a game needs code' };
+        const key = `play:${++seq}`;
+        const began = Date.now();
+        try {
+            const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
+            if (!r.ok) return { ok: false, error: r.error || 'it did not load' };
+            const meta = metaOf(r.meta || {}, 'A game');
+            const opts = resolveOptions(meta.options, options);
+            const fromOptions = stylesFromOptions(meta.options, opts);
+            const kinds = fromOptions && fromOptions.length ? fromOptions.map((s) => s.key) : meta.styles;
+            const hz = meta.tick_hz;
+            const dt = 1 / hz;
+            const steps = Math.min(PLAY_MAX_STEPS, Math.round(Math.min(20, Math.max(2, Number(seconds) || 8)) * hz));
+            const rnd = seeded(seed);
+            const between = (lo, hi) => lo + rnd() * (hi - lo);
+            const settings = cleanSettings({});
+            const taps = meta.input.tap !== false || meta.input.aim;
+            const dirs = DIRS.filter((k) => meta.input.keys.includes(k));
+            const buttons = ['a', 'b'].filter((k) => meta.input.keys.includes(k));
+            // Each pretend viewer joins a little after the last, as a different character; one in two steers by keys
+            // when the game takes both (all of them when it takes no taps).
+            const crowd = Array.from({ length: Math.min(4, Math.max(1, Number(players) || 3)) }, (_, i) => ({
+                p: { id: `usr_play${String(i + 1).padStart(4, '0')}`, name: PLAY_NAMES[i], role: 'viewer', guest: false },
+                style: kinds.length ? kinds[i % kinds.length] : '', joinAt: Math.round(i * hz * 0.6),
+                keys: dirs.length > 0 && (!taps || i % 2 === 1), next: 0, aim: null, held: null, button: null,
+            }));
+            // The owner's first tool once (Shrimp Race's start), then the ones placed by a tap (food, a star); never one
+            // that asks first (clear) nor a later button that would undo the first (stop).
+            const usable = meta.tools.filter((t) => !t.confirm);
+            const tools = usable.length ? [usable[0], ...usable.slice(1).filter((t) => t.tap), ...(usable[0].tap ? [usable[0]] : [])] : [];
+            const toolAt = !tools.length ? [] : (tools.length > 1 ? [0.3, 0.55, 0.8] : [0.3]).map((k) => Math.round(steps * k));
+            const frames = []; const errors = []; const events = {};
+            let refused = 0; let lastText = ''; let n = 0; let usedTools = 0;
+            const used = [];
+            for (let i = 0; i < steps; i++) {
+                const calls = [];
+                const call = (c) => calls.push({ ref: `${++n}`, ...c });
+                for (const s of crowd) {
+                    if (i < s.joinAt) continue;
+                    if (i === s.joinAt) { call({ fn: 'join', player: s.p, args: { style: s.style }, save: null }); s.next = i + Math.round(hz * between(0.2, 0.6)); continue; }
+                    if (s.button) { call({ fn: 'input', player: s.p, input: { type: 'key', key: s.button, down: false } }); s.button = null; }
+                    if (s.keys) {
+                        if (i >= s.next) {
+                            if (s.held) call({ fn: 'input', player: s.p, input: { type: 'key', key: s.held, down: false } });
+                            s.held = dirs[Math.floor(rnd() * dirs.length)];
+                            call({ fn: 'input', player: s.p, input: { type: 'key', key: s.held, down: true } });
+                            s.next = i + Math.round(hz * between(0.5, 1.4));
+                        }
+                        if (buttons.length && rnd() < 0.04) { s.button = buttons[Math.floor(rnd() * buttons.length)]; call({ fn: 'input', player: s.p, input: { type: 'key', key: s.button, down: true } }); }
+                        continue;
+                    }
+                    if (!taps) continue;
+                    if (s.aim && s.aim.left > 0 && i % Math.max(1, Math.round(hz * 0.3)) === 0) {
+                        s.aim.x = Math.min(0.95, Math.max(0.05, s.aim.x + s.aim.vx)); s.aim.y = Math.min(0.9, Math.max(0.1, s.aim.y + s.aim.vy)); s.aim.left -= 1;
+                        call({ fn: 'input', player: s.p, input: { type: 'aim', x: s.aim.x, y: s.aim.y } });
+                    }
+                    if (i >= s.next) {
+                        const x = between(0.1, 0.9); const y = between(0.2, 0.85);
+                        call({ fn: 'input', player: s.p, input: { type: 'tap', x, y } });
+                        if (meta.input.aim) s.aim = { x, y, vx: between(-0.06, 0.06), vy: between(-0.04, 0.04), left: 3 };
+                        s.next = i + Math.round(hz * between(0.8, 2));
+                    }
+                }
+                if (toolAt.includes(i)) {
+                    const t = usedTools === 0 ? tools[0] : tools[1 + ((usedTools - 1) % (tools.length - 1))]; usedTools += 1;
+                    used.push(t.name);
+                    call({ fn: 'owner', action: t.name, args: { ...t.args, ...(t.tap ? { x: between(0.2, 0.8), y: between(0.25, 0.75) } : {}) } });
+                }
+                const s = await ask({ type: 'step', key, input: { dt, now: 1000 + Math.round(i * dt * 1000), seed: seed + i, calls, settings, options: opts, saves: false, world: false }, limits }, REPLY_MS + limits.callMs);
+                if (s.error) { errors.push(s.error); break; }
+                for (const e of s.errors || []) if (errors.length < 5 && !errors.includes(e)) errors.push(e);
+                for (const rep of s.replies || []) if (rep.ok === false) refused += 1;
+                const { players: _p, ...view } = cleanView(s.view);
+                for (const e of view.events) events[e.type] = (events[e.type] || 0) + 1;
+                const text = JSON.stringify(view);
+                // An unchanged view is recorded as null: the player keeps the last one.
+                frames.push(text === lastText && !view.events.length ? null : compact(view));
+                lastText = text;
+                if (s.errors && s.errors.length) break;   // shown up to where it broke
+            }
+            const last = [...frames].reverse().find(Boolean) || null;
+            return {
+                ok: !errors.length, ...(errors.length ? { error: errors[0] } : {}),
+                meta: r.meta || {},
+                // What a viewer's stage frame says about the game, so the recording plays in the same renderer.
+                game: {
+                    element: 'play', name: meta.name, styles: fromOptions && fromOptions.length ? fromOptions : meta.styles.map((k) => ({ key: k, label: k })),
+                    join: meta.join, tap: meta.tap, tick_hz: hz, picker: meta.picker, art: meta.art, effects: meta.effects, input: meta.input,
+                    settings, can_play: false, playing: false, actions_label: meta.actions, you_labels: meta.you,
+                },
+                ...(styles && typeof styles === 'object' ? { styles } : {}),
+                hz, frames,
+                tally: {
+                    seconds: Math.round((frames.length / hz) * 10) / 10, players: crowd.filter((c) => c.joinAt < frames.length).length,
+                    sprites: last ? last.sprites.length : 0, shapes: last ? last.shapes.length : 0, hud: last ? last.hud : {},
+                    events, refused, tools: used, keys: crowd.some((c) => c.keys), errors, ms: Date.now() - began,
+                },
+            };
+        } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
+    }
+
     async function check(code) {
         if (typeof code !== 'string' || !code.trim()) return { ok: false, error: 'a game needs code' };
         const key = `check:${++seq}`;
@@ -502,7 +626,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls };
+    return { attach, frameFor, input, owner, left, changed, running, check, play, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls };
 }
 
 /** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */

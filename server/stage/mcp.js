@@ -90,7 +90,7 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
 const TOOLS = [
     tool('stage', 'A robot\'s stage', 'Everything on one robot\'s stage: its elements (id, kind, name, props, place, who sees it; a game with its code), the pictures uploaded for it, the kinds of element, the game templates, and how its game is running (players, the last error).', { robot: ROBOT }, { required: ['robot'] }),
     tool('stage_template', 'A game template', 'A template game\'s code, to read and copy: star-catch (the stage kit\'s example: drawn critters from parts, tap, drag or arrow keys, owner tools, effects, shapes), shrimp-quest (spawn a shrimp, tap to swim, owner food, growth and upgrades kept per account), shrimp-race (tap to race across, rounds, wins kept), pixel-board (paint a shared board of lights, a wait between dots).', { template: { type: 'string', pattern: '^[a-z0-9-]{1,40}$', description: `One of: ${Object.keys(TEMPLATES).join(', ')}.` } }, { required: ['template'] }),
-    tool('stage_game_check', 'Try a game', 'Run a game\'s code once in the sandbox, without saving it: it must load, take a join, a tap, its first owner tool (meta.tools) and a key when it takes keys, and answer a view. Answers ok, its meta and the view, or the error in words.', { robot: ROBOT, code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The game: JavaScript setting module.exports.' } }, { required: ['robot', 'code'] }),
+    tool('stage_game_check', 'Try a game', 'Run a game\'s code in the sandbox, without saving it: it must load, take a join, a tap, its first owner tool (meta.tools) and a key when it takes keys, and answer a view; then three pretend viewers play it for ten seconds (they join as different characters, tap, drag, hold arrow keys, press A and B, and the owner\'s tools are used). Answers ok, its meta, the view, and played: { seconds, players, sprites, shapes, hud (at the end), events (count by type), refused, tools, keys, errors }, or the error in words. Zero events or a hud that never moved means the game loads but does not play yet.', { robot: ROBOT, code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The game: JavaScript setting module.exports.' } }, { required: ['robot', 'code'] }),
     tool('stage_element_save', 'Save a stage element', 'Add an element to a robot\'s stage (no element), or change one (element). Every field is checked; a game\'s code is tried in the sandbox before it is saved, and new code starts a new world. Viewers see the change at once.', {
         robot: ROBOT, element: ELEMENT,
         kind: { type: 'string', pattern: `^(${Object.keys(KINDS).join('|')})$`, description: `A new element's kind: ${Object.keys(KINDS).join(', ')}.` },
@@ -165,7 +165,12 @@ function createStageMcp({ domain, stageGames, fetchUrl = fetchPublic }) {
         async stage_game_check(me, a) {
             ready();
             await ownRobot(me, a.robot);
-            return stageGames.check(String(a.code || ''));
+            const code = String(a.code || '');
+            const c = await stageGames.check(code);
+            if (!c.ok) return c;
+            // Then played by pretend viewers for ten seconds: what happened, so an agent knows the game plays, not only loads.
+            const p = await stageGames.play(code, { seconds: 10 });
+            return { ...c, ok: p.ok, ...(p.ok ? {} : { error: `It loads, but broke while played: ${p.error}` }), played: p.tally || null };
         },
         async stage_element_save(me, a) {
             ready();
