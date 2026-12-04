@@ -9,6 +9,8 @@
  *   PATCH  /robots/:id/stage/elements/:eid      change one (a game's new code is checked first, and starts a new world)
  *   DELETE /robots/:id/stage/elements/:eid
  *   POST   /robots/:id/stage/check              { code } → does this game load, take a join and a tap, and answer a view
+ *   POST   /robots/:id/stage/play               { code?, seconds? } → the game (this code, or the stage's own) played by
+ *                                               pretend viewers for a few seconds: its recording and what happened
  *   POST   /robots/:id/stage/assets?name=       a picture's bytes (image/png, image/webp, image/gif; 1 MB, 4096 px)
  *   DELETE /robots/:id/stage/assets/:aid
  *   POST   /robots/:id/stage/actions            { action, args } an owner tool of the game: food, reset, remove …
@@ -169,6 +171,20 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         ready();
         await owner(req, req.params.id);
         res.json(await stageGames.check(String((req.body && req.body.code) || '')));
+    }));
+    // The game played by pretend viewers (games.play): a draft's code from the body, else the stage's own game; the
+    // owner's options and looks either way. Nobody else sees it and nothing is saved.
+    r.post(`${P}/play`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const body = req.body || {};
+        const el = (await store.list(robot.id)).find((e) => e.kind === 'game') || null;
+        const own = el ? (el.code || templateCode(el.props && el.props.template)) : null;
+        const code = typeof body.code === 'string' && body.code.trim() ? body.code : own;
+        if (!code) fail(422, 'bot.invalid_element', 'there is no game to play: send its code');
+        const p = (el && el.props) || {};
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(await stageGames.play(code, { seconds: body.seconds, options: p.options, styles: p.styles }));
     }));
     r.post(`${P}/assets`, ...m, express.raw({ type: ['image/png', 'image/webp', 'image/gif', ...SOUND_TYPES], limit: MAX_ASSET }), wrap(async (req, res) => {
         ready();

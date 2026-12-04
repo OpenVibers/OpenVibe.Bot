@@ -31,8 +31,27 @@ viewer's browser draws it and sends their taps, drags and keys back.
    `stage_asset_add`, `stage_pack_import`.
 4. **The REST API** with the same token: see [API](#api).
 
-Always try a game before saving it: `stage_game_check`, `POST /api/v1/robots/<id>/stage/check { code }`, or the Code
+Always try a game before saving it: `stage_game_check`, `POST /api/v1/robots/<id>/stage/play { code }`, or the Code
 tab's **Try it**. A game that fails the try is refused with the error in words.
+
+### Pretend viewers play it first
+
+A try is more than a load. Three pretend viewers play the game for ten seconds in the same sandbox:
+- they join a little apart, each as a different character (`meta.styles`, or the list option with `styles: true`);
+- they tap every second or two, and drag after a tap when the game aims;
+- they hold arrow keys and press A and B when it takes keys (all of them when it takes no taps);
+- the owner's first tool is used once, then the tools placed by a tap (never one that asks first, like Clear).
+
+The answer says what happened (`played` from `stage_game_check`, `tally` from `/play`):
+`{ seconds, players, sprites, shapes, hud, events, refused, tools, keys, errors }`. Here `hud` is the hud at the end,
+and `events` is a count by type.
+- **Zero events, or a hud that never moved:** the game loads but does not play yet.
+- **Many `refused`:** the game said no to most moves (fine for a race before its start).
+- **An error:** says which handler broke (`input: …`, `tick: …`); the run stops there.
+
+The same seed plays the same way every time, so a fix shows up as a changed tally. On the Stage page, **Try it**
+plays the recording above the code, drawn exactly as viewers would see it. `/play` also answers the recording itself
+(`frames`, one view a tick; `null` when nothing changed) and the `game` part of a viewer's frame.
 
 ## Start from an example
 
@@ -455,7 +474,8 @@ https://openvibe.bot/docs/stage.
 |---|---|
 | `GET /api/v1/robots/<id>/stage` | the stage: elements (the game with its code), pictures, templates, `game_meta`, how the game runs |
 | `GET /api/v1/robots/<id>/stage/templates/<template>` | a template's code |
-| `POST /api/v1/robots/<id>/stage/check { code }` | try a game in the sandbox |
+| `POST /api/v1/robots/<id>/stage/check { code }` | load a game in the sandbox: one join, tap, tool and key |
+| `POST /api/v1/robots/<id>/stage/play { code?, seconds? }` | pretend viewers play it (the code, or the stage's own game): `{ ok, error?, tally, frames, game }` |
 | `POST /api/v1/robots/<id>/stage/elements { kind: 'game', name, code, props: { options, styles, settings } }` | add the game |
 | `PATCH /api/v1/robots/<id>/stage/elements/<element id> { code, props }` | change it (new code starts a new world; `props` is replaced whole) |
 | `POST /api/v1/robots/<id>/stage/assets?name=…` (the bytes) or `…/assets/from-url { url, name }` | a picture or a sound |
@@ -475,4 +495,5 @@ an element; code is tried first), `stage_element_remove`, `stage_tool` (an owner
 3. Keep the world plain data; move things a little each `tick` with `dt`; answer everything from `view`.
 4. Give every moving thing a stable `id`; set `pace` and `flip` (`kit.steer` does both).
 5. Handle `remove` and `reset` in `owner`; refuse with a string, never throw on a viewer's mistake.
-6. Try it (`stage_game_check`), fix what it says, then save it or zip it as a pack.
+6. Try it (`stage_game_check`), fix what it says (an error, or `played.events` empty), then save it or zip it as a
+   pack.

@@ -32,6 +32,27 @@
         try { state = await call('GET'); render(); } catch (e) { $('[data-se-list]').textContent = e.message; }
     }
     const reloadPreview = () => { const f = $('.se-screen iframe'); if (f) f.src = f.src; };
+    /** What pretend viewers did with a game (games.play's tally), in a sentence or two. */
+    function playedText(r) {
+        const t = r.tally || {};
+        const name = (r.game && r.game.name) || 'The game';
+        if (!r.ok) return t.seconds ? `It broke after ${t.seconds} s: ${r.error}. The recording stops there.` : `Not yet: ${r.error}`;
+        const ev = Object.entries(t.events || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`);
+        const tools = [...new Set(t.tools || [])];
+        return `${name} played for ${t.seconds} s with ${t.players} pretend viewer${t.players === 1 ? '' : 's'}${t.keys ? ' (some on the arrow keys)' : ''}: `
+            + `${ev.length ? ev.join(', ') : 'no events yet'}${tools.length ? `; your ${tools.join(' and ')} tool${tools.length === 1 ? '' : 's'} used` : ''}. Nothing broke. Save to put it on your stream.`;
+    }
+    /** The recording, in the stage's own renderer (/stage/replay), above the code. */
+    function showReplay(box, r) {
+        box.hidden = false;
+        // On a phone the code is long and Try it sits under it: bring the recording into view.
+        box.scrollIntoView({ block: 'nearest', behavior: document.documentElement.getAttribute('data-ov-motion') === 'off' ? 'auto' : 'smooth' });
+        let f = box.querySelector('iframe');
+        const send = () => f.contentWindow.postMessage({ type: 'ov-stage-replay', play: r }, location.origin);
+        if (f && f.dataset.ready) { send(); return; }
+        if (!f) { f = el('iframe', '', { title: 'Your game, played by pretend viewers', src: '/stage/replay' }); box.append(f); }
+        f.addEventListener('load', () => { f.dataset.ready = '1'; send(); }, { once: true });
+    }
 
     // ── The list ─────────────────────────────────────────────────────────────────────────────────────────────────
     const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', rule: 'Rule', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll' };
@@ -885,9 +906,18 @@
             call('GET', `/templates/${encodeURIComponent(p.template || 'shrimp-quest')}`).then((t) => { if (!code.value) { code.value = t.code; base = t.code; } }).catch(() => {});
         }
         const tryIt = el('button', 'se-btn', { type: 'button', text: 'Try it' });
+        // Try it: pretend viewers play the code in the sandbox for ten seconds; the recording plays here, and nothing
+        // reaches the stream until Save.
+        const replay = el('div', 'se-replay');
+        replay.hidden = true;
         tryIt.addEventListener('click', async () => {
-            codeNote.textContent = 'Trying it in the sandbox…';
-            try { const r = await call('POST', '/check', { code: code.value }); codeNote.textContent = r.ok ? `It works: ${r.meta && r.meta.name ? r.meta.name : 'the game'} loaded, took a join, a tap${r.tried && r.tried.tool ? ` and its ${r.tried.tool} tool` : ''}${r.tried && r.tried.key ? ' and a key' : ''}, and drew ${r.view.sprites.length} sprite(s) and ${(r.view.shapes || []).length} shape(s).` : `Not yet: ${r.error}`; } catch (ex) { codeNote.textContent = ex.message; }
+            codeNote.textContent = 'Pretend viewers are playing it in the sandbox…';
+            tryIt.disabled = true;
+            try {
+                const r = await call('POST', '/play', { code: code.value });
+                codeNote.textContent = playedText(r);
+                if (r.frames && r.frames.length) showReplay(replay, r);
+            } catch (ex) { codeNote.textContent = ex.message; } finally { tryIt.disabled = false; }
         });
         const back = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to the template' });
         back.addEventListener('click', async () => { try { await call('PATCH', `/elements/${e.id}`, { code: null }); closeSheet(); await load(); reloadPreview(); flash('Back to the template.'); } catch (ex) { flash(ex.message); } });
@@ -919,7 +949,7 @@
                 }
             } catch (ex) { hbody.append(el('p', 'se-error', { text: ex.message })); }
         });
-        panes.code.append(code, codeNote, codeActions, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        panes.code.append(replay, code, codeNote, codeActions, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
         bodyBox.append(tabs, ...Object.values(panes));
         pick(tab || 'rules');
         const actions = el('div', 'se-actions');

@@ -253,6 +253,13 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/stage-art.js', asset('stage-art.js', 'application/javascript'));   // the art kit: drawn bodies, parts, shapes
     r.get('/panel/stage-editor.js', asset('stage-editor.js', 'application/javascript'));   // the Stage page (server/stage/page.js)
     r.get('/panel/stage-sprites.js', asset('stage-sprites.js', 'application/javascript'));   // its sheets from a video or GIF
+    r.get('/panel/stage-replay.js', asset('stage-replay.js', 'application/javascript'));   // a recorded game, played back
+    // A game played by pretend viewers, played back in the stage's renderer (the Stage page's Try it hands it the
+    // recording). A shell: it shows nothing until it is given one, and holds no robot's data.
+    r.get('/stage/replay', (req, res) => {
+        res.setHeader('Content-Security-Policy', PANEL_CSP);
+        res.type('html').send(require('../stage/page').renderReplay());
+    });
     // A stage's uploaded pictures, by their sha256: the same bytes forever, so a year of cache; only what the bytes said
     // they were when they were checked (PNG, WebP, GIF), and nothing in them can run.
     r.get('/stage-assets/:id([0-9a-f]{64}).:ext(png|webp|gif|mp3|ogg|wav)', async (req, res, next) => {
