@@ -498,6 +498,18 @@ module.exports = {
     saves(world) { const out = {}; for (const [id, p] of Object.entries(world.players)) out[id] = { score: p.score }; return out; },
 };`;
 
+const STAGE_RULE = `{ "kind": "rule", "name": "Feeding time", "props": {
+  "trigger": { "type": "every", "minutes": 30 },
+  // or { "type": "daily", "at": "20:30", "tz": "America/Los_Angeles" }
+  // or { "type": "when", "value": "poll.stg_….total", "op": ">=", "than": 50, "cooldown_s": 300 }
+  "actions": [
+    { "do": "poll", "element": "stg_…", "op": "close" },
+    { "do": "tool", "name": "food", "args": { "count": 8 } },
+    { "do": "show", "element": "stg_…" }
+  ]
+} }
+# Run it now: POST /api/v1/robots/rob_…/stage/elements/stg_…/run`;
+
 const STAGE_STYLE = `style: {
     font: 'rounded',            // system, rounded, serif, mono, display
     size: 1.3, weight: 800,     // 0.5 to 4 times its own size; 400, 600 or 800
@@ -564,6 +576,7 @@ function renderStagePage({ config }) {
         ['goal', 'Progress toward a number: a bar, the count and the target.', '{ label, value, target, unit, color }'],
         ['ticker', 'Words that scroll across, with live values in braces.', '{ text, speed }'],
         ['shape', 'A box, a band or a fade of colour, to lay the rest out on.', '{ fill, fill_to, opacity }'],
+        ['rule', 'Something the stage does by itself (never drawn): every few minutes, each day at a time, or when a value crosses a line.', '{ trigger, actions, note }'],
         ['poll', 'A question viewers vote on over the stream, counted live (or kept back until you close it); you close, open and reset it on the stream.', '{ question, choices, who: everyone | signed_in, results: live | after }'],
     ].map(([k, w, p]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(w)}</td><td><code>${esc(p)}</code></td></tr>`).join('');
     const content = `
@@ -580,6 +593,9 @@ ${code(STAGE_STYLE)}</section>
 <p>A game is JavaScript that sets <code>module.exports</code>. Bot runs it on its own worker in QuickJS: no network, no files, no clock but the <code>now</code> it is given, 16 MB of memory and 20 ms a turn. Its world stays inside the sandbox between turns; ten times a second (or <code>meta.tick_hz</code>, 2 to 20) Bot hands it the moves that came in, calls <code>tick</code>, and sends what <code>view</code> answers to every viewer. Every handler but <code>view</code> is optional. A handler that returns a string refuses the move in those words.</p>
 ${code(STAGE_GAME)}
 <p>Copy ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, the owner's food); code that fails is refused in words.</p></section>
+<section class="card"><h2>Rules: what the stage does by itself</h2>
+<p>A rule says when and what. <strong>When</strong>: every N minutes (1 to 1440), each day at a time in your zone, or the moment a live value crosses a line (any binding, the same comparisons as show-when, at most once in its cooldown). <strong>What</strong>, up to four in order, as you: one of the game's owner tools, a poll closed, opened or reset, or another element shown or hidden. Rules run while your stage is open (someone watching it, when the game runs too); each one's last runs are kept, with what every action answered, and the Stage page has <em>Run it now</em>. Nothing in a rule is code, and viewers never see one.</p>
+${code(STAGE_RULE)}</section>
 <section class="card"><h2>Options: what the owner changes without code</h2>
 <p>A game says what can be changed in <code>meta.options</code>; the Stage page draws a form from it (grouped, with defaults, units and help), and the game reads the owner's values in <code>ctx.options</code> on every call. A change reaches the running game at once: the world goes on. Bot holds every value to its field (a number to its min and max, a choice to its choices), whatever was saved.</p>
 ${code(STAGE_OPTIONS)}

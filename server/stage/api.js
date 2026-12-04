@@ -63,6 +63,8 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
             templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
             game: stageGames.running(robot.id),
             game_meta: await gameMeta(list),
+            // Each rule's last runs (when, why, what each action answered), for the Stage page and agents.
+            rules: Object.fromEntries(await Promise.all(list.filter((e) => e.kind === 'rule').map(async (e) => [e.id, await stageGames.ruleHistory(e.id)]))),
         });
     }));
     r.get(`${P}/templates/:tid`, wrap(async (req, res) => {
@@ -90,6 +92,15 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         const updated = await store.update(robot.id, had.id, req.body || {});
         await stageGames.changed(robot.id);
         res.json({ element: present(updated, { code: true }) });
+    }));
+    // A rule's "Run it now" (the Stage page, an agent): its actions at once, as on its time → each one's answer.
+    r.post(`${P}/elements/:eid/run`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const el = await store.get(robot.id, req.params.eid);
+        if (!el || el.kind !== 'rule') fail(404, 'bot.not_found', 'no such rule on this stage');
+        const results = await stageGames.runRule(robot.id, el, 'now');
+        res.json({ element: el.id, results, ...(await stageGames.ruleHistory(el.id)) });
     }));
     r.delete(`${P}/elements/:eid`, ...m, wrap(async (req, res) => {
         ready();

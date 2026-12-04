@@ -849,7 +849,7 @@
         if (!elsBox) return;
         elsBox.textContent = '';
         for (const e of (frame && frame.elements) || []) {
-            if (e.kind === 'game') continue;
+            if (e.kind === 'game' || e.kind === 'rule') continue;   // a rule is never drawn
             if (overlayMode && e.place && e.place.on_stream === false) continue;
             const p = e.props || {};
             const node = el('div', `stage-el stage-${e.kind}`);

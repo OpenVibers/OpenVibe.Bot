@@ -34,7 +34,7 @@
     const reloadPreview = () => { const f = $('.se-screen iframe'); if (f) f.src = f.src; };
 
     // ── The list ─────────────────────────────────────────────────────────────────────────────────────────────────
-    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll' };
+    const KIND_WORDS = { game: 'Game', text: 'Text', stat: 'Stat', meter: 'Meter', image: 'Image', button: 'Button', leaderboard: 'Leaderboard', rule: 'Rule', timer: 'Timer', goal: 'Goal', ticker: 'Ticker', shape: 'Shape', poll: 'Poll' };
     const TIMER_WORDS = { countdown: 'Countdown', stopwatch: 'Stopwatch', clock: 'Clock' };
     function summary(e) {
         const p = e.props || {};
@@ -53,6 +53,7 @@
         if (e.kind === 'ticker') return p.text;
         if (e.kind === 'shape') return p.fill_to ? `${p.fill} to ${p.fill_to}` : p.fill;
         if (e.kind === 'poll') return `${p.question} · ${(p.choices || []).length} answers`;
+        if (e.kind === 'rule') return ruleWords(p);
         return '';
     }
     function render() {
@@ -107,9 +108,10 @@
         goal: { name: 'Goal', props: { label: 'Shrimp in the tank', value: 'game.hud.shrimp', target: 20, unit: '' }, place: { overlay: { x: 0.35, y: 0.04, w: 0.3, h: 0.12 } } },
         ticker: { name: 'Ticker', props: { text: '{game.hud.shrimp} shrimp in the tank · tap the water to swim · {game.hud.food} pellets left', speed: 1 }, place: { overlay: { x: 0, y: 0.9, w: 1, h: 0.08 } } },
         shape: { name: 'Band', props: { fill: '#000000', fill_to: '', opacity: 0.4 }, place: { overlay: { x: 0, y: 0.86, w: 1, h: 0.14, z: 0 } } },
+        rule: { name: 'Feeding time', props: { trigger: { type: 'every', minutes: 30 }, actions: [{ do: 'tool', name: 'food', args: {} }], note: '' }, place: {} },
         poll: { name: 'Poll', props: { question: 'What should the shrimp eat next?', choices: ['Pellets', 'Algae wafer', 'Blanched spinach'], who: 'everyone', results: 'live' }, place: { overlay: { x: 0.62, y: 0.3, w: 0.35, h: 0.42 } } },
     };
-    const ADD_ORDER = ['text', 'stat', 'meter', 'goal', 'timer', 'poll', 'leaderboard', 'ticker', 'image', 'shape', 'button'];
+    const ADD_ORDER = ['text', 'stat', 'meter', 'goal', 'timer', 'poll', 'leaderboard', 'ticker', 'image', 'shape', 'button', 'rule'];
     function renderAdd() {
         const box = $('[data-se-add]');
         box.textContent = '';
@@ -269,8 +271,11 @@
             bodyBox.append(field('From chat', word, 'Typed in your channel\'s chat, it presses this button: an owner tool for you and your Mods, a move for anyone.'));
         }
         kindForm(e.kind, p, bodyBox);
-        bodyBox.append(field('Who sees it', chips([['everyone', 'Everyone'], ['signed_in', 'Signed in'], ['owner', 'You and your Mods']], draft.visible, (v) => { draft.visible = v; }, 'Who sees it')));
-        bodyBox.append(placeBox(e, draft), phoneBox(e, draft), whenBox(draft), styleBox(e.kind, p));
+        if (e.kind === 'rule') ruleForm(e, p, bodyBox, isNew);
+        else {
+            bodyBox.append(field('Who sees it', chips([['everyone', 'Everyone'], ['signed_in', 'Signed in'], ['owner', 'You and your Mods']], draft.visible, (v) => { draft.visible = v; }, 'Who sees it')));
+            bodyBox.append(placeBox(e, draft), phoneBox(e, draft), whenBox(draft), styleBox(e.kind, p));
+        }
         const actions = el('div', 'se-actions');
         const go = el('button', 'se-btn is-primary', { type: 'button', text: isNew ? 'Add to the stage' : 'Save' });
         go.addEventListener('click', async () => {
@@ -409,6 +414,128 @@
             bodyBox.append(cv);
             bodyBox.append(el('small', 'se-hint', { text: 'You close, open and reset it from the poll itself, on your stream.' }));
         }
+    }
+
+    // ── A rule: when, what, its note; Run it now and its last runs ─────────────────────────────────────────────────
+    const TOOL_WORDS = { food: 'Drop food', clear_food: 'Clear the food', reset: 'Reset the game', shuffle: 'Shuffle' };
+    const nameOf = (id) => { const x = state.elements.find((e) => e.id === id); return x ? x.name : 'a removed element'; };
+    function ruleWords(p) {
+        const t = p.trigger || {};
+        const when = t.type === 'daily' ? `Each day at ${t.at}` : t.type === 'when' ? `When ${t.value} ${t.op} ${t.than ?? ''}`.trim() : `Every ${t.minutes} min`;
+        const what = (p.actions || []).map((a) => (a.do === 'tool' ? (TOOL_WORDS[a.name] || a.name) : a.do === 'poll' ? `${a.op} ${nameOf(a.element)}` : `${a.do} ${nameOf(a.element)}`)).join(', ');
+        return `${when}: ${what}`;
+    }
+    function ruleForm(e, p, bodyBox, isNew) {
+        p.trigger = p.trigger || { type: 'every', minutes: 30 };
+        p.actions = Array.isArray(p.actions) && p.actions.length ? p.actions : [{ do: 'tool', name: 'food', args: {} }];
+        // When.
+        const whenBox = el('div', 'se-timer-parts');
+        const paintWhen = () => {
+            whenBox.textContent = '';
+            const t = p.trigger;
+            if (t.type === 'every') {
+                t.minutes = t.minutes || 30;
+                const n = numInput(t.minutes, 1, 1440, 1); n.addEventListener('input', () => { t.minutes = Math.round(Number(n.value)) || 1; });
+                const unit = el('span', 'se-unit'); unit.append(n, el('small', '', { text: 'min' }));
+                const f = field('Every', unit);
+                f.append(chips([[5, '5 min'], [15, '15'], [30, '30'], [60, '1 hour'], [180, '3 hours']], t.minutes, (v) => { t.minutes = v; n.value = String(v); }, 'Every'));
+                whenBox.append(f);
+            } else if (t.type === 'daily') {
+                t.at = t.at || '20:00';
+                t.tz = t.tz || (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+                const at = el('input', 'se-input', { type: 'time', 'aria-label': 'At' }); at.value = t.at;
+                at.addEventListener('input', () => { if (/^\d\d:\d\d$/.test(at.value)) t.at = at.value; });
+                whenBox.append(field('At', at, `Your time (${t.tz}). It runs once a day, when the stage is open then.`));
+            } else {
+                t.op = t.op || '>='; t.cooldown_s = t.cooldown_s || 60;
+                whenBox.append(bindingField('Watch', t.value || '', (v) => { t.value = v; }));
+                const than = textInput(t.than ?? '', { maxlength: '40', 'aria-label': 'Than' });
+                than.addEventListener('input', () => { const n = Number(than.value); t.than = than.value.trim() !== '' && Number.isFinite(n) ? n : than.value; });
+                const thanField = field('Than', than);
+                const sync = () => { thanField.hidden = t.op === 'set' || t.op === 'empty'; };
+                whenBox.append(field('Becomes', chips([['>', 'more than'], ['>=', 'at least'], ['<', 'less than'], ['=', 'exactly'], ['set', 'there'], ['empty', 'empty or 0']], t.op, (v) => { t.op = v; sync(); }, 'Becomes')), thanField);
+                whenBox.append(field('At most once in', chips([[30, '30 s'], [60, '1 min'], [300, '5 min'], [900, '15 min'], [3600, '1 hour']], t.cooldown_s, (v) => { t.cooldown_s = v; }, 'At most once in')));
+                sync();
+            }
+        };
+        bodyBox.append(field('When', chips([['every', 'Every few minutes'], ['daily', 'Each day at'], ['when', 'When a value crosses']], p.trigger.type || 'every', (v) => {
+            p.trigger = v === 'every' ? { type: 'every', minutes: 30 } : v === 'daily' ? { type: 'daily', at: '20:00' } : { type: 'when', value: 'game.players', op: '>=', than: 5, cooldown_s: 300 };
+            paintWhen();
+        }, 'When')), whenBox);
+        paintWhen();
+        // What (up to four).
+        const list = el('div', 'se-rule-actions');
+        const others = state.elements.filter((x) => x.kind !== 'game' && x.kind !== 'rule' && x.id !== e.id);
+        const polls = state.elements.filter((x) => x.kind === 'poll');
+        const paintActions = () => {
+            list.textContent = '';
+            p.actions.forEach((a, i) => {
+                const row = el('div', 'se-rule-action');
+                row.append(chips([['tool', 'A game tool'], ['poll', 'A poll'], ['show', 'Show'], ['hide', 'Hide']], a.do, (v) => {
+                    p.actions[i] = v === 'tool' ? { do: 'tool', name: 'food', args: {} } : v === 'poll' ? { do: 'poll', element: (polls[0] || {}).id || '', op: 'close' } : { do: v, element: (others[0] || {}).id || '' };
+                    paintActions();
+                }, `Action ${i + 1}`));
+                if (a.do === 'tool') {
+                    const name = textInput(a.name, { maxlength: '32', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Tool' });
+                    name.addEventListener('input', () => { a.name = name.value.trim(); });
+                    const f = field('Tool', name, 'The game\'s own name for it.');
+                    const quick = el('div', 'se-chips');
+                    for (const [n, w] of Object.entries(TOOL_WORDS)) { const c = el('button', 'se-chip is-small', { type: 'button', text: w }); c.addEventListener('click', () => { a.name = n; name.value = n; }); quick.append(c); }
+                    f.append(quick); row.append(f);
+                    if (a.name === 'food') {
+                        const count = numInput((a.args && a.args.count) || 6, 1, 50, 1);
+                        count.addEventListener('input', () => { a.args = { ...(a.args || {}), count: Math.round(Number(count.value)) || 6 }; });
+                        row.append(field('Pellets', count));
+                    }
+                } else if (a.do === 'poll') {
+                    if (!polls.length) row.append(el('p', 'se-hint', { text: 'Add a poll first.' }));
+                    else {
+                        row.append(field('Which poll', chips(polls.map((x) => [x.id, x.name]), a.element, (v) => { a.element = v; }, 'Which poll')));
+                        row.append(field('Does', chips([['close', 'Close it'], ['open', 'Open it'], ['reset', 'Reset its votes']], a.op, (v) => { a.op = v; }, 'Does')));
+                    }
+                } else if (!others.length) row.append(el('p', 'se-hint', { text: 'Add something to show or hide first.' }));
+                else row.append(field(a.do === 'show' ? 'Show' : 'Hide', chips(others.map((x) => [x.id, x.name]), a.element, (v) => { a.element = v; }, a.do)));
+                if (p.actions.length > 1) {
+                    const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove this' });
+                    rm.addEventListener('click', () => { p.actions.splice(i, 1); paintActions(); });
+                    row.append(rm);
+                }
+                list.append(row);
+            });
+            if (p.actions.length < 4) {
+                const add = el('button', 'se-btn', { type: 'button', text: 'And then…' });
+                add.addEventListener('click', () => { p.actions.push({ do: 'tool', name: 'food', args: {} }); paintActions(); });
+                list.append(add);
+            }
+        };
+        paintActions();
+        bodyBox.append(field('Does', list, 'In order, as you. Rules run while your stage is open (someone watching it).'));
+        const note = textInput(p.note, { maxlength: '120', placeholder: 'Why: so the tank never goes hungry' });
+        note.addEventListener('input', () => { p.note = note.value; });
+        bodyBox.append(field('Note', note));
+        if (isNew) return;
+        // Run it now, and what it did lately.
+        const runs = el('div', 'se-rule-runs');
+        const paintRuns = (h) => {
+            runs.textContent = '';
+            const items = (h && h.history) || [];
+            if (!items.length) { runs.append(el('p', 'se-hint', { text: 'It has not run yet.' })); return; }
+            const ol = el('ol', 'se-rule-log');
+            for (const r of items.slice(0, 5)) {
+                const bad = (r.results || []).filter((x) => !x.ok);
+                ol.append(el('li', bad.length ? 'is-bad' : '', { text: `${new Date(r.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })} · ${r.why === 'now' ? 'run by you' : 'on its own'}${bad.length ? ` · ${bad.map((x) => x.error || 'refused').join('; ')}` : ' · done'}` }));
+            }
+            runs.append(ol);
+        };
+        paintRuns(state.rules && state.rules[e.id]);
+        const go = el('button', 'se-btn', { type: 'button', text: 'Run it now' });
+        go.addEventListener('click', async () => {
+            go.disabled = true;
+            try { const r = await call('POST', `/elements/${e.id}/run`); paintRuns(r); flash(r.results.every((x) => x.ok) ? 'It ran.' : 'It ran; something was refused.'); } catch (err) { flash(err.message); }
+            go.disabled = false;
+        });
+        const f = field('Lately', runs); f.append(go);
+        bodyBox.append(f);
     }
 
     /** Style: any element's look over its kind's own (catalog cleanStyle). Folded away until wanted. */
