@@ -25,12 +25,13 @@ ${isPublic ? '' : `<form class="se-warn" method="post" action="/robots/${id}/on-
 <section class="se-block" aria-labelledby="se-pics"><h2 id="se-pics">Pictures and sounds</h2><p class="se-sub">Sprite sheets and images (PNG, WebP or GIF, up to 1 MB) and short sounds for the game's moments (MP3, OGG or WAV, up to 512 KB).</p><div class="se-pictures" data-se-pictures></div></section>
 <section class="se-block se-ai" aria-labelledby="se-ai"><h2 id="se-ai">Make it with AI</h2>
 <p>Your agent has the stage as tools: ask it "put a high-score board top right" or "make a game where viewers race crabs". <a href="/docs/stage">How games work</a></p>
+<p class="se-sub">Any AI can make a whole game, art and all: give it <a href="/docs/stage.md">openvibe.bot/docs/stage.md</a> and your idea, then load what it makes here (Add, A pack) or paste its code in the game's Code tab.</p>
 <p><a class="se-btn" data-se-codes href="https://openvibe.codes/" rel="noopener">Make a game with Codes</a></p></section>
 <div class="se-sheet-host" data-se-sheet></div>
 </main>`;
     // stage-view.js first: the Look tab draws each style as the game does.
     // stage-sprites.js: a sheet from a video or GIF, made in the owner's browser (the Look tab's "From a video or GIF").
-    return page(`Stage · ${robot.name}`, body, { scripts: ['/panel/stage-view.js', '/panel/stage-sprites.js', '/panel/stage-editor.js'], bodyClass: 'stage-editor-body', robots: 'noindex' });
+    return page(`Stage · ${robot.name}`, body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-sprites.js', '/panel/stage-editor.js'], bodyClass: 'stage-editor-body', robots: 'noindex' });
 }
 
 module.exports = { renderStageEditor };

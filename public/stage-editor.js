@@ -125,10 +125,10 @@
         if (!hasGame) section('A game');
         if (!hasGame) {
             for (const t of state.templates) chip(t.name, t.words, async () => { try { await call('POST', '/elements', { kind: 'game', name: t.name, props: { template: t.id } }); await load(); reloadPreview(); flash(`${t.name} is on your stage.`); } catch (err) { flash(err.message); } });
-            chip('Your own game', 'Start from Shrimp Quest\'s code and make it yours.', async () => {
+            chip('Your own game', 'Start from Star Catch, the kit\'s example (critters, stars, taps and keys), and make it anything.', async () => {
                 try {
-                    const tpl = await call('GET', '/templates/shrimp-quest');
-                    const made = await call('POST', '/elements', { kind: 'game', name: 'My game', props: { template: 'shrimp-quest' }, code: tpl.code });
+                    const tpl = await call('GET', '/templates/star-catch');
+                    const made = await call('POST', '/elements', { kind: 'game', name: 'My game', props: { template: 'star-catch' }, code: tpl.code });
                     await load(); reloadPreview();
                     openSheet(state.elements.find((e) => e.id === made.element.id), 'code');
                 } catch (err) { flash(err.message); }
@@ -836,7 +836,7 @@
         p.options = p.options && typeof p.options === 'object' ? p.options : {};
         if (meta && meta.options && meta.options.length) panes.rules.append(optionsEditor(meta.options, p.options, () => { lookRefresh(); }));
         // Look: a sprite sheet for each style the game names.
-        panes.look.append(el('p', 'se-sub', { text: 'Each character is drawn for you in a look you pick, or plays a sprite sheet: one row per moment (idle, swim, settle), frames left to right, all one size. One picture works too: it swims. A pack loads them all at once (Add, A pack).' }));
+        panes.look.append(el('p', 'se-sub', { text: 'Each character is drawn for you (as the game draws it, a shrimp, a shape, an emoji or your own drawing) in a look you pick, or plays a sprite sheet: one row per moment (idle, swim, settle), frames left to right, all one size. One picture works too: it swims. A pack loads them all at once (Add, A pack).' }));
         const lookList = el('div', 'se-looks');
         panes.look.append(lookList);
         function lookRefresh() {
@@ -887,7 +887,7 @@
         const tryIt = el('button', 'se-btn', { type: 'button', text: 'Try it' });
         tryIt.addEventListener('click', async () => {
             codeNote.textContent = 'Trying it in the sandbox…';
-            try { const r = await call('POST', '/check', { code: code.value }); codeNote.textContent = r.ok ? `It works: ${r.meta && r.meta.name ? r.meta.name : 'the game'} loaded, took a join, a tap and food, and drew ${r.view.sprites.length} sprite(s).` : `Not yet: ${r.error}`; } catch (ex) { codeNote.textContent = ex.message; }
+            try { const r = await call('POST', '/check', { code: code.value }); codeNote.textContent = r.ok ? `It works: ${r.meta && r.meta.name ? r.meta.name : 'the game'} loaded, took a join, a tap${r.tried && r.tried.tool ? ` and its ${r.tried.tool} tool` : ''}${r.tried && r.tried.key ? ' and a key' : ''}, and drew ${r.view.sprites.length} sprite(s) and ${(r.view.shapes || []).length} shape(s).` : `Not yet: ${r.error}`; } catch (ex) { codeNote.textContent = ex.message; }
         });
         const back = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to the template' });
         back.addEventListener('click', async () => { try { await call('PATCH', `/elements/${e.id}`, { code: null }); closeSheet(); await load(); reloadPreview(); flash('Back to the template.'); } catch (ex) { flash(ex.message); } });
@@ -1050,12 +1050,38 @@
         const sheetPick = el('div', 'se-pics is-pick is-small', { role: 'radiogroup', 'aria-label': `${name}: sprite sheet` });
         // Drawn (no sheet): a look, its colours and markings, every one drawn live by each viewer's browser.
         const drawn = el('div', 'se-drawn', { role: 'group', 'aria-label': `${name}: how it is drawn` });
+        const art = (state.game_meta && state.game_meta.art && state.game_meta.art[name]) || null;
         const drawnFill = () => {
             drawn.textContent = '';
             const V = window.OVStage || {};
+            // What it is: the game's own drawing (meta.art), the shrimp, a shape, letters or an emoji, or parts (vector art).
+            const bodies = [...(art ? [['', 'The game\'s']] : []), ['shrimp', 'Shrimp'], ['shape', 'Shape'], ['glyph', 'Emoji or letters'], ['parts', 'Drawing']];
+            const body = s.body || (art ? '' : 'shrimp');
+            drawn.append(field('What it is', chips(bodies, body, (v) => { if (v) s.body = v; else delete s.body; drawnFill(); }, 'What it is')));
+            if (s.body === 'shape') {
+                drawn.append(field('Shape', chips((V.SHAPES || ['circle']).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), s.shape || 'circle', (v) => { s.shape = v; }, 'Shape')));
+                const eyes = el('div', 'se-row');
+                eyes.append(el('span', 'se-label', { text: 'Eyes' }), toggle(s.eyes !== false, 'Eyes', (on) => { s.eyes = on; }));
+                drawn.append(eyes);
+            }
+            if (s.body === 'glyph') {
+                const gi = textInput(s.glyph || '', { maxlength: '8', placeholder: 'An emoji or a letter or two', 'aria-label': 'Emoji or letters' });
+                gi.addEventListener('input', () => { s.glyph = gi.value.trim() || undefined; });
+                drawn.append(field('Emoji or letters', gi));
+            }
+            if (s.body === 'parts') {
+                // Vector parts, as JSON (your agent writes them: openvibe.bot/docs/stage.md#parts-vector-art).
+                const ta = el('textarea', 'se-input se-code', { rows: '8', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Parts' });
+                ta.value = JSON.stringify(s.parts || (art && art.parts) || [{ p: 'ellipse', x: 0, y: 0, w: 1.8, h: 1.2, c: 'body', line: 0.05, lc: 'dark' }, { p: 'circle', x: 0.55, y: -0.15, r: 0.18, c: 'white', blink: true }, { p: 'circle', x: 0.6, y: -0.12, r: 0.09, c: 'eye', blink: true }], null, 1);
+                const note = el('small', 'se-hint', { role: 'status', text: 'Ellipses, circles, boxes, triangles, polygons, lines and arcs in a box from -1 to 1, facing right. Ask your agent for one: the guide is openvibe.bot/docs/stage.md.' });
+                ta.addEventListener('input', () => {
+                    try { const v = JSON.parse(ta.value); if (!Array.isArray(v)) throw new Error('a list'); s.parts = v; note.textContent = `${v.length} part${v.length === 1 ? '' : 's'}.`; } catch { note.textContent = 'Not JSON yet: a list of parts, [{ "p": "ellipse", … }].'; }
+                });
+                drawn.append(field('Parts', ta), note);
+            }
             const looks = (V.LOOKS || ['plain']).map((k) => [k, LOOK_WORDS[k] || k]);
             drawn.append(field('Look', chips(looks, s.look || 'plain', (v) => { s.look = v; }, 'Look')));
-            drawn.append(colorField('Colour', () => s.color || (st && st.color) || '#e0533f', (v) => { s.color = v; }));
+            drawn.append(colorField('Colour', () => s.color || (st && st.color) || (art && art.color) || '#e0533f', (v) => { s.color = v; }));
             drawn.append(colorField('Accent', () => s.accent || '', (v) => { s.accent = v; }, { clear: 'Its own' }));
             drawn.append(field('Markings', chips((V.PATTERNS || ['none']).map((k) => [k, PATTERN_WORDS[k] || k]), s.pattern || 'none', (v) => { s.pattern = v; }, 'Markings')));
             const dice = el('button', 'se-btn is-quiet', { type: 'button', text: 'Surprise me' });
@@ -1107,7 +1133,7 @@
         });
         makeRow.append(uploadButton('Upload a sheet', async (a) => { await load(); s.asset = a.id; s.frame_w = a.width; s.frame_h = a.height; fill(); fields(); }), makeBtn);
         card.append(prev, sheetPick, drawn, makeRow, nums);
-        animate(prev, s, name, st);
+        animate(prev, s, name, st, art);
         return card;
     }
     const LOOK_WORDS = { plain: 'Plain', glass: 'Glass', robot: 'Robot', paper: 'Paper', neon: 'Neon', pixel: 'Pixel' };
@@ -1207,13 +1233,15 @@
      * A character as the game plays it (public/stage-view.js draws it, sheet or drawn): it swims, slows and settles,
      * hovers, then turns and does it again the other way. Motion Off: one still picture.
      */
-    function animate(c, s, name, st = null) {
+    function animate(c, s, name, st = null, art = null) {
         const V = window.OVStage;
         const calm = () => document.documentElement.getAttribute('data-ov-motion') === 'off' || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const tick = (t) => {
             if (!c.isConnected) return;
             if (!V || !V.preview) return;
-            const look = { ...s, color: s.color || (st && st.color) || undefined, ...(s.asset ? { url: undefined } : {}) };
+            // The game's own drawing under the owner's choices, as the stage merges them.
+            const base = art && V.mergeStyle ? V.mergeStyle(art, s) : s;
+            const look = { ...base, color: s.color || (st && st.color) || base.artColor || undefined, ...(s.asset ? { url: undefined } : {}) };
             if (calm()) { V.preview(c, name, look, { secs: 0.4 }); requestAnimationFrame(tick); return; }
             // 6 s a lap: swim 2 s, settle 1.5 s, hover 2 s, turn 0.5 s; every other lap faces the other way.
             const lap = 6000; const k = (t % lap) / 1000; const flip = Math.floor(t / lap) % 2 === 1;
@@ -1230,7 +1258,7 @@
 
     function codesBrief() {
         return `Make a game for my OpenVibe stream's stage (robot ${ID}): it runs over my live video and every viewer plays it together. `
-            + 'The game API, the view and sprite sheets are at https://openvibe.bot/docs/stage; start from the Shrimp Quest template (stage_template shrimp-quest). '
+            + 'Read the whole guide first: https://openvibe.bot/docs/stage.md (the game API, characters drawn from parts, shapes, effects, tools, keys, the kit). Start from the Star Catch template (stage_template star-catch). '
             + 'Try it with stage_game_check, then save it with stage_element_save. My idea: ';
     }
     let flashTimer = 0;

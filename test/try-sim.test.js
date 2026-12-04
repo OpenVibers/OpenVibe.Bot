@@ -51,7 +51,7 @@ const { loadProfiles } = require('../server/profiles');
         assert.ok(html.includes('data-transport="local"') && html.includes('data-role="owner"') && html.includes('data-sim-camera'));
         const scripts = [...html.matchAll(/<script src="([^"?]+)(?:\?v=[0-9a-f]{10})?" defer><\/script>/g)].map((m) => m[1]);
         // controllers.js (12-01) before the panel: its gamepad loop reads each controller through its setup.
-        assert.deepStrictEqual(scripts, ['/panel/ov-style.js', '/panel/sim-world.js', '/panel/try-device.js', '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'], 'the layout first (ov-style.js), the rover and its socket before the panel, the stage before it too, the camera after');
+        assert.deepStrictEqual(scripts, ['/panel/ov-style.js', '/panel/sim-world.js', '/panel/try-device.js', '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'], 'the layout first (ov-style.js), the rover and its socket before the panel, the stage before it too, the camera after');
         const json = /<script type="application\/json" id="try-profile">([^<]*)<\/script>/.exec(html);
         assert.ok(json, 'the profile rides along as data');
         assert.deepStrictEqual(JSON.parse(json[1]), loadProfiles().get('sim.rover'));

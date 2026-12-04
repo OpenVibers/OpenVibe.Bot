@@ -257,6 +257,15 @@ function createApp(opts = {}) {
     // Crowd mixers shared on OpenVibe.Design's gallery and copied from it (plan §H2 stage 3).
     const mixerGallery = opts.mixerGallery || require('./crowd/gallery').createMixerGallery({ config, fetchImpl, log });
     const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
+    // The stage guide for agents (docs/stage.md, server/web/stage-guide.js): hand-written Markdown, ahead of the agent
+    // layer's twins. /docs/stage.md, and /docs/stage for a request that asks for Markdown; the page names it in a Link.
+    {
+        const stageGuide = require('./web/stage-guide');
+        app.get(['/docs/stage.md', '/docs/stage'], (req, res, next) => {
+            if (!stageGuide.wantsMarkdown(req)) { res.setHeader('Link', `<${config.baseUrl}/docs/stage.md>; rel="alternate"; type="text/markdown", <${config.baseUrl}/llms.txt>; rel="describedby"; type="text/plain"`); return next(); }
+            res.set('Cache-Control', 'public, max-age=300').set('Vary', 'Accept').type('text/markdown; charset=utf-8').send(stageGuide.guide(config.baseUrl));
+        });
+    }
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json and the Markdown twins of the
     // public pages. Only the manifest and a twin request reach it — the layer renders every page signed out,
     // and the site's own routes answer every browser.

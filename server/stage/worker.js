@@ -14,9 +14,15 @@
  *
  * The code is CommonJS: `module.exports = { meta, init, join, leave, input, owner, tick, view, saves }` (every handler but
  * view optional). A handler that throws answers its own call with the error and the step goes on; only view() failing
- * fails the step.
+ * fails the step. require('stage/kit') hands it the kit (kit.js: movement, edges, timers, events, keys, boards), loaded
+ * into its runtime the first time it asks; nothing else can be required.
  */
 const { parentPort } = require('worker_threads');
+const fs = require('fs');
+const path = require('path');
+
+// The kit's own source, run inside each game's runtime as a module (no Node in there).
+const KIT = fs.readFileSync(path.join(__dirname, 'kit.js'), 'utf8');
 
 let quickjs = null;
 const engine = async () => (quickjs ||= await require('quickjs-emscripten').getQuickJS());
@@ -28,7 +34,13 @@ const PRELUDE = String.raw`
 globalThis.module = { exports: {} };
 globalThis.exports = globalThis.module.exports;
 globalThis.console = { log() {}, info() {}, warn() {}, error() {} };
+globalThis.require = (name) => {
+  if (name !== 'stage/kit') throw new Error('a game can require only stage/kit');
+  if (!globalThis.__kit) { const m = { exports: {} }; globalThis.__kitLoad(m, m.exports); globalThis.__kit = Object.freeze(m.exports); }
+  return globalThis.__kit;
+};
 `;
+const KIT_LOAD = `globalThis.__kitLoad = function (module, exports) {\n${KIT}\n};`;
 // The game's world and its random numbers live here, between calls. random() is a small seeded generator (mulberry32):
 // the same seed and calls give the same world, and Math.random is that generator too.
 const BOOT = String.raw`(() => {
@@ -129,6 +141,7 @@ async function load({ key, code, world, limits }) {
     let meta;
     try {
         vm.unwrapResult(vm.evalCode(PRELUDE, 'prelude.js')).dispose();
+        vm.unwrapResult(vm.evalCode(KIT_LOAD, 'kit.js')).dispose();
         deadline.at = Date.now() + limits.loadMs;
         const r = vm.evalCode(String(code), 'game.js', { type: 'global' });
         if (r.error) {

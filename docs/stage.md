@@ -1,0 +1,478 @@
+# OpenVibe stage games: the guide for AI agents
+
+> Everything an AI agent needs to make a complete, custom game for a stream on OpenVibe: its rules, its characters and
+> art, its effects, its controls, its owner's tools and its settings. Served at https://openvibe.bot/docs/stage.md
+> (the page for people is https://openvibe.bot/docs/stage). Every game, Shrimp Quest included, is built only from what
+> this guide describes: nothing a built-in game does is out of reach for yours.
+
+## What a stage game is
+
+A robot on OpenVibe.Bot has a **stage**: things drawn over its live video on its OpenVibe.Live channel and in its
+panel. One of them can be a **game** that every viewer plays together in one shared world. You write the game as one
+JavaScript file. Bot runs it in a sandbox and sends what it draws to every viewer about ten times a second. Each
+viewer's browser draws it and sends their taps, drags and keys back.
+
+- The owner (or their agent) puts the game on the stage. Viewers press **Play**, pick a character and play.
+- Coordinates are shares of the play area: `x` 0 (left) to 1 (right), `y` 0 (top) to 1 (bottom).
+- Characters need no pictures: describe them as vector parts, shapes or emoji (see [Characters](#characters)), or
+  upload sprite sheets later.
+
+## How to deliver a game (pick one)
+
+1. **A pack, no account access needed.** Write `game.js` and a `pack.json`, zip them (with any pictures and sounds),
+   and give the .zip to the owner. They load it on the robot's Stage page: **Add → A pack → Load a pack**. See
+   [Packs](#packs).
+2. **Paste the code.** The owner opens the game on the Stage page, the **Code** tab, pastes `game.js`, presses
+   **Try it**, then **Save**.
+3. **Tools (MCP).** An agent connected to OpenVibe Bot calls its tools at `POST https://openvibe.bot/mcp`
+   (JSON-RPC, `Authorization: Bearer <the person's OpenVibe token>`). On OpenVibe.Codes and OpenVibe.Actor the agent
+   has them once the person gives **OpenVibe Bot** read and write on https://openvibe.network/apps. The tools:
+   `stage`, `stage_template`, `stage_game_check`, `stage_element_save`, `stage_element_remove`, `stage_tool`,
+   `stage_asset_add`, `stage_pack_import`.
+4. **The REST API** with the same token: see [API](#api).
+
+Always try a game before saving it: `stage_game_check`, `POST /api/v1/robots/<id>/stage/check { code }`, or the Code
+tab's **Try it**. A game that fails the try is refused with the error in words.
+
+## Start from an example
+
+Read a complete game first. Each is plain JavaScript, served as text:
+
+- https://openvibe.bot/docs/stage/templates/star-catch.js : **the kit's example.** Critters drawn from parts, steered by
+  tap, drag or arrow keys, a dash on A, the owner's star tools, sparkles and confetti, stars as shapes, a leaderboard.
+- https://openvibe.bot/docs/stage/templates/shrimp-quest.js : growth, food, upgrades kept per account, auto-feeding.
+- https://openvibe.bot/docs/stage/templates/shrimp-race.js : rounds, a countdown, a winner, wins kept.
+- https://openvibe.bot/docs/stage/templates/pixel-board.js : a shared board of dots, a wait between moves.
+
+## A whole game in 60 lines
+
+```js
+// Bubble Pop: viewers steer a bubble; touching a sparkle scores. Everything optional except view().
+const kit = require('stage/kit');
+
+module.exports = {
+  meta: {
+    name: 'Bubble Pop',
+    join: 'Pick a bubble',
+    tap: 'Tap or drag to steer',
+    input: { tap: true, aim: true, keys: ['up', 'down', 'left', 'right'] },
+    styles: ['pink', 'mint'],
+    art: {
+      pink: { body: 'shape', shape: 'blob', color: '#ff6a9a', accent: '#ffd84a' },
+      mint: { body: 'shape', shape: 'circle', color: '#5fd3b0', pattern: 'spots' },
+    },
+    tools: [{ name: 'spark', label: 'Sparkle here', tap: true }, { name: 'clear', label: 'Clear', confirm: 'Clear them all?' }],
+    events: { pop: 'A bubble pops a sparkle' },
+    effects: { pop: [{ fx: 'sparkle', color: '#ffd84a' }, { fx: 'word', text: '+1' }] },
+    you: { score: 'Score' },
+  },
+  init(world) { world.p = {}; world.sparks = []; },
+  join(world, player, args) {
+    world.p[player.id] = { id: player.id, name: player.name, style: args.style || 'pink', x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, score: 0 };
+  },
+  leave(world, player) { delete world.p[player.id]; },
+  input(world, player, input) {
+    const b = world.p[player.id];
+    if (!b) return 'Join first.';            // a string refuses, in words
+    if (kit.press(world, player, input)) return;
+    if (input.x != null) { b.tx = input.x; b.ty = input.y; }
+  },
+  owner(world, action, args, ctx) {
+    if (action === 'spark') world.sparks.push({ id: kit.id(world, 's'), x: args.x ?? ctx.random(), y: args.y ?? ctx.random() });
+    else if (action === 'clear') world.sparks = [];
+    else if (action === 'remove') delete world.p[args.player];
+    else if (action === 'reset') module.exports.init(world);
+  },
+  tick(world, dt, ctx) {
+    for (const b of Object.values(world.p)) {
+      const a = kit.axis(world, b.id);
+      if (a.x || a.y) { b.tx = b.x + a.x * 0.2; b.ty = b.y + a.y * 0.2; }
+      kit.steer(b, b.tx, b.ty, { speed: 0.3, dt });
+      kit.keep(b, kit.AREA, 0.03);
+      for (const s of world.sparks.filter((s) => kit.hits(b, s, 0.05))) {
+        world.sparks.splice(world.sparks.indexOf(s), 1); b.score += 1; kit.fx(world, 'pop', s.x, s.y);
+      }
+    }
+    if (kit.every(world, 'spark', 3, dt)) world.sparks.push({ id: kit.id(world, 's'), x: ctx.random(), y: ctx.random() });
+  },
+  view(world) {
+    const all = Object.values(world.p);
+    return {
+      sprites: all.map((b) => ({ id: b.id, player: b.id, style: b.style, x: b.x, y: b.y, flip: !!b.flip, pace: b.pace || 0, label: b.name })),
+      shapes: world.sparks.map((s) => ({ kind: 'star', id: s.id, x: s.x, y: s.y, r: 0.02, color: '#ffd84a', glow: '#ffe98a' })),
+      hud: { players: all.length },
+      boards: { score: kit.board(all.map((b) => ({ name: b.name, value: b.score, player: b.id }))) },
+      players: Object.fromEntries(all.map((b) => [b.id, { hud: { score: b.score } }])),
+      events: kit.drain(world),
+    };
+  },
+};
+```
+
+## The game module
+
+The file sets `module.exports`. Every handler is optional except `view`.
+
+| Handler | Called | Answers |
+|---|---|---|
+| `init(world, ctx)` | once, for a new world (and on the owner's reset if you call it) | nothing; fill `world` |
+| `join(world, player, args, save, ctx)` | a viewer joins; `args.style` is the character they picked; `save` is their kept progress or `null` | a string refuses ("The tank is full") |
+| `leave(world, player, ctx)` | a viewer leaves or closes the page | |
+| `input(world, player, input, ctx)` | a tap, an aim, a key, a move, a button | a string refuses, shown to that viewer |
+| `owner(world, action, args, ctx)` | the owner or a Mod used a tool | a string refuses |
+| `tick(world, dt, ctx)` | `meta.tick_hz` times a second (2 to 20, default 10); `dt` in seconds | |
+| `view(world, ctx)` | after each tick | what every viewer draws: see [The view](#the-view) |
+| `saves(world, ctx)` | every few seconds | `{ [player id]: progress }`, kept per signed-in viewer (4 KB each), handed back to `join` |
+
+- `player` is `{ id, name, role, guest }`. Guests (signed-out viewers) play only while the owner allows them and
+  their progress is never kept.
+- `ctx` is `{ now, random, settings, options }`: `now` in ms (the only clock), `random()` a seeded generator (also
+  `Math.random`), `settings` Bot's rules (`max_players`, `tap_ms`, `guests`), `options` the owner's values for
+  `meta.options`.
+- Owner actions Bot sends on its own: `remove` with `args.player` (the owner removed a player) and `reset` (the owner
+  reset the game). Handle both.
+- `world` stays inside the sandbox between calls and is snapshotted every 30 s; plain data only (no functions or
+  classes in it).
+- The sandbox: QuickJS, 16 MB, 20 ms a turn, 500 ms to load, 40,000 characters of code, no network, no files, no
+  timers. `require('stage/kit')` is the only module. A game that fails 20 turns in a row stops until it is saved again.
+
+### Input a game receives
+
+| `input.type` | When | Fields |
+|---|---|---|
+| `tap` | a tap or click on the play area | `x`, `y` |
+| `aim` | `meta.input.aim`: the finger or button held and dragged (at the tap pace) | `x`, `y` |
+| `key` | `meta.input.keys`: a key went down or up (arrows or WASD; A is Space, Z or J; B is X, K or Enter; a pad on phones) | `key` (`up`, `down`, `left`, `right`, `a`, `b`), `down` (true or false) |
+| any name | a move from `view.players[id].actions`, or a button element with `action: game.input` | `args` |
+
+Bot paces taps and aims per player (`settings.tap_ms`, 250 ms by default). A key press is paced too, and a release
+always arrives, so a key never sticks. Use `kit.press`, `kit.held` and `kit.axis` to keep track of keys.
+
+## meta
+
+```js
+meta: {
+  name: 'Star Catch',                 // the game's name ("Play Star Catch")
+  description: 'One line about it',
+  tick_hz: 12,                        // 2 to 20
+  join: 'Pick your critter',          // the picker's title
+  tap: 'Tap to move',                 // the hint shown when a viewer joins
+  picker: 'sprite',                   // or 'swatch': the picker shows plain colours (a paint game)
+  styles: ['blob', 'fish'],           // the characters to pick from, when no option lists them (below)
+  art: { blob: { … } },               // the characters' drawn looks: see Characters
+  tools: [ … ],                       // the owner's buttons: see Tools
+  effects: { catch: [ … ] },          // what each event looks like: see Effects
+  input: { tap: true, aim: true, keys: ['left', 'right', 'a'], a: 'Jump' },
+  events: { catch: 'A critter catches a star' },   // the events your view sends (the owner gives each a sound)
+  you: { score: 'Stars' },            // labels for each player's own numbers (view.players[id].hud)
+  actions: 'Upgrades',                // the button that opens a player's moves (view.players[id].actions)
+  options: [ … ],                     // what the owner can change without code: see Options
+}
+```
+
+`input` defaults to `{ tap: true, aim: false, keys: [] }`. `a` and `b` name the A and B buttons on a phone's pad (the
+direction keys show on a phone only when the game takes no taps).
+
+## The view
+
+`view(world, ctx)` answers one object. Anything else is dropped; numbers are clamped.
+
+```js
+{
+  sprites: [{ id, player, style, x, y, size, flip, anim, pace, angle, label, say, tint, glow, alpha, z, dim }],  // ≤ 300
+  shapes:  [{ kind, id, x, y, … }],                                   // ≤ 200
+  dots:    [{ id, x, y, r, color }],                                  // ≤ 600, small round lights
+  hud:     { players: 3, status: 'Round 2' },                          // ≤ 24 numbers, words or booleans
+  events:  [{ type, x, y, text, fx, color }],                         // ≤ 40, each seen once
+  players: { [player id]: { hud: { score: 4 }, actions: [{ name, label, words, args, enabled }] } },
+  boards:  { score: [{ name, value, player }] },                      // ≤ 4 boards of 20 rows
+}
+```
+
+**Sprites** are the characters. Each viewer's browser eases a sprite from where it was to where the view puts it, so
+moving them a little each tick looks smooth.
+
+| Field | Meaning |
+|---|---|
+| `id` | stable id (a player's id for their own character) |
+| `player` | the viewer it belongs to: they see a ring under it, and it is "theirs" in the owner's player list |
+| `style` | the character's key (from `meta.styles`, a characters option, or `meta.art`) |
+| `x`, `y` | its centre, -0.2 to 1.2 |
+| `size` | 1 is about 7 % of the video's height; 0.05 to 10 |
+| `flip` | true: it faces left. A change of `flip` is drawn as a quick turn |
+| `anim` | the sheet row to play: `idle`, `swim`, `settle`, `turn` or any row name; drawn characters use it as moving or still |
+| `pace` | 0 to 1, how hard it moves: drawn parts swing faster, tails wag, thrusters show |
+| `angle` | degrees, turns sheets and drawn bodies (not the shrimp) |
+| `label` | its name, drawn over it (names never overlap) |
+| `say` | words in a speech bubble over it (48 characters) |
+| `tint` | its colour when drawn (the owner's own colour for the style wins) |
+| `glow` | a soft light around it (`#rrggbb`) |
+| `alpha`, `z`, `dim` | how see-through (0.05 to 1), drawing order (higher on top, then lower `y` first), faded (an away player) |
+
+**Shapes** are the world: obstacles, zones, stars, lines, words. Sizes are shares of the play area's height (`w` and
+`x2` of its width). A shape with an `id` glides between views like a sprite. `z` below 0 draws it under the sprites.
+
+| `kind` | Fields |
+|---|---|
+| `rect` | `x`, `y` (top left), `w`, `h`, `round` |
+| `circle`, `ring`, `star` | `x`, `y` (centre), `r` |
+| `line` | `x`, `y`, `x2`, `y2`, `width` |
+| `poly` | `points: [[x, y], …]` (3 to 24) |
+| `text` | `x`, `y`, `text` (60 characters), `size` (0.01 to 0.3), `align` (`left`, `center`, `right`) |
+| every kind | `color`, `alpha`, `angle`, `z`, `glow`, `fill: false` (an outline of `width`), `id` |
+
+**Events** are moments: a sound plays (the owner picks one per type) and an effect shows. `kit.fx(world, type, x, y)`
+adds one and `kit.drain(world)` hands this view's events over.
+
+**players** gives each viewer their own line: their numbers (`hud`, labelled by `meta.you`) and their moves
+(`actions`, under the button `meta.actions` names). A move sends `input` with its `name` and `args`. Bot sends each
+viewer only their own line.
+
+**boards** are rankings for leaderboard elements on the stage (`{ board: 'score' }`).
+
+## Characters
+
+A character (a style) is drawn one of two ways, and the owner can change either on the Stage page's **Look** tab:
+
+- **Drawn** by every viewer's browser, from data: `meta.art` in your code, or the owner's Look. No picture needed.
+- **A sprite sheet**: a picture the owner (or an agent) uploads, rows of equal frames.
+
+A game's `meta.art` is the default; the owner's sheet replaces it, and the owner's drawn choices (look, colours,
+markings) change it field by field.
+
+### Drawn characters
+
+```js
+art: {
+  key: {
+    body: 'parts',            // shrimp (default) | shape | glyph | parts
+    color: '#5fd38a',         // its colour (a characters option's colour, or a sprite's tint, wins)
+    accent: '#ff7ab6',        // a second colour
+    look: 'plain',            // plain | glass | robot | paper | neon | pixel
+    pattern: 'none',          // none | stripes | spots | band (shape and shrimp bodies)
+    faces: 'left',            // the way the drawing faces (default right)
+    shape: 'blob',            // body shape: circle | square | triangle | diamond | star | hex | blob | heart | ring
+    eyes: true,               // body shape: two eyes (on by default); body glyph: off by default
+    glyph: '🐙',              // body glyph: up to 8 letters or an emoji
+    parts: [ … ],             // body parts: vector art (below)
+  },
+}
+```
+
+- `shrimp`: the drawn shrimp (antennae, swimmerets, a tail that flicks), in any look and markings.
+- `shape`: a shape with a shine, an outline and eyes; it squashes as it moves and breathes at rest.
+- `glyph`: big letters or an emoji with a dark edge; it rocks as it moves.
+- `parts`: anything, drawn from up to 48 vector parts.
+
+Looks over any body: `glass` (see-through with a shine), `neon` (it glows), `paper` (a cut-out's shadow), `pixel`
+(drawn small and shown big with hard pixel edges), `robot` (metal plates, for the shrimp), `plain`.
+
+### Parts: vector art
+
+Parts are drawn in order (later parts on top) in a box from -1 to 1, **facing right**, centred on the sprite's `x`,
+`y`; the box is the character's length (`size` 1 is about 7 % of the video's height). `y` grows downward.
+
+| Field | Meaning |
+|---|---|
+| `p` | `ellipse`, `circle`, `rect`, `tri`, `poly`, `line`, `arc` |
+| `x`, `y` | its centre (-2 to 2) |
+| `w`, `h` | its size (`ellipse`, `rect`, `tri`, `arc`) |
+| `r` | radius (`circle`) |
+| `pts` | `[[x, y], …]` from `x`, `y` (`poly`, `line`; 2 to 16 points) |
+| `from`, `to` | degrees (`arc`, drawn as a line) |
+| `round` | 0 to 1, a `rect`'s corners |
+| `rot` | degrees |
+| `c` | colour: `#rrggbb`, or the character's own: `body`, `accent`, `dark`, `light`, `eye`, `white`, `black` |
+| `a` | alpha, 0 to 1 |
+| `line`, `lc` | a `line`'s or `arc`'s width (0 to 0.5), or an outline round any other part, in colour `lc` |
+| `swing` | `{ deg, hz, phase, at: [x, y], when }`: it swings about `at`; `when: 'move'` swings harder and faster with `pace`, `'still'` only at rest |
+| `bob` | `{ dy, hz, phase }`: it rises and falls |
+| `blink` | true: it blinks now and then (eyes) |
+| `show` | `move` or `still`: drawn only while moving (a thruster's flame) or only at rest |
+
+A `tri` points right (its tip at `x + w/2`): `rot: 180` points it back. Use the character's colour words (`body`,
+`accent`, `dark`, `light`) rather than fixed colours, so the owner's colour choices recolour it.
+
+```js
+fish: { body: 'parts', color: '#ff8a3d', accent: '#ffd84a', parts: [
+  { p: 'tri', x: -0.82, y: 0, w: 0.55, h: 0.95, c: 'accent', swing: { deg: 24, hz: 3, at: [-0.55, 0], when: 'move' } },   // tail
+  { p: 'ellipse', x: 0.1, y: 0, w: 1.5, h: 1.0, c: 'body', line: 0.05, lc: 'dark' },                                     // body
+  { p: 'ellipse', x: 0.15, y: 0.22, w: 1.1, h: 0.4, c: 'light', a: 0.55 },                                              // belly
+  { p: 'circle', x: 0.55, y: -0.12, r: 0.16, c: 'white', blink: true },                                                 // eye
+  { p: 'circle', x: 0.59, y: -0.1, r: 0.08, c: 'eye', blink: true },                                                    // pupil
+] }
+```
+
+### Sprite sheets
+
+A PNG, WebP or GIF with transparency (1 MB, 4096 px a side at most): one row per animation, frames left to right, all
+the same size. Upload it (`stage_asset_add`, the API, a pack or the Look tab, which also makes a sheet from a video or
+GIF on a green or blue screen), then set the style on the game element:
+
+```json
+"styles": {
+  "red": { "asset": "<the sheet's id>", "frame_w": 128, "frame_h": 96, "faces": "right",
+           "anims": { "idle": { "row": 0, "frames": 4, "fps": 6 }, "swim": { "row": 1, "frames": 8, "fps": 12 },
+                      "settle": { "row": 2, "frames": 6, "fps": 6 }, "turn": { "row": 3, "frames": 4, "fps": 12 } } }
+}
+```
+
+A missing row plays `idle`. A `turn` row plays when the sprite changes direction. A sheet of one frame bends as it
+moves (`"still": "still"` keeps it still).
+
+## Effects
+
+`meta.effects` says what each event type looks like, on every screen: one effect or a list of up to three.
+
+```js
+effects: {
+  catch: [{ fx: 'sparkle', color: '#ffd84a' }, { fx: 'word', text: '+1' }],
+  boom:  [{ fx: 'burst', color: '#ff7a3d', count: 16, size: 1.4 }, { fx: 'shake' }],
+  win:   [{ fx: 'confetti', count: 30 }, { fx: 'flash', color: '#fff6c8' }, { fx: 'word', size: 2 }],
+}
+```
+
+| `fx` | What |
+|---|---|
+| `ring` | a ripple |
+| `burst` | pieces thrown out, falling |
+| `bubbles` | bubbles rising |
+| `sparkle` | little stars and a ring |
+| `confetti` | coloured paper, thrown up and falling |
+| `word` | words floating up: `text`, else the event's own `text` |
+| `flash` | the play area lights up for a moment |
+| `shake` | the world shakes |
+
+Each takes `color`, `count` (1 to 40), `size` (0.2 to 4) and `life` (ms). An event may carry its own `fx` and `color`
+instead. Viewers who chose calm motion see fewer pieces, no shake; with motion off, none.
+
+## Tools
+
+The owner's (and Mods') buttons over the stream, each one of your `owner` actions:
+
+```js
+tools: [
+  { name: 'star', label: 'Star here', words: 'Tap where it should appear', tap: true },  // armed, then placed by a tap: args.x, args.y
+  { name: 'shower', label: 'Star shower', words: 'A handful', args: { count: 8 } },
+  { name: 'clear', label: 'Clear stars', confirm: 'Clear every star?' },                // asks first
+]
+```
+
+Up to 8. The first three show on a computer's bar, the rest under More; on a phone all wait behind **Tools**. Players
+and **Reset the game** are always there (your `remove` and `reset`). Rules on the stage can use a tool by its `name`
+on a timer, and a button element can be one (`action: game.owner`).
+
+## Options
+
+What the owner can change without code, read in `ctx.options` on every call. The Stage page draws a form from it.
+
+```js
+options: [
+  { key: 'characters', type: 'list', styles: true, label: 'Critters', min_items: 1, max_items: 8,
+    fields: [{ key: 'key', type: 'text' }, { key: 'label', type: 'text' }, { key: 'color', type: 'color', default: '#5fd38a' }],
+    default: [{ key: 'blob', label: 'Blob', color: '#5fd38a' }] },
+  { key: 'speed', type: 'number', label: 'Speed', min: 0.05, max: 0.8, step: 0.01, default: 0.3, unit: 'area/s', group: 'Critters' },
+  { key: 'names', type: 'boolean', label: 'Show names', default: true },
+]
+```
+
+Types: `number`, `integer` (`min`, `max`, `step`, `unit`), `boolean`, `text` (`max_length`), `choice` (`choices: [{
+value, label }]`), `color`, `list` (rows of the other types, `fields`, `min_items`, `max_items` up to 24). A list with
+`styles: true` (and a `key` field) is the game's characters: its rows are what viewers pick from, each row's `color`
+the colour it is drawn in. Up to 40 options; each has `label`, `help`, `group` and `default`.
+
+## The kit
+
+`const kit = require('stage/kit')`. Plain helpers on plain objects (`{ x, y }`, with `vx`, `vy` for steering):
+
+| Function | Does |
+|---|---|
+| `clamp(v, lo, hi)`, `lerp(a, b, k)` | numbers |
+| `dist(a, b)` or `dist(ax, ay, bx, by)`, `angle(ax, ay, bx, by)` | points (radians) |
+| `toward(o, x, y, speed, dt)` | moves `o` straight at a point; true once there; sets `o.flip` |
+| `steer(o, x, y, { speed, accel, dt, stop })` | moves `o` like a swimmer (eased `o.vx`, `o.vy`), sets `o.flip` and `o.pace`; true once there and still |
+| `keep(o, box, r)`, `bounce(o, box, r)`, `wrap(o, box)` | stay inside `box` (`kit.AREA` is the whole area: `{ left: 0, top: 0, right: 1, bottom: 1 }`), bounce off its edges, wrap round |
+| `hits(a, b, r)`, `nearest(list, x, y, max)` | touching within `r`; the nearest item |
+| `pick(list, random)`, `chance(p, random)`, `between(lo, hi, random)` | randomness (pass `ctx.random`) |
+| `id(world, prefix)` | a new id: `s1`, `s2`, … |
+| `every(world, key, seconds, dt)` | a timer: true once every `seconds` |
+| `fx(world, type, x, y, more)`, `drain(world)` | add an event; take this view's events |
+| `press(world, player, input)`, `held(world, id, key)`, `axis(world, id)` | keys: keep them (true when the input was a key), ask one, the arrows as `{ x, y }` from -1 to 1 |
+| `board(list, n)` | a leaderboard's rows, highest `value` first |
+
+## What Bot keeps, whatever the game says
+
+- Who may play: signed-in people, and guests only while the owner allows them.
+- The tap pace (`settings.tap_ms`), the cap on players (`settings.max_players`, 40) and the robot's time-outs.
+- The owner's tools only for the owner and Mods; the rules only for the owner.
+- Progress (`saves`) only for signed-in players. A game ticks only while someone watches.
+- Nothing from a game runs in a viewer's browser: drawings, shapes and effects are data.
+
+## Packs
+
+A pack is a whole game in one .zip: `pack.json` and the files it names. Load it on the Stage page (**Add → A pack**),
+with `stage_pack_import` (a link or base64), or `POST /api/v1/robots/<id>/stage/pack`. Every file is checked;
+the game's code is tried in the sandbox first. Any stage downloads as a pack (`GET …/stage/pack`), so a game made once
+can be shared, remixed and loaded on another robot.
+
+```json
+{
+  "format": "ov-stage-pack@1",
+  "name": "Bubble Pop",
+  "by": "Maticus",
+  "game": "game.js",
+  "options": { "speed": 0.35 },
+  "characters": [
+    { "key": "pink", "label": "Pink", "color": "#ff6a9a", "body": "shape", "shape": "blob" },
+    { "key": "mecha", "label": "Micro Mecha Lobster", "sheet": "sheets/mecha.webp", "frame_w": 204, "frame_h": 112,
+      "faces": "left", "anims": { "idle": { "row": 0, "frames": 12, "fps": 6 }, "swim": { "row": 1, "frames": 12, "fps": 10 } } }
+  ],
+  "sounds": { "pop": { "file": "sounds/pop.wav", "volume": 0.6 } },
+  "pictures": [{ "file": "art/sign.png", "name": "Sign" }]
+}
+```
+
+- `game`: the game's code (else `template`: `star-catch`, `shrimp-quest`, `shrimp-race` or `pixel-board`).
+- `characters` become the game's (its characters option, or `?mode=merge` adds to them): a sheet, or drawn (any
+  field of [Drawn characters](#drawn-characters)).
+- `sounds`: one per event type (MP3, OGG or WAV, 512 KB each).
+- At most 64 files, 16 MB zipped, 24 MB unpacked; pictures 1 MB and 4096 px.
+
+## Other stage elements
+
+Beside the game, a stage holds `text`, `stat`, `meter`, `image`, `button`, `leaderboard`, `timer`, `goal`, `ticker`,
+`shape`, `poll` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
+values in braces: `{game.hud.<name>}`, `{game.you.<name>}` (each viewer's own), `{game.players}`,
+`{robot.battery.percent}`, `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
+rule runs your tools on a timer, daily, or when a value crosses a line. The whole list is on
+https://openvibe.bot/docs/stage.
+
+## API
+
+`Authorization: Bearer <the owner's OpenVibe token>`, JSON bodies, on https://openvibe.bot:
+
+| Call | Does |
+|---|---|
+| `GET /api/v1/robots/<id>/stage` | the stage: elements (the game with its code), pictures, templates, `game_meta`, how the game runs |
+| `GET /api/v1/robots/<id>/stage/templates/<template>` | a template's code |
+| `POST /api/v1/robots/<id>/stage/check { code }` | try a game in the sandbox |
+| `POST /api/v1/robots/<id>/stage/elements { kind: 'game', name, code, props: { options, styles, settings } }` | add the game |
+| `PATCH /api/v1/robots/<id>/stage/elements/<element id> { code, props }` | change it (new code starts a new world; `props` is replaced whole) |
+| `POST /api/v1/robots/<id>/stage/assets?name=…` (the bytes) or `…/assets/from-url { url, name }` | a picture or a sound |
+| `POST /api/v1/robots/<id>/stage/pack` (the zip) or `…/pack/from-url { url, mode }` | load a pack |
+| `GET /api/v1/robots/<id>/stage/pack` | the stage as a pack |
+| `POST /api/v1/robots/<id>/stage/actions { action, args }` | use one of the game's tools as the owner |
+| `GET …/elements/<element id>/versions`, `POST …/versions/<n>/restore` | the game's earlier code (the last 20) |
+
+The MCP tools do the same: `stage` (read), `stage_template`, `stage_game_check`, `stage_element_save` (add or change
+an element; code is tried first), `stage_element_remove`, `stage_tool` (an owner tool), `stage_asset_add`,
+`stage_pack_import`.
+
+## Checklist for an agent
+
+1. Read `star-catch.js` (or the template nearest the idea).
+2. Write `meta` first: name, `input`, `art` for each character, `tools`, `events` and `effects`, `options`.
+3. Keep the world plain data; move things a little each `tick` with `dt`; answer everything from `view`.
+4. Give every moving thing a stable `id`; set `pace` and `flip` (`kit.steer` does both).
+5. Handle `remove` and `reset` in `owner`; refuse with a string, never throw on a viewer's mistake.
+6. Try it (`stage_game_check`), fix what it says, then save it or zip it as a pack.

@@ -72,13 +72,25 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'color, sheet: "path in the zip", frame_w, frame_h, faces, anims }], sounds: { [event]: { file, volume } }, pictures: [{ file, name }] } '
     + 'and the files it names: stage_pack_import (mode replace: the pack\'s characters become the game\'s; merge: added to them). '
     + 'GET /api/v1/robots/:id/stage/pack answers any stage as a pack, to keep, share or load elsewhere. '
-    + 'Read stage_template shrimp-quest first: it is the example. '
+    + 'The stage kit makes any game, not only shrimp (the whole guide, for agents: https://openvibe.bot/docs/stage.md): meta.art { [character '
+    + 'key]: { body: shrimp|shape|glyph|parts, shape: circle|square|triangle|diamond|star|hex|blob|heart|ring, glyph: letters or an emoji, '
+    + 'parts: vector art in a box from -1 to 1 facing right [{ p: ellipse|circle|rect|poly|line|tri|arc, x, y, w, h, r, pts, c: #hex|body|accent|'
+    + 'dark|light|eye|white|black, a, rot, line, lc, round, swing: { deg, hz, at: [x, y], when: always|move|still }, bob: { dy, hz }, blink, '
+    + 'show: move|still }], color, accent, look } } draws its characters with no picture; meta.tools [{ name, label, words, tap, args, confirm }] '
+    + 'are the owner\'s buttons (tap: placed where the owner taps); meta.effects { [event type]: [{ fx: ring|burst|bubbles|word|flash|shake|'
+    + 'confetti|sparkle, color, text, count, size }] } is what each event looks like (an event may carry its own fx); meta.input { tap, aim (hold '
+    + 'and drag sends { type: aim, x, y }), keys: [up, down, left, right, a, b] (input { type: key, key, down }), a, b: button words }; '
+    + 'view.shapes up to 200 of { kind: rect|circle|ring|line|poly|star|text, x, y, w, h, r, x2, y2, points, text, size, color, fill, width, '
+    + 'alpha, angle, z, glow, id } and sprites may carry say (a bubble), alpha and z. const kit = require(\'stage/kit\') gives clamp, lerp, dist, '
+    + 'angle, toward, steer, keep, bounce, wrap, hits, nearest, pick, chance, between, id, every, fx, drain, press, held, axis and board. '
+    + 'A pack may carry the whole game: pack.json game: "game.js" and options. '
+    + 'Read stage_template star-catch first: it is the kit\'s example (shrimp-quest, shrimp-race and pixel-board too). '
     + 'Try code with stage_game_check before saving it. Bot keeps the rules: who may play, the tap pace, the player cap, time-outs.';
 
 const TOOLS = [
     tool('stage', 'A robot\'s stage', 'Everything on one robot\'s stage: its elements (id, kind, name, props, place, who sees it; a game with its code), the pictures uploaded for it, the kinds of element, the game templates, and how its game is running (players, the last error).', { robot: ROBOT }, { required: ['robot'] }),
-    tool('stage_template', 'A game template', 'A template game\'s code, to read and copy: shrimp-quest (spawn a shrimp, tap to swim, owner food, growth and upgrades kept per account), shrimp-race (tap to race across, rounds, wins kept), pixel-board (paint a shared board of lights, a wait between dots).', { template: { type: 'string', pattern: '^[a-z0-9-]{1,40}$', description: `One of: ${Object.keys(TEMPLATES).join(', ')}.` } }, { required: ['template'] }),
-    tool('stage_game_check', 'Try a game', 'Run a game\'s code once in the sandbox, without saving it: it must load, take a join, a tap and the owner tool food, and answer a view. Answers ok, its meta and the view, or the error in words.', { robot: ROBOT, code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The game: JavaScript setting module.exports.' } }, { required: ['robot', 'code'] }),
+    tool('stage_template', 'A game template', 'A template game\'s code, to read and copy: star-catch (the stage kit\'s example: drawn critters from parts, tap, drag or arrow keys, owner tools, effects, shapes), shrimp-quest (spawn a shrimp, tap to swim, owner food, growth and upgrades kept per account), shrimp-race (tap to race across, rounds, wins kept), pixel-board (paint a shared board of lights, a wait between dots).', { template: { type: 'string', pattern: '^[a-z0-9-]{1,40}$', description: `One of: ${Object.keys(TEMPLATES).join(', ')}.` } }, { required: ['template'] }),
+    tool('stage_game_check', 'Try a game', 'Run a game\'s code once in the sandbox, without saving it: it must load, take a join, a tap, its first owner tool (meta.tools) and a key when it takes keys, and answer a view. Answers ok, its meta and the view, or the error in words.', { robot: ROBOT, code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The game: JavaScript setting module.exports.' } }, { required: ['robot', 'code'] }),
     tool('stage_element_save', 'Save a stage element', 'Add an element to a robot\'s stage (no element), or change one (element). Every field is checked; a game\'s code is tried in the sandbox before it is saved, and new code starts a new world. Viewers see the change at once.', {
         robot: ROBOT, element: ELEMENT,
         kind: { type: 'string', pattern: `^(${Object.keys(KINDS).join('|')})$`, description: `A new element's kind: ${Object.keys(KINDS).join(', ')}.` },

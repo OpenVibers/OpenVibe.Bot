@@ -246,11 +246,12 @@ const isStage = (profile) => !!(profile && Array.isArray(profile.capabilities) &
 /** The panel's scripts: the client, plus the shared arena and its camera for a simulated robot (and /try's local rover). */
 function panelScripts(profile, local = false, embed = false) {
     // controllers.js before panel.js: the gamepad loop reads each controller through its setup (12-01).
-    // stage-view.js before panel.js: the panel hands the stage its socket when it starts (public/stage-view.js).
+    // stage-view.js before panel.js: the panel hands the stage its socket when it starts (public/stage-view.js); the art
+    // kit (stage-art.js: drawn bodies, vector parts, shapes) before it.
     // ov-style.js first: the layout the server drew (data-ov-style) goes on before anything measures it.
     const frame = embed ? ['/panel/ov-style.js', '/panel/embed-frame.js'] : ['/panel/ov-style.js'];
-    if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js'];
-    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
+    if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js'];
+    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
 }
 
 function camerasOf(profile = {}) {

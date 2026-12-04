@@ -131,7 +131,7 @@ const LLMS_PAGES = [
     {
         path: '/docs/stage', title: 'The stage: games and elements on your stream',
         note: 'A game every viewer plays together, live counters, pictures and buttons on your stream, hosted by OpenVibe.Bot.',
-        text: 'How to put things on your stream with OpenVibe.Bot\'s stage: elements (game, text, stat, meter, image, button) drawn over your video on your OpenVibe.Live channel and over the camera in your robot\'s panel, placed as shares of the video, with live values in braces ({game.hud.name}, {game.players}, {robot.battery.percent}). A game is JavaScript (module.exports = { meta, init, join, leave, input, owner, tick, view, saves }) that Bot runs in a QuickJS sandbox (no network or files, 16 MB, 20 ms a turn) and draws for every viewer from one world: sprites eased between views, dots, a hud and events. Bot keeps who may play (signed in, guests while allowed), the tap pace, the player cap, time-outs, owner tools for the owner and Mods, and progress for signed-in players. Sprites are PNG sprite sheets with transparency, one row per animation. Shrimp Quest is the first game: spawn a shrimp, tap where it swims, eat the food the owner drops, grow. The API (GET and POST /api/v1/robots/:id/stage, elements, assets, actions) and the agent tools on POST /mcp (stage, stage_template, stage_game_check, stage_element_save, stage_element_remove, stage_tool).',
+        text: 'How to put things on your stream with OpenVibe.Bot\'s stage: elements (game, text, stat, meter, image, button) drawn over your video on your OpenVibe.Live channel and over the camera in your robot\'s panel, placed as shares of the video, with live values in braces ({game.hud.name}, {game.players}, {robot.battery.percent}). A game is JavaScript (module.exports = { meta, init, join, leave, input, owner, tick, view, saves }) that Bot runs in a QuickJS sandbox (no network or files, 16 MB, 20 ms a turn) and draws for every viewer from one world: sprites eased between views, dots, a hud and events. Bot keeps who may play (signed in, guests while allowed), the tap pace, the player cap, time-outs, owner tools for the owner and Mods, and progress for signed-in players. Sprites are PNG sprite sheets with transparency, one row per animation. Shrimp Quest is the first game: spawn a shrimp, tap where it swims, eat the food the owner drops, grow. The API (GET and POST /api/v1/robots/:id/stage, elements, assets, actions) and the agent tools on POST /mcp (stage, stage_template, stage_game_check, stage_element_save, stage_element_remove, stage_tool, stage_asset_add, stage_pack_import). The stage kit makes any game: meta.art draws characters from data (the shrimp, shapes, emoji, or vector parts that swing, bob and blink), meta.tools are the owner\'s buttons, meta.effects what each event looks like (ring, burst, bubbles, sparkle, confetti, word, flash, shake), meta.input takes taps, aiming and keys; the view adds shapes and speech bubbles; require(\'stage/kit\') has movement, collisions, timers, keys and leaderboards; a pack carries a whole game (game.js, art, sounds, options). The guide for AI agents, as Markdown: /docs/stage.md; the example games as text: /docs/stage/templates/star-catch.js and the rest.',
     },
     {
         path: '/docs/computers', title: 'Your computer for your agents',
@@ -250,6 +250,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/sim-view.js', asset('sim-view.js', 'application/javascript'));
     // The stage (server/stage): the one renderer of a stream's elements and game, in the overlay and in the panel.
     r.get('/panel/stage-view.js', asset('stage-view.js', 'application/javascript'));
+    r.get('/panel/stage-art.js', asset('stage-art.js', 'application/javascript'));   // the art kit: drawn bodies, parts, shapes
     r.get('/panel/stage-editor.js', asset('stage-editor.js', 'application/javascript'));   // the Stage page (server/stage/page.js)
     r.get('/panel/stage-sprites.js', asset('stage-sprites.js', 'application/javascript'));   // its sheets from a video or GIF
     // A stage's uploaded pictures, by their sha256: the same bytes forever, so a year of cache; only what the bytes said
@@ -356,6 +357,13 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/docs/automation', frameCsp, (req, res) => res.type('html').send(renderAutomationPage({ config })));
     r.get('/docs/computers', frameCsp, (req, res) => res.type('html').send(renderComputersPage({ config })));
     r.get('/docs/stage', frameCsp, (req, res) => res.type('html').send(renderStagePage({ config })));
+    // The templates' code as plain text (server/web/stage-guide.js): whole games an agent reads before writing its own.
+    r.get('/docs/stage/templates/:file', (req, res, next) => {
+        const m = /^([a-z0-9-]{1,40})\.js$/.exec(req.params.file);
+        const code = m ? require('./stage-guide').template(m[1]) : null;
+        if (!code) return next();
+        res.set('Cache-Control', 'public, max-age=300').set('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8').send(code);
+    });
     r.post('/docs/profiles/validate', frameCsp, ...validateLimit, express.urlencoded({ extended: false, limit: '32kb' }), (req, res, next) => {
         try {
             if (!sameOrigin(req)) return res.status(403).type('text/plain').send('cross-site form posts are refused\n');
