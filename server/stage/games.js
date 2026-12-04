@@ -21,7 +21,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { cleanView, cleanSettings } = require('./catalog');
+const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions } = require('./catalog');
 const { present } = require('./store');
 
 const LIMITS = Object.freeze({ memory: 16 * 1024 * 1024, loadMs: 500, callMs: 20 });
@@ -97,11 +97,12 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         if (!el) return null;
         if (g) {
             g.element = el; g.settings = cleanSettings(el.props && el.props.settings); g.idleSince = 0;
+            if (g.meta) g.options = resolveOptions(g.meta.options, el.props && el.props.options);
             if (!g.timer && !g.error) start(g);
             return g;
         }
         g = {
-            robotId, element: el, settings: cleanSettings(el.props && el.props.settings), meta: null, loaded: false, loading: null,
+            robotId, element: el, settings: cleanSettings(el.props && el.props.settings), meta: null, options: {}, players0: {}, loaded: false, loading: null,
             timer: null, busy: false, calls: [], taps: new Map(), players: new Map(), failures: 0, error: null, lastView: null,
             viewText: '', viewSeq: 0, lastStep: 0, lastSnapshot: now(), lastSaves: now(), savedText: new Map(), idleSince: 0,
         };
@@ -121,13 +122,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const r = await ask({ type: 'load', key: g.element.id, code, world, limits }, LOAD_REPLY_MS + limits.loadMs);
             if (!r.ok) { g.error = `It did not start: ${r.error || 'no answer'}`; g.loaded = false; return; }
             const meta = r.meta && typeof r.meta === 'object' ? r.meta : {};
-            g.meta = {
-                name: typeof meta.name === 'string' ? meta.name.slice(0, 60) : g.element.name,
-                tick_hz: Math.min(20, Math.max(2, Number(meta.tick_hz) || 10)),
-                styles: Array.isArray(meta.styles) ? meta.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, 12) : [],
-                join: typeof meta.join === 'string' ? meta.join.slice(0, 60) : 'Join the game',
-                tap: typeof meta.tap === 'string' ? meta.tap.slice(0, 60) : '',
-            };
+            g.meta = metaOf(meta, g.element.name);
+            g.options = resolveOptions(g.meta.options, g.element.props && g.element.props.options);
             g.loaded = true; g.error = null;
         })().finally(() => { g.loading = null; });
         return g.loading;
@@ -184,7 +180,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const calls = g.calls.splice(0, MAX_CALLS);
             const wantSaves = t - g.lastSaves >= SAVES_EVERY_MS;
             const wantWorld = t - g.lastSnapshot >= SNAPSHOT_MS;
-            const input = { dt, now: t, seed: crypto.randomBytes(4).readUInt32LE(0), calls: calls.map((c) => c.call), settings: g.settings, saves: wantSaves, world: wantWorld };
+            const input = { dt, now: t, seed: crypto.randomBytes(4).readUInt32LE(0), calls: calls.map((c) => c.call), settings: g.settings, options: g.options, saves: wantSaves, world: wantWorld };
             const r = await ask({ type: 'step', key: g.element.id, input, limits }, REPLY_MS + limits.callMs);
             if (r.error) {
                 if (r.dropped || /stopped|in time/.test(r.error)) g.loaded = false;
@@ -202,11 +198,17 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (wantSaves) g.lastSaves = t;
             if (wantWorld) g.lastSnapshot = t;
             if (wantSaves || wantWorld) await keep(g, { saves: wantSaves ? r.saves : null, world: wantWorld ? r.world : undefined });
-            const view = cleanView(r.view);
-            const text = JSON.stringify(view);
-            if (text !== g.viewText || view.events.length) {
-                g.viewText = text; g.lastView = view; g.viewSeq += 1;
-                for (const conn of subs) hub.send(conn, 'stage_view', { element: g.element.id, n: g.viewSeq, view });
+            const full = cleanView(r.view);
+            const text = JSON.stringify(full);
+            if (text !== g.viewText || full.events.length) {
+                // What everyone sees, and each viewer's own line (game.you: their numbers and moves) to them alone.
+                const { players, ...view } = full;
+                g.viewText = text; g.lastView = view; g.players0 = players; g.viewSeq += 1;
+                for (const conn of subs) {
+                    const v = hub.viewerOf(conn);
+                    const you = v && v.playerId ? players[v.playerId] : undefined;
+                    hub.send(conn, 'stage_view', { element: g.element.id, n: g.viewSeq, view, ...(you ? { you } : {}) });
+                }
             }
         } finally { g.busy = false; }
     }
@@ -230,7 +232,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const g = games.get(robotId) || null;
         const tools = ['owner', 'mod'].includes(viewer.role);
         const game = g ? {
-            element: g.element.id, name: (g.meta && g.meta.name) || g.element.name, styles: (g.meta && g.meta.styles) || [],
+            element: g.element.id, name: (g.meta && g.meta.name) || g.element.name, styles: stylesOf(g),
+            actions_label: (g.meta && g.meta.actions) || 'Your moves', you_labels: (g.meta && g.meta.you) || {},
+            ...(viewer.playerId && g.players0 && g.players0[viewer.playerId] ? { you: g.players0[viewer.playerId] } : {}),
             join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
             running: !!g.timer && !g.error, ...(tools && g.error ? { error: g.error } : {}), ...(tools && !g.error && g.lastError ? { last_error: g.lastError } : {}),
             settings: g.settings, can_play: viewer.signedIn || g.settings.guests, playing: !!(viewer.playerId && g.players.has(viewer.playerId)),
@@ -341,6 +345,29 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
 
     /** Whether a robot's stage shows anything (a signed-in non-member may then join it as a viewer). */
     const open = async (robotId) => (await elementsOf(robotId)).some((e) => e.enabled);
+    /** The characters viewers pick from: the game's list option marked styles, else meta.styles. [{ key, label }] */
+    function stylesOf(g) {
+        const fromOptions = g.meta ? stylesFromOptions(g.meta.options, g.options) : null;
+        if (fromOptions && fromOptions.length) return fromOptions;
+        return ((g.meta && g.meta.styles) || []).map((s) => ({ key: s, label: s }));
+    }
+    // A game's meta (its name, options and characters) without running it: the Stage page draws the option fields from
+    // it. Loaded once per version of the code, kept for the 50 most recent.
+    const metaCache = new Map();
+    async function metaFor(el) {
+        const code = codeOf(el);
+        if (!code) return null;
+        const hash = crypto.createHash('sha1').update(code).digest('hex');
+        if (metaCache.has(hash)) return metaCache.get(hash);
+        const key = `meta:${hash}`;
+        const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
+        if (worker) worker.postMessage({ type: 'drop', key });
+        if (!r.ok) return null;
+        const meta = metaOf(r.meta || {}, el.name);
+        if (metaCache.size >= 50) metaCache.delete(metaCache.keys().next().value);
+        metaCache.set(hash, meta);
+        return meta;
+    }
     const running = (robotId) => { const g = games.get(robotId); return g ? { element: g.element.id, running: !!g.timer && !g.error, error: g.error, last_error: g.lastError || null, players: g.players.size, meta: g.meta } : null; };
     /** Check a game's code without keeping it: it loads, starts, takes a join and a tap, and answers a view. */
     async function check(code) {
@@ -359,7 +386,23 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, _games: games };
+    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, _games: games };
 }
 
-module.exports = { createStageGames, TEMPLATES, templateCode, LIMITS, FAIL_LIMIT };
+/** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */
+function metaOf(meta, fallbackName) {
+    const m = meta && typeof meta === 'object' ? meta : {};
+    return {
+        name: typeof m.name === 'string' ? m.name.slice(0, 60) : fallbackName,
+        tick_hz: Math.min(20, Math.max(2, Number(m.tick_hz) || 10)),
+        styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, 12) : [],
+        join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
+        tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
+        options: cleanOptionSchema(m.options),
+        actions: typeof m.actions === 'string' ? m.actions.slice(0, 30) : 'Your moves',
+        you: Object.fromEntries(Object.entries(m.you && typeof m.you === 'object' ? m.you : {}).filter(([k, v]) => /^[A-Za-z0-9_]{1,32}$/.test(k) && typeof v === 'string').slice(0, 8).map(([k, v]) => [k, v.slice(0, 24)])),
+        ...(typeof m.description === 'string' ? { description: m.description.slice(0, 280) } : {}),
+    };
+}
+
+module.exports = { createStageGames, TEMPLATES, templateCode, LIMITS, FAIL_LIMIT, metaOf };

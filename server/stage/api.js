@@ -47,6 +47,11 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         }
     }
 
+    /** The stage's game's meta (its options' schema, its characters), for the editor and agents. */
+    async function gameMeta(list) {
+        const el = list.find((e) => e.kind === 'game');
+        return el ? stageGames.metaFor(el).catch(() => null) : null;
+    }
     r.get(P, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
@@ -57,6 +62,7 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
             catalog: Object.entries(KINDS).map(([kind, k]) => ({ kind, label: k.label, words: k.words, props: k.props })),
             templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
             game: stageGames.running(robot.id),
+            game_meta: await gameMeta(list),
         });
     }));
     r.get(`${P}/templates/:tid`, wrap(async (req, res) => {

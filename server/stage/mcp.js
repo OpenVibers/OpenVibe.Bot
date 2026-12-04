@@ -35,7 +35,11 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'a turn): module.exports = { meta: { name, tick_hz, styles }, init(world), join(world, player, args, save), leave(world, player), '
     + 'input(world, player, { type, x, y }), owner(world, action, args), tick(world, dt, ctx), view(world) → { sprites: [{ id, style, anim, x, '
     + 'y, size, flip, label }], dots: [{ x, y, r, color }], hud: {}, events: [] }, saves(world) → { [player id]: progress } }. Coordinates '
-    + 'are shares of the video. A handler returns a string to refuse in words. Read stage_template shrimp-quest first: it is the example. '
+    + 'are shares of the video. A handler returns a string to refuse in words. meta.options declares what the owner can change without code '
+    + '(number, integer, boolean, text, choice, color, list; a list with styles: true is the game\'s characters) and handlers read ctx.options; '
+    + 'set the values with stage_element_save props.options (stage answers game_meta with the schema). view.players gives each player their '
+    + 'own { hud, actions } (moves such as upgrades, sent back as input), view.boards rankings for leaderboard elements. '
+    + 'Read stage_template shrimp-quest first: it is the example. '
     + 'Try code with stage_game_check before saving it. Bot keeps the rules: who may play, the tap pace, the player cap, time-outs.';
 
 const TOOLS = [
@@ -76,6 +80,7 @@ function createStageMcp({ domain, stageGames }) {
                 kinds: Object.entries(KINDS).map(([kind, k]) => ({ kind, words: k.words, props: k.props })),
                 templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
                 game: stageGames.running(robot.id),
+                game_meta: await (async () => { const el = (await domain.stage.list(robot.id)).find((e) => e.kind === 'game'); return el ? stageGames.metaFor(el).catch(() => null) : null; })(),
                 ...(robot.embed_public ? {} : { note: 'This robot is not public, so only its members see the stage: turn on "Show on your stream" on OpenVibe Bot.' }),
             };
         },

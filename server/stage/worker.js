@@ -56,7 +56,7 @@ const STEP = String.raw`(() => {
   globalThis.__seed(input.seed);
   globalThis.now = input.now;
   const world = globalThis.__world;
-  const ctx = { now: input.now, random: globalThis.__random, settings: input.settings || {} };
+  const ctx = { now: input.now, random: globalThis.__random, settings: input.settings || {}, options: input.options || {} };
   const replies = [];
   const errors = [];
   for (const c of input.calls) {

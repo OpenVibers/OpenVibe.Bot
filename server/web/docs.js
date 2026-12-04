@@ -498,6 +498,19 @@ module.exports = {
     saves(world) { const out = {}; for (const [id, p] of Object.entries(world.players)) out[id] = { score: p.score }; return out; },
 };`;
 
+const STAGE_OPTIONS = `meta: {
+    name: 'Shrimp Quest', actions: 'Upgrades', you: { size: 'Size', pellets: 'Pellets' },
+    options: [
+        { key: 'characters', type: 'list', styles: true, label: 'Shrimp to pick from', min_items: 1, max_items: 8,
+          fields: [{ key: 'key', type: 'text' }, { key: 'label', type: 'text' }, { key: 'color', type: 'color', default: '#e0533f' }],
+          default: [{ key: 'red', label: 'Red', color: '#e0533f' }] },
+        { key: 'speed', type: 'number', label: 'Swim speed', min: 0.04, max: 0.6, step: 0.01, default: 0.16, unit: 'tank/s', group: 'Shrimp' },
+        { key: 'auto_feed_min', type: 'integer', label: 'Feed by itself every', min: 0, max: 240, default: 0, unit: 'min', group: 'Food' },
+        { key: 'upgrades', type: 'boolean', label: 'Upgrades', default: true, group: 'Upgrades' },
+    ],
+},
+// …and in any handler: ctx.options.speed, ctx.options.characters`;
+
 const STAGE_STYLES = `"styles": {
   "red": {
     "asset": "<the uploaded sheet's id>",
@@ -537,6 +550,7 @@ function renderStagePage({ config }) {
         ['meter', 'A bar between two numbers, filled by a live value.', '{ label, value, min, max, color }'],
         ['image', 'A picture you uploaded.', '{ asset, alt, fit }'],
         ['button', 'A press: an owner tool, or a move for viewers.', '{ label, action: game.owner | game.input, name, args, who }'],
+        ['leaderboard', 'One of the game\'s rankings, live, the viewer\'s own row lit.', '{ board, title, rows, value_label, color }'],
     ].map(([k, w, p]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(w)}</td><td><code>${esc(p)}</code></td></tr>`).join('');
     const content = `
 ${kit.pageHead({ title: `The stage: games and elements on your stream`, icon: 'code', back: { href: '/docs', label: 'Build' }, lede: `What you put on your stream: a game every viewer plays together, a live counter, a picture, a button. You make it on OpenVibe.Bot, by hand or by asking your AI agent; it is drawn over your video on your OpenVibe.Live channel and over the camera in your robot's panel. OpenVibe hosts it: you write the game's rules, Bot runs them and keeps one world for everyone.` })}
@@ -544,18 +558,26 @@ ${kit.pageHead({ title: `The stage: games and elements on your stream`, icon: 'c
 <p>A robot's stage is drawn by one renderer in two places: over the video on the Live channel the robot is bound to (the same frame the robot's controls use), and over the camera in its panel here. A stage shows to the public once the robot is shown on your stream. Anyone signed in on the page plays as themselves; signed-out viewers play as "Guest 1", "Guest 2" while you allow guests.</p></section>
 <section class="card"><h2>Elements</h2>
 <div class="table-scroll"><table><thead><tr><th>Kind</th><th>What it is</th><th>Props</th></tr></thead><tbody>${kinds}</tbody></table></div>
-<p>Each element has a place over the video, <code>place.overlay { x, y, w, h }</code> as shares of it (a game always covers all of it), and who sees it: <code>everyone</code>, <code>signed_in</code> or <code>owner</code> (you and your Mods). Text, stats and meters read live values: <code>{game.hud.&lt;name&gt;}</code> (what your game's view puts in <code>hud</code>), <code>{game.players}</code>, and <code>{robot.&lt;telemetry path&gt;}</code> such as <code>robot.battery.percent</code>. A binding names a value; nothing in an element runs code.</p></section>
+<p>Each element has a place over the video, <code>place.overlay { x, y, w, h }</code> as shares of it (a game always covers all of it), and who sees it: <code>everyone</code>, <code>signed_in</code> or <code>owner</code> (you and your Mods). Text, stats and meters read live values: <code>{game.hud.&lt;name&gt;}</code> (what your game's view puts in <code>hud</code>), <code>{game.you.&lt;name&gt;}</code> (each viewer's own number, from <code>view.players</code>), <code>{game.players}</code>, and <code>{robot.&lt;telemetry path&gt;}</code> such as <code>robot.battery.percent</code>. A binding names a value; nothing in an element runs code.</p></section>
 <section class="card"><h2>Write a game</h2>
 <p>A game is JavaScript that sets <code>module.exports</code>. Bot runs it on its own worker in QuickJS: no network, no files, no clock but the <code>now</code> it is given, 16 MB of memory and 20 ms a turn. Its world stays inside the sandbox between turns; ten times a second (or <code>meta.tick_hz</code>, 2 to 20) Bot hands it the moves that came in, calls <code>tick</code>, and sends what <code>view</code> answers to every viewer. Every handler but <code>view</code> is optional. A handler that returns a string refuses the move in those words.</p>
 ${code(STAGE_GAME)}
 <p>Copy ${inLink('/docs/stage#shrimp-quest', 'Shrimp Quest')} to start from a whole game. Before a game is saved it is tried once in the sandbox (a join, a tap, the owner's food); code that fails is refused in words.</p></section>
+<section class="card"><h2>Options: what the owner changes without code</h2>
+<p>A game says what can be changed in <code>meta.options</code>; the Stage page draws a form from it (grouped, with defaults, units and help), and the game reads the owner's values in <code>ctx.options</code> on every call. A change reaches the running game at once: the world goes on. Bot holds every value to its field (a number to its min and max, a choice to its choices), whatever was saved.</p>
+${code(STAGE_OPTIONS)}
+<p>Types: <code>number</code>, <code>integer</code> (min, max, step, unit), <code>boolean</code>, <code>text</code> (max_length), <code>choice</code> (choices), <code>color</code> and <code>list</code> (rows of those fields, min_items and max_items). A list with <code>styles: true</code> is the game's characters: each row's <code>key</code> is a style viewers pick from, its <code>label</code> the name they read and its <code>color</code> the colour a style without a sprite sheet is drawn in.</p></section>
 <section class="card"><h2>The view</h2>
 <ul>
 <li><code>sprites</code>: up to 300 of <code>{ id, player?, style, anim, x, y, size, flip, angle, label }</code>. The renderer eases each one from where it was to where the view puts it, so ten views a second move smoothly. <code>player</code> marks a viewer's own sprite (they see a ring under it).</li>
 <li><code>dots</code>: up to 600 of <code>{ x, y, r, color }</code>: food, bubbles, pellets. <code>r</code> is a share of the video's height.</li>
 <li><code>hud</code>: up to 24 named numbers or words, for text, stats and meters.</li>
-<li><code>events</code>: <code>{ type, x, y, text }</code>, for a moment's effect: <code>eat</code> (bubbles and +1), <code>food</code> (a ripple).</li>
-</ul></section>
+<li><code>events</code>: <code>{ type, x, y, text }</code>, for a moment's effect: <code>eat</code> (bubbles and +1), <code>food</code> (a ripple), <code>upgrade</code> (a ring and its name).</li>
+<li><code>players</code>: each player's own line, <code>{ [player id]: { hud: { size, pellets }, actions: [{ name, args, label, words, enabled }] } }</code>. Bot sends each viewer only their own: their numbers (labelled by <code>meta.you</code>) and the moves the game offers them (under the button <code>meta.actions</code> names, "Upgrades"); a move sends <code>input</code> with that name and args.</li>
+<li><code>boards</code>: up to 4 rankings, <code>{ biggest: [{ name, value, player }] }</code>, for leaderboard elements.</li>
+<li>A sprite may carry <code>tint</code> (its colour when drawn for you) and <code>glow</code> (a shine around it).</li>
+</ul>
+<p>On a Live channel the page tells the overlay the stream's own size, so taps land on the video whatever its shape.</p></section>
 <section class="card"><h2>What Bot keeps, whatever the game says</h2>
 <ul>
 <li>Who may play: signed-in people, and guests only while you allow them.</li>
@@ -572,7 +594,7 @@ ${code(STAGE_STYLES)}
 <p>Your agent on OpenVibe.Codes (or any agent you connect to OpenVibe Bot on the Apps page) has the stage as tools: <code>stage</code>, <code>stage_template</code>, <code>stage_game_check</code>, <code>stage_element_save</code>, <code>stage_element_remove</code> and <code>stage_tool</code>, on <code>POST /mcp</code>. Ask it "put Shrimp Quest on my tank and add a counter" and it does, as you. The same calls over the API:</p>
 ${code(STAGE_CALLS)}</section>
 <section class="card" id="shrimp-quest"><h2>Shrimp Quest</h2>
-<p>The first game, for a tank of opae ula: viewers pick a red, blue or gold shrimp, tap where it swims, and grow by eating the food you drop (where you tap, or at random). Whoever reaches a pellet first eats it; growth is kept per account. You remove a shrimp, clear the food or reset the tank from the overlay. Read its code with <code>stage_template</code> or <code>GET /api/v1/robots/rob_…/stage/templates/shrimp-quest</code>.</p></section>`;
+<p>The first game, for a tank of opae ula: viewers pick a shrimp (yours: names and colours are options, sprite sheets are Look), tap where it swims, and grow by eating the food you drop (where you tap, or at random) or that the tank drops by itself on a timer. Whoever reaches a pellet first eats it; growth, pellets and upgrades (a faster tail, a better nose, a glow) are kept per account; the biggest ever and the hungriest are its boards. Speed, growth, the biggest size, food, smell, how long a shrimp stays after its viewer leaves, names and upgrade prices are all options. You remove a shrimp, clear the food or reset the tank from the overlay. Read its code with <code>stage_template</code> or <code>GET /api/v1/robots/rob_…/stage/templates/shrimp-quest</code>.</p></section>`;
     return docsPage({ config, path: '/docs/stage', title: 'The stage: games and elements on your stream', description: 'Put a game every viewer plays together, live counters, pictures and buttons on your stream: OpenVibe.Bot hosts and runs it, drawn over your video on OpenVibe.Live. The game API, the view, sprite sheets, the REST API and your agent\'s tools.', content });
 }
 

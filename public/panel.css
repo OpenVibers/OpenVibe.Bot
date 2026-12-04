@@ -1511,8 +1511,49 @@ html[data-ov-motion="off"] .stage-meter-fill { transition: none; }
 .se-style-nums { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 @media (max-width: 520px) { .se-style { grid-template-columns: minmax(0, 1fr); } .se-style .se-upload { grid-column: 1; } .se-style-prev { width: 100%; height: auto; aspect-ratio: 4 / 3; } }
 .se-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+/* A game's options (stage 4): grouped, from the game's own schema. */
+.se-options { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.se-options-title { margin: 0; font-size: 16px; }
+.se-group { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.se-group legend { padding: 0 6px; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.se-unit { display: inline-flex; align-items: center; gap: 8px; }
+.se-unit small { color: var(--muted); }
+.se-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.se-colors .se-input { max-width: 8em; font-family: ui-monospace, Menlo, monospace; }
+.se-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.se-swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.se-swatch[aria-checked="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg) inset; }
+@media (pointer: coarse) { .se-swatch { width: 40px; height: 40px; } }
+.se-color-now { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line); }
+.se-list-rows { display: flex; flex-direction: column; gap: 8px; }
+.se-list-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; padding: 10px; border-radius: 12px; background: var(--raised, var(--surface)); }
+.se-looks { display: flex; flex-direction: column; gap: 10px; }
 .se-actions.is-left { justify-content: flex-start; }
 .se-error { margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--danger, #e05a4f) 16%, transparent); color: var(--danger-text, var(--text)); }
 .se-flash { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60; margin: 0; max-width: calc(100vw - 32px); padding: 12px 18px; border-radius: 999px; background: var(--text); color: var(--bg); font: 600 14px/1.3 system-ui, sans-serif; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
 html[data-ov-motion="off"] .se-sheet-card { animation: none; }
 html[data-ov-motion="off"] .se-switch, html[data-ov-motion="off"] .se-switch .se-knob { transition: none; }
+
+/* The stage, stage 4 (12-03): a viewer's own line (their numbers and the game's moves for them) and leaderboards. */
+.stage-you { pointer-events: auto; position: absolute; left: 10px; bottom: 16%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+    padding: 6px 6px 6px 12px; border-radius: 999px; background: rgba(12, 16, 22, 0.62); color: #fff; font: 600 13px/1.2 system-ui, sans-serif; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.stage-layer:not(.is-overlay) .stage-you { bottom: 10px; }
+.stage-you-stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
+.stage-you .stage-chip { min-height: 34px; }
+@media (pointer: coarse) { .stage-you .stage-chip { min-height: 44px; } }
+.stage-moves { display: flex; flex-direction: column; gap: 6px; }
+.stage-move { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.06); color: #fff; font: 600 14px/1.25 system-ui, sans-serif; text-align: left; cursor: pointer; }
+.stage-move span { font-weight: 500; font-size: 12.5px; opacity: 0.8; }
+.stage-move:hover:not(:disabled) { border-color: #fff; }
+.stage-move:disabled { opacity: 0.45; cursor: default; }
+.stage-leaderboard { display: flex; flex-direction: column; gap: 0.2em; background: rgba(0, 0, 0, 0.5); border-radius: 10px; padding: 0.4em 0.6em; font-size: max(12px, calc(var(--stage-h, 360px) * 0.032)); }
+.stage-board { list-style: none; margin: 0; padding: 0; counter-reset: rank; display: flex; flex-direction: column; gap: 0.15em; }
+.stage-board li { counter-increment: rank; display: flex; gap: 0.5em; align-items: baseline; min-width: 0; }
+.stage-board li::before { content: counter(rank); min-width: 1.2em; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.stage-board-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage-board-value { font-variant-numeric: tabular-nums; color: var(--stage-color, #ffd76a); }
+.stage-board li.is-you { color: #ffd76a; }
+.stage-board li.stage-board-empty::before { content: none; }
+/* A colour in a list row takes the row's whole width: its swatches in one or two lines, not a column of three. */
+.se-list-row > .se-field:has(.se-colors) { grid-column: 1 / -1; }
