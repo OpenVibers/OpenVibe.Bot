@@ -128,6 +128,7 @@
                 } catch (err) { flash(err.message); }
             });
         }
+        chip('From another robot', 'Copy a stage you made on another robot: its game, elements, rules, pictures and sounds.', openCopy);
         for (const kind of ADD_ORDER) {
             const k = state.catalog.find((c) => c.kind === kind);
             if (!k) continue;
@@ -308,6 +309,44 @@
         card.append(head, bodyBox, err, actions);
         show(card);
         return undefined;
+    }
+    /** Copy another of your robots' stages here (POST /copy): add to this one, or replace it. */
+    async function openCopy() {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Copy a stage' });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: 'Copy a stage' }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        const err = el('p', 'se-error', { role: 'alert' }); err.hidden = true;
+        const actions = el('div', 'se-actions');
+        card.append(head, body, err, actions);
+        show(card);
+        body.append(el('p', 'se-hint', { text: 'Looking for your robots with a stage…' }));
+        let sources = [];
+        try { sources = (await call('GET', '/copy-sources')).sources; } catch (ex) { body.textContent = ''; body.append(el('p', 'se-error', { text: ex.message })); return; }
+        body.textContent = '';
+        if (!sources.length) { body.append(el('p', 'se-empty', { text: 'None of your other robots has a stage yet.' })); return; }
+        let from = sources[0].id; let replace = false;
+        const words = (s) => `${s.elements} ${s.elements === 1 ? 'element' : 'elements'}${s.kinds.includes('game') ? ', a game' : ''}${s.kinds.includes('rule') ? ', rules' : ''}`;
+        body.append(field('From', chips(sources.map((s) => [s.id, `${s.name} · ${words(s)}`]), from, (v) => { from = v; }, 'From')));
+        const hasGame = state.elements.some((e) => e.kind === 'game');
+        body.append(field('Here', chips([[false, 'Add to this stage'], [true, 'Replace this stage']], replace, (v) => { replace = v; go.textContent = v ? 'Replace it' : 'Copy it'; }, 'Here'),
+            hasGame ? 'This stage has a game: a stage with a game of its own copies here only by replacing.' : 'Worlds and players\' progress stay on the other robot.'));
+        const go = el('button', 'se-btn is-primary', { type: 'button', text: 'Copy it' });
+        go.addEventListener('click', async () => {
+            if (replace && !go.dataset.sure) { go.dataset.sure = '1'; go.textContent = 'Everything here goes. Sure?'; return; }
+            go.disabled = true; err.hidden = true;
+            try {
+                const r = await call('POST', '/copy', { from, replace });
+                closeSheet(); await load(); reloadPreview();
+                flash(`Copied ${r.copied.elements} ${r.copied.elements === 1 ? 'element' : 'elements'}${r.copied.assets ? ` and ${r.copied.assets} files` : ''}.`);
+            } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
+        });
+        actions.append(go);
     }
     function show(card) {
         sheet.append(card);

@@ -566,7 +566,13 @@ curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/actions -H "Author
 # A game's earlier code (each change keeps the code it replaced, the last 20), one of them, and a restore
 curl https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions -H "Authorization: Bearer $TOKEN"
 curl https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions/3 -H "Authorization: Bearer $TOKEN"
-curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions/3/restore -H "Authorization: Bearer $TOKEN"`;
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/versions/3/restore -H "Authorization: Bearer $TOKEN"
+
+# Copy the stage of another of your robots here (its elements, a game's code, pictures and sounds; "replace": true
+# clears this one first); the robots with a stage you can copy from
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/copy -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/json' -d '{"from":"rob_…","replace":false}'
+curl https://openvibe.bot/api/v1/robots/rob_…/stage/copy-sources -H "Authorization: Bearer $TOKEN"`;
 
 function renderStagePage({ config }) {
     const kinds = [

@@ -124,6 +124,28 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         await stageGames.changed(robot.id, { reset: true });
         res.json({ element: present(saved, { code: true }), restored: v.revision });
     }));
+    // Copy a stage from another of this owner's robots (a setup made once, used on each; the Stage page's "From another
+    // robot", an agent): its elements, a game's code, its pictures and sounds; worlds and players' progress stay behind.
+    r.get(`${P}/copy-sources`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const mine = (await domain.robots.list(robot.owner_subject)).filter((x) => x.id !== robot.id);
+        const sources = [];
+        for (const x of mine.slice(0, 50)) {
+            const els = await store.list(x.id);
+            if (els.length) sources.push({ id: x.id, name: x.name, elements: els.length, kinds: [...new Set(els.map((e) => e.kind))] });
+        }
+        res.json({ sources });
+    }));
+    r.post(`${P}/copy`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const from = await owner(req, String((req.body && req.body.from) || ''));
+        if (from.id === robot.id) fail(422, 'bot.invalid_input', 'copy from another robot');
+        const out = await store.copyFrom(from.id, robot.id, me(req), { replace: !!(req.body && req.body.replace) });
+        await stageGames.changed(robot.id, { reset: true });
+        res.json({ copied: out, elements: (await store.list(robot.id)).map((e) => present(e, { code: true })) });
+    }));
     // A rule's "Run it now" (the Stage page, an agent): its actions at once, as on its time → each one's answer.
     r.post(`${P}/elements/:eid/run`, ...m, wrap(async (req, res) => {
         ready();
