@@ -50,8 +50,9 @@ ${card ? '' : '<p class="stage-replay-tag" data-replay-status>Played by pretend 
  * draws the game as it was at the time the page around it hands it (OpenVibe.Video's watch page: ov-stage-time), and
  * sizes it to that video (ov-bot-video).
  */
-function renderTape({ robot, parentOrigins = [] }) {
-    const body = `<main id="panel" class="stage-tape-host" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}" data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
+function renderTape({ robot, parentOrigins = [], live = false }) {
+    // live: the game as it is now (a channel's card on OpenVibe.Live's home), not a recording's time.
+    const body = `<main id="panel" class="stage-tape-host" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}"${live ? ' data-live' : ''} data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
     // See-through over the video: Chrome shows the page behind a frame only when the frame and its document use the
     // same colour scheme, and a frame left `normal` takes its page's (dark on OpenVibe.Video). So both say light: the
     // watch page gives its frame `color-scheme: light` (the game draws in its own colours either way).
