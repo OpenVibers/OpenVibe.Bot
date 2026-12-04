@@ -289,6 +289,7 @@ function cleanView(view) {
         const x = Number(s.x); const y = Number(s.y);
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         sprites.push({
+            ...(s.dim === true ? { dim: true } : {}),
             id: String(s.id).slice(0, 64), style: NAME.test(String(s.style || '')) ? String(s.style) : '', anim: NAME.test(String(s.anim || '')) ? String(s.anim) : 'idle',
             x: round(Math.min(1.2, Math.max(-0.2, x))), y: round(Math.min(1.2, Math.max(-0.2, y))), size: round(num(s.size, 0.05, 10, 1)),
             flip: s.flip === true, angle: round(num(s.angle, -360, 360, 0)), label: typeof s.label === 'string' ? storable(s.label).slice(0, LIMITS.label) : '',

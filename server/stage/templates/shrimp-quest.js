@@ -230,7 +230,8 @@ module.exports = {
       sprites: all.map((s) => ({
         id: s.id, player: s.id, style: s.style, x: s.x, y: s.y, size: s.size, flip: s.flip,
         anim: Math.hypot(s.vx, s.vy) > 0.015 ? 'swim' : 'idle',
-        label: o.names === false ? '' : (s.away ? s.name + ' (away)' : s.name),
+        label: o.names === false ? '' : s.name,
+        ...(s.away ? { dim: true } : {}),   // its viewer left: drawn faded until it goes
         ...(colors[s.style] ? { tint: colors[s.style] } : {}),
         ...(lvl(s, 'glow') ? { glow: colors[s.style] || '#ffffff' } : {}),
       })),

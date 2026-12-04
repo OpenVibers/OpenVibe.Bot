@@ -84,5 +84,15 @@ const run = (w, ctx, seconds) => { for (let i = 0; i < seconds * 10; i++) game.t
         assert.ok(s.eaten > 0);
         assert.deepStrictEqual([game.saves(w), Object.keys(w.best)], [{}, []]);
     });
+    await check('a shrimp whose viewer left is drawn faded with just its name (no "(away)" on the picture)', () => {
+        const ctx = ctxWith({});
+        const w = {}; game.init(w);
+        game.join(w, { id: 'usr_a', name: 'Ann' }, {}, null, ctx);
+        game.leave(w, { id: 'usr_a' });
+        const s = cleanView(game.view(w, ctx)).sprites[0];
+        assert.deepStrictEqual([s.label, s.dim], ['Ann', true]);
+        game.join(w, { id: 'usr_a', name: 'Ann' }, {}, null, ctx);
+        assert.strictEqual(cleanView(game.view(w, ctx)).sprites[0].dim, undefined, 'back: as bright as anyone');
+    });
     done();
 })();
