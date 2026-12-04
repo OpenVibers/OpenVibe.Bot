@@ -132,6 +132,10 @@ function cleanProps(kind, props = {}) {
     return Object.keys(style).length ? { ...own, style } : own;
 }
 
+// A drawn character's looks and markings (public/stage-view.js draws them).
+const LOOKS = ['plain', 'glass', 'robot', 'paper', 'neon', 'pixel'];
+const PATTERNS = ['none', 'stripes', 'spots', 'band'];
+
 function cleanKindProps(kind, p) {
     if (kind === 'game') {
         const styles = {};
@@ -146,6 +150,12 @@ function cleanKindProps(kind, p) {
             styles[name] = {
                 asset: s.asset ? String(s.asset) : null, frame_w: Math.round(num(s.frame_w, 1, 4096, 64)), frame_h: Math.round(num(s.frame_h, 1, 4096, 64)),
                 faces: s.faces === 'left' ? 'left' : 'right', anims, color: COLOR.test(String(s.color || '')) ? s.color : null,
+                // Drawn (no sheet, or under one): how — plain, glass, robot, paper, neon, pixel; an accent; markings.
+                ...(LOOKS.includes(s.look) ? { look: s.look } : {}),
+                ...(COLOR.test(String(s.accent || '')) ? { accent: s.accent } : {}),
+                ...(PATTERNS.includes(s.pattern) ? { pattern: s.pattern } : {}),
+                // A picture of one frame swims (its body bends); still: it does not.
+                ...(s.still === 'still' ? { still: 'still' } : {}),
             };
         }
         // The game's own options (its meta.options says what they are): kept as set, checked against the schema when the
@@ -294,6 +304,8 @@ function cleanView(view) {
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         sprites.push({
             ...(s.dim === true ? { dim: true } : {}),
+            // How hard it swims, 0 to 1: the drawn shrimp's antennae and swimmerets follow it.
+            ...(Number.isFinite(Number(s.pace)) && s.pace != null ? { pace: round(Math.min(1, Math.max(0, Number(s.pace)))) } : {}),
             id: String(s.id).slice(0, 64), style: NAME.test(String(s.style || '')) ? String(s.style) : '', anim: NAME.test(String(s.anim || '')) ? String(s.anim) : 'idle',
             x: round(Math.min(1.2, Math.max(-0.2, x))), y: round(Math.min(1.2, Math.max(-0.2, y))), size: round(num(s.size, 0.05, 10, 1)),
             flip: s.flip === true, angle: round(num(s.angle, -360, 360, 0)), label: typeof s.label === 'string' ? storable(s.label).slice(0, LIMITS.label) : '',
@@ -449,4 +461,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { LOOKS, PATTERNS, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };

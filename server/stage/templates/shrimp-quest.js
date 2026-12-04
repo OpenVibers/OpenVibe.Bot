@@ -6,7 +6,11 @@
 // Coordinates are shares of the video: x 0 (left) to 1 (right), y 0 (top) to 1 (bottom).
 // ctx.options holds what the owner set on the Stage page (meta.options says what can be set).
 
-const TANK = { left: 0.03, right: 0.97, top: 0.1, floor: 0.93 };
+// The whole video (Maticus, 12-03: shrimp near the bottom "go behind an invisible wall"): the edges, less a shrimp's
+// half-width.
+const TANK = { left: 0.02, right: 0.98, top: 0.06, floor: 0.97 };
+const SINK = 0.014;          // how far a shrimp sinks once it reaches its point, as a share of the video
+const SETTLE_S = 1.6;        // how long it settles (slows, sinks) before it only hovers
 const ACCEL = 0.5;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -107,6 +111,7 @@ module.exports = {
       s.tx = clamp(Number(input.x), TANK.left, TANK.right);
       s.ty = clamp(Number(input.y), TANK.top, TANK.floor);
       s.still = 0;
+      s.arrived = false;
       s.away = 0;
       return;
     }
@@ -159,7 +164,7 @@ module.exports = {
       if (s.still > 4 && world.food.length && sniff > 0) {
         let best = null; let bd = sniff;
         for (const f of world.food) { const d = Math.hypot(f.x - s.x, f.y - s.y); if (d < bd) { bd = d; best = f; } }
-        if (best) { s.tx = best.x; s.ty = best.y; }
+        if (best && (best.x !== s.tx || best.y !== s.ty)) { s.tx = best.x; s.ty = best.y; s.arrived = false; }
       }
       const dx = s.tx - s.x; const dy = s.ty - s.y;
       const dist = Math.hypot(dx, dy);
@@ -171,6 +176,14 @@ module.exports = {
       s.x = clamp(s.x + s.vx * dt, TANK.left, TANK.right);
       s.y = clamp(s.y + s.vy * dt, TANK.top, TANK.floor);
       if (Math.abs(s.vx) > 0.01) s.flip = s.vx < 0;
+      // Arriving: it slows (the pull above shrinks near the point), stops, and sinks a little under its own weight,
+      // then hovers there (the bob is drawn by each viewer's browser, so a still tank sends nothing new).
+      s.pace = Math.min(1, Math.hypot(s.vx, s.vy) / Math.max(0.001, top));
+      if (!s.arrived && dist < 0.006) {
+        s.arrived = true;
+        s.settleAt = world.t;
+        s.ty = clamp(s.ty + SINK, TANK.top, TANK.floor);
+      }
     }
     const eaten = new Set();
     for (const f of world.food) {
@@ -229,7 +242,9 @@ module.exports = {
     return {
       sprites: all.map((s) => ({
         id: s.id, player: s.id, style: s.style, x: s.x, y: s.y, size: s.size, flip: s.flip,
-        anim: Math.hypot(s.vx, s.vy) > 0.015 ? 'swim' : 'idle',
+        // swim while it moves with purpose, settle while it slows and sinks at its point, idle (hovering) after.
+        anim: (s.pace || 0) > 0.35 ? 'swim' : (world.t - (s.settleAt == null ? -99 : s.settleAt) < SETTLE_S ? 'settle' : 'idle'),
+        pace: Math.round((s.pace || 0) * 100) / 100,
         label: o.names === false ? '' : s.name,
         ...(s.away ? { dim: true } : {}),   // its viewer left: drawn faded until it goes
         ...(colors[s.style] ? { tint: colors[s.style] } : {}),

@@ -21,17 +21,20 @@ const { fail } = require('../util');
 const { KINDS } = require('./catalog');
 const { present, sniffImage, sniffAudio } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
+const packs = require('./pack');
+const { fetchPublic } = require('../net/fetch-public');
 
 const MAX_ASSET = 1024 * 1024;
 const MAX_SOUND = 512 * 1024;   // an event sound: short
 const SOUND_TYPES = ['audio/mpeg', 'audio/mp3', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/wave'];
 const MAX_SIDE = 4096;
+const PACK_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'];
 
 /**
  * Mounted twice: on /api/v1 (prefix /robots/:id/stage; a token, a service, an agent) and on Bot's own pages (prefix
  * /panel/:id/stage/api; the owner's session cookie, every change from this site only: guard). Same calls, same checks.
  */
-function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = '/robots/:id/stage', guard = [] }) {
+function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = '/robots/:id/stage', guard = [], fetchUrl = fetchPublic }) {
     const P = prefix;
     const m = [...(Array.isArray(manage) ? manage : [manage]), ...guard];
     const store = domain.stage;
@@ -171,19 +174,43 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
         ready();
         const robot = await owner(req, req.params.id);
         const bytes = Buffer.isBuffer(req.body) ? req.body : null;
-        if (!bytes || !bytes.length) fail(415, 'bot.invalid_asset', 'send the file\'s bytes: a PNG, WebP or GIF picture, or an MP3, OGG or WAV sound');
-        // A sound (the stage's event sounds): known by its bytes too, at most MAX_SOUND.
-        const sound = sniffImage(bytes) ? null : sniffAudio(bytes);
-        if (sound) {
-            if (bytes.length > MAX_SOUND) fail(413, 'bot.invalid_asset', `a sound is at most ${MAX_SOUND / 1024} KB: keep it short`);
-            const sname = String(req.query.name || 'sound').replace(/[^\w .()-]/g, '').slice(0, 80) || 'sound';
-            return res.status(201).json({ asset: await store.putAsset(robot.id, me(req), { name: sname, mime: sound.mime, bytes, width: 0, height: 0 }) });
-        }
-        const kind = sniffImage(bytes);
-        if (!kind) fail(415, 'bot.invalid_asset', 'that is not a PNG, WebP or GIF picture, nor an MP3, OGG or WAV sound');
-        if (!kind.width || !kind.height || kind.width > MAX_SIDE || kind.height > MAX_SIDE) fail(422, 'bot.invalid_asset', `a picture is at most ${MAX_SIDE} px on a side`);
-        const name = String(req.query.name || 'picture').replace(/[^\w .()-]/g, '').slice(0, 80) || 'picture';
-        res.status(201).json({ asset: await store.putAsset(robot.id, me(req), { name, mime: kind.mime, bytes, width: kind.width, height: kind.height }) });
+        res.status(201).json({ asset: await keepAsset(store, robot.id, me(req), bytes, req.query.name) });
+    }));
+    // A picture or sound from a link (an agent that made or found one, a file on the owner's own site): fetched by Bot
+    // over HTTPS from a public address only, checked by its bytes as any upload.
+    r.post(`${P}/assets/from-url`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const body = req.body || {};
+        const got = await fetchUrl(String(body.url || ''), { maxBytes: MAX_ASSET }).catch((e) => fail(422, 'bot.fetch_failed', `could not get that file: ${e.message}`));
+        const name = body.name || decodeURIComponent(String(body.url).split(/[?#]/)[0].split('/').pop() || '').replace(/\.[a-z0-9]{2,4}$/i, '');
+        res.status(201).json({ asset: await keepAsset(store, robot.id, me(req), got.bytes, name) });
+    }));
+    // A pack (server/stage/pack.js, ov-stage-pack@1): one .zip with a pack.json and its files. Its characters become
+    // the game's (mode=merge adds them to the ones it has), its sounds the game's, its pictures the stage's.
+    r.post(`${P}/pack`, ...m, express.raw({ type: PACK_TYPES, limit: packs.LIMITS.zip }), wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const bytes = Buffer.isBuffer(req.body) ? req.body : null;
+        if (!bytes || !bytes.length) fail(415, 'bot.invalid_pack', 'send the pack\'s .zip as the body (Content-Type: application/zip)');
+        const out = await packs.importPack({ store, stageGames, templates: TEMPLATES }, robot.id, me(req), bytes, { mode: req.query.mode === 'merge' ? 'merge' : 'replace' });
+        res.status(201).json({ imported: out, elements: (await store.list(robot.id)).map((e) => present(e, { code: true })), assets: await store.assets(robot.id) });
+    }));
+    r.post(`${P}/pack/from-url`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const body = req.body || {};
+        const got = await fetchUrl(String(body.url || ''), { maxBytes: packs.LIMITS.zip, timeoutMs: 30_000 }).catch((e) => fail(422, 'bot.fetch_failed', `could not get that pack: ${e.message}`));
+        const out = await packs.importPack({ store, stageGames, templates: TEMPLATES }, robot.id, me(req), got.bytes, { mode: body.mode === 'merge' ? 'merge' : 'replace' });
+        res.status(201).json({ imported: out, elements: (await store.list(robot.id)).map((e) => present(e, { code: true })), assets: await store.assets(robot.id) });
+    }));
+    // The stage as a pack: to keep, to share, to load on another robot or another person's stage.
+    r.get(`${P}/pack`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        const zip = await packs.exportPack({ store, stageGames }, robot);
+        const file = `${String(robot.name || 'stage').replace(/[^\w-]+/g, '-').slice(0, 40) || 'stage'}-stage-pack.zip`;
+        res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${file}"`, 'Cache-Control': 'no-store' }).send(zip);
     }));
     r.delete(`${P}/assets/:aid`, ...m, wrap(async (req, res) => {
         ready();
@@ -214,4 +241,24 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, prefix = 
     }));
 }
 
-module.exports = { stageRoutes, MAX_ASSET };
+/**
+ * Check a file by its bytes and keep it on a robot's stage: a PNG, WebP or GIF picture (at most MAX_SIDE a side) or an
+ * MP3, OGG or WAV sound (at most MAX_SOUND). The upload, a link and the agents' tools all come here. → the asset
+ */
+async function keepAsset(store, robotId, subject, bytes, name) {
+    if (!bytes || !bytes.length) fail(415, 'bot.invalid_asset', 'send the file\'s bytes: a PNG, WebP or GIF picture, or an MP3, OGG or WAV sound');
+    if (bytes.length > MAX_ASSET) fail(413, 'bot.invalid_asset', `a file is at most ${MAX_ASSET / 1024} KB (WebP keeps transparency and is small)`);
+    const clean = (v, d) => String(v || d).replace(/[^\w .()-]/g, '').slice(0, 80) || d;
+    // A sound (the stage's event sounds): known by its bytes too, at most MAX_SOUND.
+    const sound = sniffImage(bytes) ? null : sniffAudio(bytes);
+    if (sound) {
+        if (bytes.length > MAX_SOUND) fail(413, 'bot.invalid_asset', `a sound is at most ${MAX_SOUND / 1024} KB: keep it short`);
+        return store.putAsset(robotId, subject, { name: clean(name, 'sound'), mime: sound.mime, bytes, width: 0, height: 0 });
+    }
+    const kind = sniffImage(bytes);
+    if (!kind) fail(415, 'bot.invalid_asset', 'that is not a PNG, WebP or GIF picture, nor an MP3, OGG or WAV sound');
+    if (!kind.width || !kind.height || kind.width > MAX_SIDE || kind.height > MAX_SIDE) fail(422, 'bot.invalid_asset', `a picture is at most ${MAX_SIDE} px on a side`);
+    return store.putAsset(robotId, subject, { name: clean(name, 'picture'), mime: kind.mime, bytes, width: kind.width, height: kind.height });
+}
+
+module.exports = { stageRoutes, keepAsset, MAX_ASSET, MAX_SOUND };

@@ -572,7 +572,35 @@ curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/elements/stg_…/v
 # clears this one first); the robots with a stage you can copy from
 curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/copy -H "Authorization: Bearer $TOKEN" \\
   -H 'Content-Type: application/json' -d '{"from":"rob_…","replace":false}'
-curl https://openvibe.bot/api/v1/robots/rob_…/stage/copy-sources -H "Authorization: Bearer $TOKEN"`;
+curl https://openvibe.bot/api/v1/robots/rob_…/stage/copy-sources -H "Authorization: Bearer $TOKEN"
+
+# A picture or sound from a link (HTTPS, a public address; checked by its bytes as any upload)
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/assets/from-url -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com/glass-shrimp.webp","name":"Glass shrimp"}'
+
+# A pack: load one (its characters become the game's; ?mode=merge adds them), from a file or a link, and download any
+# stage as one
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/pack -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/zip' --data-binary @shrimp-pack.zip
+curl -X POST https://openvibe.bot/api/v1/robots/rob_…/stage/pack/from-url -H "Authorization: Bearer $TOKEN" \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com/shrimp-pack.zip","mode":"merge"}'
+curl -o my-stage.zip https://openvibe.bot/api/v1/robots/rob_…/stage/pack -H "Authorization: Bearer $TOKEN"`;
+
+const STAGE_PACK = `{
+  "format": "ov-stage-pack@1",
+  "name": "Shrimp Quest by Maticus",
+  "by": "Maticus",
+  "template": "shrimp-quest",
+  "characters": [
+    { "key": "mecha", "label": "Micro Mecha Lobster", "color": "#c8102e",
+      "sheet": "sheets/mecha.webp", "frame_w": 204, "frame_h": 112, "faces": "left",
+      "anims": { "idle": { "row": 0, "frames": 12, "fps": 6 },
+                 "swim": { "row": 1, "frames": 12, "fps": 10 },
+                 "settle": { "row": 2, "frames": 10, "fps": 6 } } }
+  ],
+  "sounds": { "eat": { "file": "sounds/plop.wav", "volume": 0.6 } },
+  "pictures": [{ "file": "art/sign.png", "name": "Sign" }]
+}`;
 
 function renderStagePage({ config }) {
     const kinds = [
@@ -633,12 +661,16 @@ ${code(STAGE_OPTIONS)}
 <section class="card"><h2>Sprites</h2>
 <p>Upload PNG sprite sheets with transparency (WebP and GIF work too; at most 1 MB and 4096 px a side). One row per animation, frames left to right, all the same size, the character facing right (or say <code>"faces": "left"</code>). Then give each style its sheet:</p>
 ${code(STAGE_STYLES)}
-<p>A style without a sheet is drawn as a shrimp of that colour, so a game works before the art is ready. WebM with transparency does not play in Safari, and Lottie is heavy for dozens of sprites at once, so sheets it is.</p>
-<p>Have a loop on a green or blue screen (an MP4, a WebM or a GIF)? On the Stage page, a character's Look has <strong>From a video or GIF</strong>: your browser takes 8 to 32 frames through the clip, finds the screen's colour in the corners (or you say green, blue, or none for art that already has transparency), keys it out and takes its colour off the edges, crops every frame to what they all show, scales them to the height you pick and packs them in one row. You see it play over a tank, change anything and see it again, then <em>Use it</em>: it is uploaded as a picture (PNG, or WebP when PNG is over 1 MB) and set as that character's sheet, idle and swim. The clip never leaves your browser; only the finished sheet is uploaded.</p>
+<p>Rows a game plays: Shrimp Quest plays <code>swim</code> while a shrimp swims, <code>settle</code> while it slows, stops and sinks a little at its point, and <code>idle</code> while it hovers there (each viewer's browser adds the hover's gentle rise and fall). A sheet without a row plays its <code>idle</code>. A change of direction is drawn as a turn, a quarter second through edge-on, never a flip.</p>
+<p>A style without a sheet is drawn for you, live in each viewer's browser, so a game works before any art exists: its antennae reach forward while it hovers and sweep back as it swims, and its swimmerets flutter, blurred, while it swims. Give it a look: <code>{ "look": "glass", "color": "#ff6a3d", "accent": "#ffb347", "pattern": "band" }</code>. Looks are <code>plain</code>, <code>glass</code> (clear, its gut showing), <code>robot</code> (metal plates, rivets, a lit eye), <code>paper</code> (a cut-out with its shadow), <code>neon</code> and <code>pixel</code>; markings are <code>stripes</code>, <code>spots</code> and <code>band</code> (a stripe down its back). On the Stage page, Look has them all and <em>Surprise me</em>. A single picture (a sheet of one frame) swims too: its body bends, the tail end most (<code>"still": "still"</code> keeps it still). WebM with transparency does not play in Safari, and Lottie is heavy for dozens of sprites at once, so sheets it is.</p>
+<p>Have a loop on a green or blue screen (an MP4, a WebM or a GIF)? On the Stage page, a character's Look has <strong>From a video or GIF</strong>: your browser takes 8 to 32 frames through the clip, finds the screen's colour in the corners (or you say green, blue, or none for art that already has transparency), keys it out and takes its colour off the edges, keeps the character in place (each frame centred on what it shows, so a shrimp that swam up in the clip does not drift inside its sprite; switch it off to keep the clip's movement), takes all of the clip or a third of it (a loop that rests, swims and settles gives a row for each), scales them to the height you pick and packs them in one row. You see it play over a tank, change anything and see it again, then <em>Use it</em>: it is uploaded as a picture (PNG, or WebP when PNG is over 1 MB) and set as that character's sheet, idle and swim. The clip never leaves your browser; only the finished sheet is uploaded.</p>
 <h3>Sounds</h3>
 <p>Short sounds go up the same way (MP3, OGG or WAV, up to 512 KB; known by their bytes). A game says which moments it has in <code>meta.events</code> (<code>{ eat: 'A shrimp eats a pellet' }</code>, the <code>type</code>s of its view's events), and its element's <code>props.sounds</code> gives each one a sound and how loud: <code>{ "eat": { "asset": "&lt;the sound's id&gt;", "ext": "wav", "volume": 0.6 } }</code>. Viewers' browsers play them once they tap the stream (a burst of the same moment is one sound), and a Sound switch on the stream mutes them for that viewer, remembered.</p></section>
+<section class="card" id="packs"><h2>Packs</h2>
+<p>A pack is a stage's art in one .zip: a <code>pack.json</code> and the files it names. Loading one checks every file as an upload would, puts them on the stage and sets them on its game: its characters (each one's sheet, frame size, which way it faces and its rows) become the ones viewers pick from (or join them: <em>merge</em>), its sounds the game's, its pictures the stage's. A stage with no game gets the pack's <code>template</code>. Any stage downloads as a pack, so art made once loads on another robot, or on a friend's stream. On the Stage page: Add, <strong>A pack</strong>. At most 64 files, 16 MB packed, 24 MB unpacked; each picture 1 MB and 4096 px, each sound 512 KB.</p>
+${code(STAGE_PACK)}</section>
 <section class="card"><h2>The API and your agent</h2>
-<p>Your agent on OpenVibe.Codes (or any agent you connect to OpenVibe Bot on the Apps page) has the stage as tools: <code>stage</code>, <code>stage_template</code>, <code>stage_game_check</code>, <code>stage_element_save</code>, <code>stage_element_remove</code> and <code>stage_tool</code>, on <code>POST /mcp</code>. Ask it "put Shrimp Quest on my tank and add a counter" and it does, as you. The same calls over the API:</p>
+<p>Your agent on OpenVibe.Codes (or any agent you connect to OpenVibe Bot on the Apps page) has the stage as tools: <code>stage</code>, <code>stage_template</code>, <code>stage_game_check</code>, <code>stage_element_save</code>, <code>stage_element_remove</code>, <code>stage_tool</code>, <code>stage_asset_add</code> (a picture or sound from a link or as base64) and <code>stage_pack_import</code> (a pack from a link or as base64), on <code>POST /mcp</code>. Ask it "put Shrimp Quest on my tank and add a counter", or "make me a glass shrimp character and put it in the game", and it does, as you. The same calls over the API:</p>
 ${code(STAGE_CALLS)}</section>
 <section class="card" id="shrimp-quest"><h2>Shrimp Quest</h2>
 <p>The first game, for a tank of opae ula: viewers pick a shrimp (yours: names and colours are options, sprite sheets are Look), tap where it swims, and grow by eating the food you drop (where you tap, or at random) or that the tank drops by itself on a timer. Whoever reaches a pellet first eats it; growth, pellets and upgrades (a faster tail, a better nose, a glow) are kept per account; the biggest ever and the hungriest are its boards. Speed, growth, the biggest size, food, smell, how long a shrimp stays after its viewer leaves, names and upgrade prices are all options. You remove a shrimp, clear the food or reset the tank from the overlay. Read its code with <code>stage_template</code> or <code>GET /api/v1/robots/rob_…/stage/templates/shrimp-quest</code>.</p></section>

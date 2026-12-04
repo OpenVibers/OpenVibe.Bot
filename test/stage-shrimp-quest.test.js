@@ -84,6 +84,41 @@ const run = (w, ctx, seconds) => { for (let i = 0; i < seconds * 10; i++) game.t
         assert.ok(s.eaten > 0);
         assert.deepStrictEqual([game.saves(w), Object.keys(w.best)], [{}, []]);
     });
+    await check('Maticus\'s settle: it swims, slows at its point, sinks a little, settles, then hovers; the tank reaches the edges', () => {
+        const ctx = ctxWith({ speed: 0.3 });
+        const w = {}; game.init(w);
+        game.join(w, { id: 'usr_a', name: 'Ann' }, {}, null, ctx);
+        const s = w.shrimp.usr_a;
+        s.x = 0.2; s.y = 0.5;
+        game.input(w, { id: 'usr_a' }, { type: 'tap', x: 0.7, y: 0.5 }, ctx);
+        run(w, ctx, 0.8);
+        let v = cleanView(game.view(w, ctx)).sprites[0];
+        assert.deepStrictEqual([v.anim, v.pace > 0.35], ['swim', true]);
+        run(w, ctx, 4);
+        assert.ok(Math.abs(s.x - 0.7) < 0.01, `at its point: ${s.x}`);
+        assert.ok(s.ty > 0.5 && s.ty <= 0.5 + 0.015, 'and sinks a little under it');
+        v = cleanView(game.view(w, ctx)).sprites[0];
+        assert.ok(['settle', 'idle'].includes(v.anim) && v.pace < 0.35, JSON.stringify(v));
+        run(w, ctx, 3);
+        assert.strictEqual(cleanView(game.view(w, ctx)).sprites[0].anim, 'idle', 'then it hovers');
+        game.input(w, { id: 'usr_a' }, { type: 'tap', x: 0.5, y: 1 }, ctx);
+        run(w, ctx, 5);
+        assert.ok(s.y > 0.95, `to the bottom edge, no invisible wall: ${s.y}`);
+    });
+
+    await check('a character drawn in a look (no art needed): its look, accent and markings are kept; anything else is dropped', () => {
+        const { cleanElement } = require('../server/stage/catalog');
+        const c = cleanElement({ kind: 'game', props: { template: 'shrimp-quest', styles: {
+            glass: { look: 'glass', color: '#ff6a3d', accent: '#ffb347', pattern: 'band' },
+            bot: { look: 'robot', accent: '#ffd400', pattern: 'stripes', still: 'still' },
+            odd: { look: 'velvet', accent: 'gold', pattern: 'plaid' },
+        } } });
+        const st = c.props.styles;
+        assert.deepStrictEqual([st.glass.look, st.glass.accent, st.glass.pattern, st.glass.asset], ['glass', '#ffb347', 'band', null]);
+        assert.deepStrictEqual([st.bot.look, st.bot.pattern, st.bot.still], ['robot', 'stripes', 'still']);
+        assert.deepStrictEqual([st.odd.look, st.odd.accent, st.odd.pattern], [undefined, undefined, undefined]);
+    });
+
     await check('a shrimp whose viewer left is drawn faded with just its name (no "(away)" on the picture)', () => {
         const ctx = ctxWith({});
         const w = {}; game.init(w);

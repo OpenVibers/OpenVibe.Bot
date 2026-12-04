@@ -116,7 +116,9 @@
         // but never the bottom strip, where the player keeps its own controls.
         // Taps are the game's only over its play area (elsewhere they reach the video, as without a game).
         const A = playArea();
-        const bottom = overlayMode ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
+        // Live sends the video's shape and keeps its own bar above this layer (it takes its presses): the whole picture
+        // is the game's. Any other page: the bottom strip stays the player's.
+        const bottom = overlayMode && !pageAspect ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
         Object.assign(hit.style, { left: `${A.x}px`, top: `${A.y}px`, width: `${A.w}px`, height: `${Math.max(0, bottom - A.y)}px` });
         placeElements();
         if (frame && frame.game && isNarrow() !== narrowNow) renderChrome();   // turned: the phone's way or the computer's
@@ -180,7 +182,9 @@
             seen.add(s.id);
             const had = sprites.get(s.id);
             const now = had ? current(had, t) : { x: s.x, y: s.y, size: s.size };
-            sprites.set(s.id, { from: now, to: { x: s.x, y: s.y, size: s.size }, at: t, s });
+            // A change of direction is a turn of a quarter second, not a flip (Maticus: "a 3-4 frame turn").
+            const turn = had && !!had.s.flip !== !!s.flip ? { from: !!had.s.flip, at: t } : (had && had.turn && t - had.turn.at < TURN_MS ? had.turn : null);
+            sprites.set(s.id, { from: now, to: { x: s.x, y: s.y, size: s.size }, at: t, s, turn });
         }
         for (const id of [...sprites.keys()]) if (!seen.has(id)) sprites.delete(id);
         dots = v.dots || [];
@@ -262,6 +266,18 @@
     }
 
     // ── Drawing ──────────────────────────────────────────────────────────────────────────────────────────────────
+    const TURN_MS = 260;
+    /** Where a sprite faces now: its old way, turning through edge-on, its new way. → { flip, sx, edge } */
+    function facing(rec, t) {
+        if (!rec.turn || motion() === 'off') return { flip: !!rec.s.flip, sx: 1, edge: 0 };
+        const k = clamp((t - rec.turn.at) / TURN_MS, 0, 1);
+        if (k >= 1) { rec.turn = null; return { flip: !!rec.s.flip, sx: 1, edge: 0 }; }
+        const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);   // eased in and out
+        const c = Math.cos(Math.PI * e);
+        // Edge-on it is never nothing: a narrow body seen from the front.
+        const sx = Math.sign(c || 1) * Math.max(0.16, Math.abs(c));
+        return { flip: rec.turn.from, sx, edge: 1 - Math.abs(c) };
+    }
     function current(rec, t) {
         const k = clamp((t - rec.at) / interval, 0, 1);
         return { x: rec.from.x + (rec.to.x - rec.from.x) * k, y: rec.from.y + (rec.to.y - rec.from.y) * k, size: rec.from.size + (rec.to.size - rec.from.size) * k };
@@ -326,8 +342,12 @@
                 g.fillStyle = grad; g.beginPath(); g.arc(X(p.x), Y(p.y), r, 0, Math.PI * 2); g.fill();
             } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6, 0, Math.PI * 2); g.stroke(); }
             if (s.dim) g.globalAlpha = 0.4;   // its viewer is away: faded, not labelled "(away)"
-            if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y), L, s.flip);
-            else drawShrimp(X(p.x), Y(p.y), L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', s.flip);
+            const face = facing(rec, t);
+            // Hovering, it rises and falls a little (drawn here: the world stays still).
+            const bob = s.anim === 'idle' && motion() !== 'off' ? Math.sin(secs * 1.7 + hash(s.id) * 3) * L * 0.035 : 0;
+            const pace = typeof s.pace === 'number' ? s.pace : (s.anim === 'swim' ? 1 : 0);
+            if (img && img.complete && img.naturalWidth) drawSheet(img, st, s.anim, secs + hash(s.id), X(p.x), Y(p.y) + bob, L, face.flip, { ...face, pace });
+            else drawShrimp(X(p.x), Y(p.y) + bob, L, (st && st.color) || s.tint || colorOf(s.style, st), secs + hash(s.id), s.anim === 'swim', face.flip, pace, face, st);
             g.globalAlpha = 1;
             if (s.label) names.push({ text: s.label, x: X(p.x), y: Y(p.y) - L * 0.55, mine, dim: !!s.dim });
         }
@@ -371,55 +391,181 @@
         g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.65)'; g.strokeText(text, x, y);
         g.fillStyle = strong ? '#ffffff' : 'rgba(255,255,255,0.9)'; g.fillText(text, x, y);
     }
-    function drawSheet(img, st, anim, secs, x, y, L, flip) {
+    function drawSheet(img, st, anim, secs, x, y, L, flip, face = { sx: 1, edge: 0 }) {
         const anims = st.anims || {};
-        const a = anims[anim] || anims.idle || { row: 0, frames: 1, fps: 0 };
+        // A sheet without the moment's own row plays its nearest: settle → idle, turn → idle.
+        const a = anims[anim] || (anim === 'settle' && anims.swim && !anims.idle ? anims.swim : null) || anims.idle || { row: 0, frames: 1, fps: 0 };
         const f = a.frames > 1 && a.fps > 0 && motion() !== 'off' ? Math.floor(secs * a.fps) % a.frames : 0;
         const w = L; const h = L * st.frame_h / st.frame_w;
         const mirror = st.faces === 'left' ? !flip : flip;
-        g.save(); g.translate(x, y); if (mirror) g.scale(-1, 1);
-        g.drawImage(img, f * st.frame_w, a.row * st.frame_h, st.frame_w, st.frame_h, -w / 2, -h / 2, w, h);
+        g.save(); g.translate(x, y); g.scale((mirror ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
+        if (face.edge > 0.5) g.filter = `brightness(${1 - 0.25 * (face.edge - 0.5)})`;
+        const pace = typeof face.pace === 'number' ? face.pace : anim === 'swim' ? 1 : 0;
+        if (a.frames <= 1 && st.still !== 'still' && motion() !== 'off') {
+            // One picture, no frames: it swims anyway. Its body bends in strips, the tail end most, faster as it swims.
+            const n = 14; const sw = st.frame_w / n; const dw = w / n;
+            const rate = 2.2 + 9 * pace; const amp = h * (0.025 + 0.06 * pace);
+            for (let i = 0; i < n; i++) {
+                const u = (i + 0.5) / n;
+                const tail = st.faces === 'left' ? u : 1 - u;   // 0 at its head, 1 at its tail, whichever way the art faces
+                const dy = Math.sin(secs * rate - tail * 3.2) * amp * tail * tail;
+                g.drawImage(img, f * st.frame_w + i * sw, a.row * st.frame_h, sw + 0.6, st.frame_h, -w / 2 + i * dw, -h / 2 + dy, dw + 0.6, h);
+            }
+        } else g.drawImage(img, f * st.frame_w, a.row * st.frame_h, st.frame_w, st.frame_h, -w / 2, -h / 2, w, h);
         g.restore();
     }
-    /** A small shrimp (an opae ula) in one colour, facing right unless flipped; its legs flutter, its tail flicks to swim. */
-    function drawShrimp(x, y, L, color, secs, swim, flip) {
+    // A character with no sprite sheet is drawn, in a look: its style's { look, color, accent, pattern }.
+    const LOOKS = ['plain', 'glass', 'robot', 'paper', 'neon', 'pixel'];
+    const PATTERNS = ['none', 'stripes', 'spots', 'band'];
+    let pixelCanvas = null;
+    /**
+     * A small shrimp (an opae ula), facing right unless flipped. Its legs flutter, its tail flicks to swim; its antennae
+     * reach forward at rest and sweep back as it swims (pace); face turns it through edge-on. st: its style (the look).
+     */
+    function drawShrimp(x, y, L, color, secs, swim, flip, pace = swim ? 1 : 0, face = { sx: 1, edge: 0 }, st = null) {
+        const look = st && LOOKS.includes(st.look) ? st.look : 'plain';
+        if (look === 'pixel') return drawPixel(x, y, L, color, secs, swim, flip, pace, face, st);
+        const accent = st && /^#[0-9a-f]{6}$/i.test(String(st.accent || '')) ? st.accent : shade(color, 0.55);
+        const pattern = st && PATTERNS.includes(st.pattern) ? st.pattern : 'none';
         const still = motion() === 'off';
-        g.save(); g.translate(x, y); if (flip) g.scale(-1, 1);
+        g.save(); g.translate(x, y); g.scale((flip ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
         const bend = still ? 0 : swim ? Math.sin(secs * 14) * 0.2 : Math.sin(secs * 2) * 0.04;
         const N = 7; const pts = [];
         for (let i = 0; i <= N; i++) {
             const u = i / N;
             pts.push([(u - 0.5) * L, -Math.sin(u * Math.PI) * 0.12 * L + (1 - u) * (1 - u) * bend * L * 0.6, (0.05 + 0.11 * Math.sin(Math.min(1, u * 1.2) * Math.PI * 0.85)) * L]);
         }
-        g.strokeStyle = shade(color, -0.3); g.lineWidth = Math.max(1, L * 0.022); g.lineCap = 'round';
+        const body = () => {
+            g.beginPath();
+            pts.forEach(([px, py, w], i) => (i ? g.lineTo(px, py - w) : g.moveTo(px, py - w)));
+            for (let i = N; i >= 0; i--) { const [px, py, w] = pts[i]; g.lineTo(px, py + w * 0.75); }
+            g.closePath();
+        };
+        const glow = (c, k) => { if (!still || look === 'neon') { g.shadowColor = c; g.shadowBlur = k * L; } };
+        const noGlow = () => { g.shadowBlur = 0; };
+        // Paper: the cut-out's shadow on the water behind it.
+        if (look === 'paper') { g.save(); g.translate(0.03 * L, 0.035 * L); body(); g.fillStyle = 'rgba(0, 0, 0, 0.28)'; g.fill(); g.restore(); }
+        // Swimmerets: they flutter fast while it swims (ghosts behind each one make the blur) and paddle slowly at rest.
+        const legColor = { plain: shade(color, -0.3), glass: shade(color, 0.25), robot: shade(color, -0.55), paper: shade(color, -0.12), neon: color }[look];
+        g.strokeStyle = legColor; g.lineWidth = Math.max(1, L * (look === 'paper' ? 0.034 : look === 'robot' ? 0.026 : 0.022)); g.lineCap = look === 'paper' ? 'butt' : 'round';
+        if (look === 'neon') glow(color, 0.12);
+        const rate = 6 + 26 * pace;
+        const ghosts = still ? 1 : pace > 0.3 ? 3 : 1;
+        const legAlpha = look === 'glass' ? 0.55 : 1;
         for (let i = 2; i <= 5; i++) {
             const [px, py, w] = pts[i];
-            const k = still ? 0 : Math.sin(secs * (swim ? 18 : 6) + i) * 0.035 * L;
-            g.beginPath(); g.moveTo(px, py + w * 0.6); g.lineTo(px + k - 0.02 * L, py + w * 0.6 + 0.08 * L); g.stroke();
+            for (let gh = 0; gh < ghosts; gh++) {
+                const k = still ? 0 : Math.sin(secs * rate + i - gh * 0.55) * (0.03 + 0.02 * pace) * L;
+                g.globalAlpha = legAlpha * (gh ? 0.28 / gh : 1);
+                g.beginPath(); g.moveTo(px, py + w * 0.6); g.lineTo(px + k - 0.02 * L, py + w * 0.6 + 0.08 * L); g.stroke();
+            }
         }
-        g.beginPath();
-        pts.forEach(([px, py, w], i) => (i ? g.lineTo(px, py - w) : g.moveTo(px, py - w)));
-        for (let i = N; i >= 0; i--) { const [px, py, w] = pts[i]; g.lineTo(px, py + w * 0.75); }
-        g.closePath();
-        const grad = g.createLinearGradient(0, -0.2 * L, 0, 0.12 * L);
-        grad.addColorStop(0, shade(color, 0.25)); grad.addColorStop(1, shade(color, -0.25));
-        g.fillStyle = grad; g.globalAlpha = 0.93; g.fill(); g.globalAlpha = 1;
-        g.strokeStyle = shade(color, -0.35); g.lineWidth = Math.max(0.6, L * 0.01);
+        g.globalAlpha = 1; noGlow();
+        // The body, by its look.
+        body();
+        if (look === 'glass') {
+            g.fillStyle = color; g.globalAlpha = 0.3; g.fill(); g.globalAlpha = 1;
+        } else if (look === 'robot') {
+            const m = g.createLinearGradient(0, -0.2 * L, 0, 0.12 * L);
+            m.addColorStop(0, shade(color, 0.6)); m.addColorStop(0.3, color); m.addColorStop(0.5, shade(color, -0.4)); m.addColorStop(0.68, shade(color, 0.12)); m.addColorStop(1, shade(color, -0.55));
+            g.fillStyle = m; g.fill();
+        } else if (look === 'paper') {
+            g.fillStyle = color; g.fill();
+        } else if (look === 'neon') {
+            g.fillStyle = 'rgba(8, 10, 24, 0.86)'; g.fill();
+        } else {
+            const grad = g.createLinearGradient(0, -0.2 * L, 0, 0.12 * L);
+            grad.addColorStop(0, shade(color, 0.25)); grad.addColorStop(1, shade(color, -0.25));
+            g.fillStyle = grad; g.globalAlpha = 0.93; g.fill(); g.globalAlpha = 1;
+        }
+        // Its markings, inside the body.
+        if (pattern !== 'none') {
+            g.save(); body(); g.clip();
+            g.globalAlpha = look === 'glass' ? 0.45 : 0.7; g.fillStyle = accent; g.strokeStyle = accent;
+            if (pattern === 'stripes') {
+                for (let i = 2; i < N; i += 1) { const [px, py, w] = pts[i]; g.fillRect(px - 0.035 * L, py - w - 0.02 * L, 0.04 * L, w * 2); }
+            } else if (pattern === 'spots') {
+                for (let i = 1; i < N; i++) { const [px, py, w] = pts[i]; g.beginPath(); g.arc(px + ((i * 37) % 7 - 3) * 0.006 * L, py - w * (0.25 + ((i * 53) % 5) * 0.08), Math.max(0.8, 0.022 * L), 0, Math.PI * 2); g.fill(); }
+            } else if (pattern === 'band') {
+                g.lineWidth = Math.max(1, 0.035 * L); g.lineCap = 'round'; g.beginPath();
+                pts.slice(1, N).forEach(([px, py, w], i) => (i ? g.lineTo(px, py - w * 0.62) : g.moveTo(px, py - w * 0.62)));
+                g.stroke();
+            }
+            g.restore(); g.globalAlpha = 1;
+        }
+        // Outline and segments.
+        if (look === 'glass') {
+            // Its gut, a thin line through the clear body, and the light on its back.
+            g.strokeStyle = accent; g.globalAlpha = 0.65; g.lineWidth = Math.max(0.6, L * 0.014); g.beginPath();
+            pts.slice(1, N).forEach(([px, py], i) => (i ? g.lineTo(px, py - 0.01 * L) : g.moveTo(px, py - 0.01 * L))); g.stroke();
+            g.strokeStyle = '#ffffff'; g.globalAlpha = 0.55; g.lineWidth = Math.max(0.8, L * 0.018); g.beginPath();
+            pts.slice(2, N - 1).forEach(([px, py, w], i) => (i ? g.lineTo(px, py - w * 0.78) : g.moveTo(px, py - w * 0.78))); g.stroke();
+            g.globalAlpha = 0.85; body(); g.strokeStyle = shade(color, 0.35); g.lineWidth = Math.max(0.6, L * 0.012); g.stroke(); g.globalAlpha = 1;
+        } else if (look === 'neon') {
+            glow(color, 0.25); body(); g.strokeStyle = color; g.lineWidth = Math.max(1, L * 0.02); g.stroke(); noGlow();
+        } else if (look === 'paper') {
+            body(); g.strokeStyle = shade(color, -0.25); g.lineWidth = Math.max(0.6, L * 0.008); g.stroke();
+        }
+        const seam = { plain: shade(color, -0.35), glass: shade(color, 0.4), robot: shade(color, -0.65), paper: shade(color, 0.28), neon: color }[look];
+        g.strokeStyle = seam; g.lineWidth = Math.max(0.6, L * (look === 'robot' ? 0.016 : 0.01)); g.globalAlpha = look === 'neon' ? 0.55 : 1;
         for (let i = 2; i < N - 1; i++) { const [px, py, w] = pts[i]; g.beginPath(); g.moveTo(px, py - w); g.lineTo(px - 0.015 * L, py + w * 0.7); g.stroke(); }
-        const [tx, ty] = pts[0];
-        g.fillStyle = shade(color, -0.1);
-        g.beginPath(); g.moveTo(tx + 0.02 * L, ty); g.lineTo(tx - 0.15 * L, ty - 0.09 * L - bend * 0.12 * L); g.lineTo(tx - 0.1 * L, ty); g.lineTo(tx - 0.15 * L, ty + 0.08 * L - bend * 0.12 * L); g.closePath(); g.fill();
-        const [hx, hy, hw] = pts[N];
-        g.fillStyle = shade(color, 0.1);
-        g.beginPath(); g.moveTo(hx, hy - hw * 0.4); g.lineTo(hx + 0.12 * L, hy - hw * 0.9); g.lineTo(hx, hy); g.closePath(); g.fill();
-        g.fillStyle = '#121212'; g.beginPath(); g.arc(hx - 0.05 * L, hy - hw * 0.55, Math.max(1.2, 0.028 * L), 0, Math.PI * 2); g.fill();
-        g.strokeStyle = shade(color, -0.15); g.lineWidth = Math.max(0.6, L * 0.011);
-        for (const k of [0, 1]) {
-            const wave = still ? 0 : Math.sin(secs * 3 + k * 1.7) * 0.08 * L;
-            g.beginPath(); g.moveTo(hx - 0.02 * L, hy - hw * 0.3);
-            g.quadraticCurveTo(hx + 0.3 * L, hy - 0.28 * L + wave, hx + 0.62 * L, hy - 0.08 * L + wave * 1.4 + k * 0.08 * L); g.stroke();
+        g.globalAlpha = 1;
+        if (look === 'robot') {
+            // Rivets on each plate, in the accent.
+            g.fillStyle = accent;
+            for (let i = 2; i < N - 1; i++) { const [px, py, w] = pts[i]; g.beginPath(); g.arc(px + 0.035 * L, py - w * 0.55, Math.max(0.7, 0.012 * L), 0, Math.PI * 2); g.fill(); }
         }
+        // The tail fan.
+        const [tx, ty] = pts[0];
+        g.beginPath(); g.moveTo(tx + 0.02 * L, ty); g.lineTo(tx - 0.15 * L, ty - 0.09 * L - bend * 0.12 * L); g.lineTo(tx - 0.1 * L, ty); g.lineTo(tx - 0.15 * L, ty + 0.08 * L - bend * 0.12 * L); g.closePath();
+        if (look === 'neon') { g.fillStyle = 'rgba(8, 10, 24, 0.86)'; g.fill(); glow(color, 0.2); g.strokeStyle = color; g.lineWidth = Math.max(1, L * 0.016); g.stroke(); noGlow(); }
+        else if (look === 'glass') { g.fillStyle = color; g.globalAlpha = 0.3; g.fill(); g.globalAlpha = 0.8; g.strokeStyle = shade(color, 0.35); g.lineWidth = Math.max(0.6, L * 0.01); g.stroke(); g.globalAlpha = 1; }
+        else { g.fillStyle = look === 'robot' ? shade(color, -0.25) : look === 'paper' ? shade(color, -0.06) : shade(color, -0.1); g.fill(); if (look === 'robot') { g.strokeStyle = accent; g.lineWidth = Math.max(0.6, L * 0.01); g.stroke(); } }
+        // The head's point, the eye.
+        const [hx, hy, hw] = pts[N];
+        g.beginPath(); g.moveTo(hx, hy - hw * 0.4); g.lineTo(hx + 0.12 * L, hy - hw * 0.9); g.lineTo(hx, hy); g.closePath();
+        if (look === 'neon') { glow(color, 0.15); g.strokeStyle = color; g.lineWidth = Math.max(1, L * 0.014); g.stroke(); noGlow(); }
+        else { g.fillStyle = look === 'glass' ? shade(color, 0.3) : shade(color, 0.1); g.globalAlpha = look === 'glass' ? 0.6 : 1; g.fill(); g.globalAlpha = 1; }
+        const eyeR = Math.max(1.2, 0.028 * L);
+        if (look === 'robot' || look === 'neon') {
+            glow(look === 'robot' ? accent : '#ffffff', 0.18);
+            g.fillStyle = look === 'robot' ? accent : '#ffffff'; g.beginPath(); g.arc(hx - 0.05 * L, hy - hw * 0.55, eyeR, 0, Math.PI * 2); g.fill(); noGlow();
+        } else {
+            g.fillStyle = '#121212'; g.beginPath(); g.arc(hx - 0.05 * L, hy - hw * 0.55, eyeR, 0, Math.PI * 2); g.fill();
+            if (look !== 'paper' && L > 40) { g.fillStyle = 'rgba(255, 255, 255, 0.8)'; g.beginPath(); g.arc(hx - 0.058 * L, hy - hw * 0.62, eyeR * 0.35, 0, Math.PI * 2); g.fill(); }
+        }
+        // Antennae: reaching forward while it hovers, swept back over its body while it swims (by its pace).
+        g.strokeStyle = { plain: shade(color, -0.15), glass: shade(color, 0.35), robot: shade(color, -0.5), paper: shade(color, -0.2), neon: color }[look];
+        g.lineWidth = Math.max(0.6, L * (look === 'paper' ? 0.016 : 0.011)); g.globalAlpha = look === 'glass' ? 0.75 : 1;
+        if (look === 'neon') glow(color, 0.1);
+        const back = still ? 0 : pace;
+        for (const k of [0, 1]) {
+            const wave = still ? 0 : Math.sin(secs * (3 + 4 * back) + k * 1.7) * (0.08 - 0.05 * back) * L;
+            const cx = hx + (0.3 - 0.45 * back) * L; const cy = hy - (0.28 + 0.06 * back) * L + wave;
+            const ex = hx + (0.62 - 1.25 * back) * L; const ey = hy - (0.08 + 0.2 * back) * L + wave * 1.4 + k * 0.08 * L;
+            g.beginPath(); g.moveTo(hx - 0.02 * L, hy - hw * 0.3);
+            g.quadraticCurveTo(cx, cy, ex, ey); g.stroke();
+            if (look === 'robot') { g.fillStyle = accent; g.beginPath(); g.arc(ex, ey, Math.max(0.8, 0.014 * L), 0, Math.PI * 2); g.fill(); }
+        }
+        g.globalAlpha = 1; noGlow();
         g.restore();
+        return undefined;
+    }
+    /** Pixel art: the plain shrimp drawn small, then shown big with hard pixel edges. */
+    function drawPixel(x, y, L, color, secs, swim, flip, pace, face, st) {
+        const k = Math.max(2, Math.round(L / 30));   // about 30 pixels nose to tail, whatever its size
+        const W = Math.ceil(L * 2.2); const H = Math.ceil(L * 1.5);
+        const w = Math.max(4, Math.ceil(W / k)); const h = Math.max(4, Math.ceil(H / k));
+        if (!pixelCanvas) pixelCanvas = document.createElement('canvas');
+        if (pixelCanvas.width < w || pixelCanvas.height < h) { pixelCanvas.width = Math.max(w, pixelCanvas.width); pixelCanvas.height = Math.max(h, pixelCanvas.height); }
+        const keep = g; const pg = pixelCanvas.getContext('2d');
+        pg.clearRect(0, 0, pixelCanvas.width, pixelCanvas.height);
+        g = pg;
+        try { drawShrimp(w / 2, h / 2, L / k, color, secs, swim, flip, pace, face, { ...st, look: 'plain' }); } finally { g = keep; }
+        const smooth = g.imageSmoothingEnabled;
+        g.imageSmoothingEnabled = false;
+        g.drawImage(pixelCanvas, 0, 0, w, h, Math.round(x - (w * k) / 2), Math.round(y - (h * k) / 2), w * k, h * k);
+        g.imageSmoothingEnabled = smooth;
     }
     function effect(e) {
         const t = performance.now();
@@ -605,7 +751,7 @@
         x.fillStyle = color; x.beginPath(); x.arc(c.width / 2, c.height / 2, r, 0, Math.PI * 2); x.fill();
         x.fillStyle = 'rgba(255,255,255,0.35)'; x.beginPath(); x.arc(c.width / 2 - r * 0.3, c.height / 2 - r * 0.3, r * 0.35, 0, Math.PI * 2); x.fill();
     }
-    function previewWith(c, name, st) {
+    function previewWith(c, name, st, o = {}) {
         const pg = c.getContext('2d');
         const img = st && st.asset ? image(st.asset) : null;
         const paint = () => {
@@ -613,9 +759,11 @@
             pg.clearRect(0, 0, c.width, c.height);
             // Fitted to the canvas, whatever its size (the picker's 120 × 80, the Stage page's 160 × 120).
             const L = Math.min(c.width * 0.66, c.height * 1.0);
-            if (img && img.complete && img.naturalWidth) drawSheet(img, st, 'idle', 0, c.width / 2, c.height / 2, L, false);
-            else drawShrimp(c.width / 2, c.height * 0.55, L, colorOf(name, st), 0.4, false, false);
-            g = keep;
+            const face = { sx: o.sx == null ? 1 : o.sx, edge: o.edge || 0, pace: o.pace || 0 };
+            try {
+                if (img && img.complete && img.naturalWidth) drawSheet(img, st, o.anim || 'idle', o.secs || 0, c.width / 2, c.height / 2 + (o.bob || 0), L, !!o.flip, face);
+                else drawShrimp(c.width / 2, c.height * 0.55 + (o.bob || 0), L, colorOf(name, st), o.secs == null ? 0.4 : o.secs, o.anim === 'swim', !!o.flip, o.pace || 0, face, st);
+            } finally { g = keep; }
         };
         if (img && !img.complete) img.addEventListener('load', paint, { once: true });
         paint();
@@ -1119,5 +1267,5 @@
     }
 
     // preview(canvas, style name, style): a style as the game draws it (the Stage page's Look tab shows it before a sheet).
-    win.OVStage = { connect(fn) { send = fn; }, onFrame, preview: (c, name, st) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st); } finally { frame = keep; } }, _state: () => ({ frame, sprites, playing, box }) };
+    win.OVStage = { connect(fn) { send = fn; }, onFrame, preview: (c, name, st, o) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st, o); } finally { frame = keep; } }, LOOKS, PATTERNS, _state: () => ({ frame, sprites, playing, box }) };
 })();

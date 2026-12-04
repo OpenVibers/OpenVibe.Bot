@@ -156,6 +156,7 @@
         }
         section('Copy');
         chip('From another robot', 'A stage you made elsewhere', openCopy);
+        chip('A pack', 'Characters, sounds and pictures in one .zip, in or out', openPack);
     }
 
     // ── Pictures and sounds ──────────────────────────────────────────────────────────────────────────────────────
@@ -375,6 +376,46 @@
             try { await call('DELETE', `/elements/${e.id}`); closeSheet(); await load(); reloadPreview(); flash(`${e.name} is off your stage.`); } catch (err) { flash(err.message); }
         });
         return rm;
+    }
+    /** A pack (one .zip: pack.json and the files it names): load one here, or download this stage as one. */
+    function openPack() {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'A pack' });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: 'A pack' }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        const err = el('p', 'se-error', { role: 'alert' }); err.hidden = true;
+        const actions = el('div', 'se-actions');
+        body.append(el('p', 'se-hint', { text: 'One .zip with a pack.json and its files: each character\'s sprite sheet and rows, the game\'s sounds, pictures. Your agent can make one and load it too.' }));
+        let mode = 'replace';
+        const hasGame = state.elements.some((e) => e.kind === 'game');
+        if (hasGame) body.append(field('Its characters', chips([['replace', 'Become the game\'s'], ['merge', 'Join the game\'s']], mode, (v) => { mode = v; }, 'Its characters')));
+        const pick = el('label', 'se-btn se-upload is-primary');
+        const input = el('input', '', { type: 'file', accept: '.zip,application/zip,application/x-zip-compressed', 'data-ov-native': '' });
+        pick.append(input, el('span', '', { text: 'Load a pack' }));
+        input.addEventListener('change', async () => {
+            const f = input.files && input.files[0];
+            input.value = '';
+            if (!f) return;
+            if (f.size > 16 * 1024 * 1024) { err.textContent = 'A pack is at most 16 MB.'; err.hidden = false; return; }
+            err.hidden = true; pick.classList.add('is-busy');
+            try {
+                const r = await call('POST', `/pack?mode=${mode}`, undefined, f.type ? f : new Blob([f], { type: 'application/zip' }));
+                const i = r.imported;
+                closeSheet(); await load(); reloadPreview();
+                const parts = [i.characters && `${i.characters} ${i.characters === 1 ? 'character' : 'characters'}`, i.sounds && `${i.sounds} ${i.sounds === 1 ? 'sound' : 'sounds'}`, i.pictures && `${i.pictures} ${i.pictures === 1 ? 'picture' : 'pictures'}`].filter(Boolean);
+                flash(`${i.name}: ${parts.join(', ') || 'loaded'}.`);
+            } catch (ex) { err.textContent = ex.message; err.hidden = false; } finally { pick.classList.remove('is-busy'); }
+        });
+        const down = el('a', 'se-btn', { href: `${API}/pack`, download: '', text: 'Download this stage as a pack' });
+        if (!state.elements.length && !state.assets.length) down.hidden = true;
+        actions.append(down, pick);
+        card.append(head, body, err, actions);
+        show(card);
     }
     function show(card) {
         sheet.append(card);
@@ -795,7 +836,7 @@
         p.options = p.options && typeof p.options === 'object' ? p.options : {};
         if (meta && meta.options && meta.options.length) panes.rules.append(optionsEditor(meta.options, p.options, () => { lookRefresh(); }));
         // Look: a sprite sheet for each style the game names.
-        panes.look.append(el('p', 'se-sub', { text: 'Each shrimp (each style) can have a sprite sheet: one row per animation (idle, swim), frames left to right, all one size, facing right. A style without one is drawn for you in its colour.' }));
+        panes.look.append(el('p', 'se-sub', { text: 'Each character is drawn for you in a look you pick, or plays a sprite sheet: one row per moment (idle, swim, settle), frames left to right, all one size. One picture works too: it swims. A pack loads them all at once (Add, A pack).' }));
         const lookList = el('div', 'se-looks');
         panes.look.append(lookList);
         function lookRefresh() {
@@ -1007,8 +1048,23 @@
         card.append(el('strong', 'se-style-name', { text: (st && st.label) || name }));
         const prev = el('canvas', 'se-style-prev', { width: '160', height: '120', 'aria-hidden': 'true' });
         const sheetPick = el('div', 'se-pics is-pick is-small', { role: 'radiogroup', 'aria-label': `${name}: sprite sheet` });
+        // Drawn (no sheet): a look, its colours and markings, every one drawn live by each viewer's browser.
+        const drawn = el('div', 'se-drawn', { role: 'group', 'aria-label': `${name}: how it is drawn` });
+        const drawnFill = () => {
+            drawn.textContent = '';
+            const V = window.OVStage || {};
+            const looks = (V.LOOKS || ['plain']).map((k) => [k, LOOK_WORDS[k] || k]);
+            drawn.append(field('Look', chips(looks, s.look || 'plain', (v) => { s.look = v; }, 'Look')));
+            drawn.append(colorField('Colour', () => s.color || (st && st.color) || '#e0533f', (v) => { s.color = v; }));
+            drawn.append(colorField('Accent', () => s.accent || '', (v) => { s.accent = v; }, { clear: 'Its own' }));
+            drawn.append(field('Markings', chips((V.PATTERNS || ['none']).map((k) => [k, PATTERN_WORDS[k] || k]), s.pattern || 'none', (v) => { s.pattern = v; }, 'Markings')));
+            const dice = el('button', 'se-btn is-quiet', { type: 'button', text: 'Surprise me' });
+            dice.addEventListener('click', () => { Object.assign(s, surprise(V)); drawnFill(); });
+            drawn.append(dice);
+        };
         const fill = () => {
             sheetPick.textContent = '';
+            drawn.hidden = !!s.asset;
             const none = el('button', 'se-chip is-small', { type: 'button', role: 'radio', 'aria-checked': String(!s.asset), text: 'Drawn for you' });
             none.addEventListener('click', () => { s.asset = null; fill(); });
             sheetPick.append(none);
@@ -1024,12 +1080,15 @@
             nums.textContent = '';
             const n = (label, get, set, min, max) => { const i = numInput(get(), min, max, 1); i.addEventListener('input', () => set(Number(i.value))); return field(label, i); };
             nums.append(n('Frame width', () => s.frame_w, (v) => { s.frame_w = v; }, 1, 4096), n('Frame height', () => s.frame_h, (v) => { s.frame_h = v; }, 1, 4096));
-            for (const a of ['idle', 'swim']) {
-                nums.append(n(`${a}: row`, () => s.anims[a].row, (v) => { s.anims[a].row = v; }, 0, 63), n(`${a}: frames`, () => s.anims[a].frames, (v) => { s.anims[a].frames = v; }, 1, 64), n(`${a}: per second`, () => s.anims[a].fps, (v) => { s.anims[a].fps = v; }, 0, 60));
+            // settle (slowing and sinking at its point) plays idle's row until it has its own.
+            for (const a of ['idle', 'swim', 'settle']) {
+                const row = () => s.anims[a] || s.anims.idle;
+                const own = () => { if (!s.anims[a]) s.anims[a] = { ...s.anims.idle }; return s.anims[a]; };
+                nums.append(n(`${a}: row`, () => row().row, (v) => { own().row = v; }, 0, 63), n(`${a}: frames`, () => row().frames, (v) => { own().frames = v; }, 1, 64), n(`${a}: per second`, () => row().fps, (v) => { own().fps = v; }, 0, 60));
             }
             nums.append(field('Faces', chips([['right', 'Right'], ['left', 'Left']], s.faces || 'right', (v) => { s.faces = v; }, 'Faces')));
         };
-        fill(); fields();
+        drawnFill(); fill(); fields();
         const makeRow = el('div', 'se-chips');
         const makeBtn = el('button', 'se-btn', { type: 'button', text: 'From a video or GIF', 'aria-expanded': 'false' });
         let maker = null;
@@ -1046,9 +1105,23 @@
             makeBtn.setAttribute('aria-expanded', 'true');
         });
         makeRow.append(uploadButton('Upload a sheet', async (a) => { await load(); s.asset = a.id; s.frame_w = a.width; s.frame_h = a.height; fill(); fields(); }), makeBtn);
-        card.append(prev, sheetPick, makeRow, nums);
-        animate(prev, { ...s, color: s.color || (st && st.color) || undefined }, name);
+        card.append(prev, sheetPick, drawn, makeRow, nums);
+        animate(prev, s, name, st);
         return card;
+    }
+    const LOOK_WORDS = { plain: 'Plain', glass: 'Glass', robot: 'Robot', paper: 'Paper', neon: 'Neon', pixel: 'Pixel' };
+    const PATTERN_WORDS = { none: 'None', stripes: 'Stripes', spots: 'Spots', band: 'Back stripe' };
+    /** A drawn character nobody has made before: a look, a colour and an accent that go together, some markings. */
+    function surprise(V) {
+        const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
+        const hue = Math.floor(Math.random() * 360);
+        const hsl = (h, s2, l) => {
+            const a = s2 * Math.min(l, 1 - l);
+            const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };
+            return `#${f(0)}${f(8)}${f(4)}`;
+        };
+        const look = pick(V.LOOKS || ['plain']);
+        return { look, color: hsl(hue, 0.75, look === 'neon' ? 0.6 : 0.55), accent: hsl((hue + pick([150, 180, 210, 40])) % 360, 0.85, 0.6), pattern: pick(V.PATTERNS || ['none']) };
     }
     /**
      * A sheet from a video or GIF (public/stage-sprites.js, in this browser): pick the clip, see it keyed and cropped,
@@ -1058,7 +1131,7 @@
         const S = window.OVSprites;
         const box = el('div', 'se-maker', { role: 'group', 'aria-label': `${name}: a sheet from a video or GIF` });
         if (!S) { box.append(el('p', 'se-hint', { text: 'This page did not load its sheet maker: reload it.' })); return box; }
-        const opts = { frames: 12, height: 128, key: 'auto', tolerance: 0.14, spill: true };
+        const opts = { frames: 12, height: 128, key: 'auto', tolerance: 0.14, spill: true, steady: true, part: 'all' };
         let file = null; let made = null; let run = 0; let timer = 0;
         const pick = el('label', 'se-btn se-upload is-primary');
         const input = el('input', '', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,image/gif', 'data-ov-native': '' });
@@ -1079,7 +1152,11 @@
         row('Edges', 'tolerance', [[0.08, 'Tight'], [0.14, 'Normal'], [0.24, 'Loose']]);
         const sp = el('div', 'se-row');
         sp.append(el('span', 'se-label', { text: 'Take the screen\'s colour off the edges' }), toggle(true, 'Take the screen\'s colour off the edges', (on) => { opts.spill = on; again(); }));
-        box.append(sp, stageBox, use);
+        const sd = el('div', 'se-row');
+        sd.append(el('span', 'se-label', { text: 'Keep it in place (centre each frame on it)' }), toggle(true, 'Keep it in place', (on) => { opts.steady = on; again(); }));
+        // A part of the clip: a loop that rests, perks up, swims and settles gives a row for each.
+        row('Part', 'part', [['all', 'All of it'], ['1', 'First third'], ['2', 'Middle third'], ['3', 'Last third']]);
+        box.append(sp, sd, stageBox, use);
         input.addEventListener('change', () => { file = input.files && input.files[0]; if (file) make(); });
         async function make() {
             const mine = ++run;
@@ -1125,30 +1202,26 @@
     }
 
     /** The style's idle animation, from its sheet, while the sheet is open. */
-    function animate(c, s, name) {
-        const g = c.getContext('2d');
-        const img = new Image();
-        let src = '';
-        let drawn = false;
+    /**
+     * A character as the game plays it (public/stage-view.js draws it, sheet or drawn): it swims, slows and settles,
+     * hovers, then turns and does it again the other way. Motion Off: one still picture.
+     */
+    function animate(c, s, name, st = null) {
+        const V = window.OVStage;
+        const calm = () => document.documentElement.getAttribute('data-ov-motion') === 'off' || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         const tick = (t) => {
             if (!c.isConnected) return;
-            const a = s.asset && state.assets.find((x) => x.id === s.asset);
-            if (!a && drawn) { requestAnimationFrame(tick); return; }
-            g.clearRect(0, 0, c.width, c.height);
-            drawn = false;
-            if (a) {
-                if (src !== a.url) { src = a.url; img.src = a.url; }
-                if (img.complete && img.naturalWidth) {
-                    const an = s.anims.idle || { row: 0, frames: 1, fps: 0 };
-                    const f = an.frames > 1 && an.fps > 0 ? Math.floor(t / 1000 * an.fps) % an.frames : 0;
-                    const k = Math.min(c.width / s.frame_w, c.height / s.frame_h);
-                    g.drawImage(img, f * s.frame_w, an.row * s.frame_h, s.frame_w, s.frame_h, (c.width - s.frame_w * k) / 2, (c.height - s.frame_h * k) / 2, s.frame_w * k, s.frame_h * k);
-                }
-            } else if (window.OVStage && window.OVStage.preview) {
-                // No sheet: the shrimp the game draws in this style's colour (public/stage-view.js).
-                window.OVStage.preview(c, name, s);
-                drawn = true;
+            if (!V || !V.preview) return;
+            const look = { ...s, color: s.color || (st && st.color) || undefined, ...(s.asset ? { url: undefined } : {}) };
+            if (calm()) { V.preview(c, name, look, { secs: 0.4 }); requestAnimationFrame(tick); return; }
+            // 6 s a lap: swim 2 s, settle 1.5 s, hover 2 s, turn 0.5 s; every other lap faces the other way.
+            const lap = 6000; const k = (t % lap) / 1000; const flip = Math.floor(t / lap) % 2 === 1;
+            let anim = 'idle'; let pace = 0; let sx = 1; let edge = 0; let bob = 0;
+            if (k < 2) { anim = 'swim'; pace = 1; } else if (k < 3.5) { anim = 'settle'; pace = Math.max(0, 1 - (k - 2) / 1.5); bob = (k - 2) / 1.5 * 4; } else if (k < 5.5) { bob = 4 + Math.sin((k - 3.5) * 1.7) * 2.5; } else {
+                const e = (k - 5.5) / 0.5; const cos = Math.cos(Math.PI * e);
+                sx = Math.sign(cos || 1) * Math.max(0.16, Math.abs(cos)); edge = 1 - Math.abs(cos); bob = 4;
             }
+            V.preview(c, name, look, { secs: t / 1000, pace, anim, flip: sx < 0 ? !flip : flip, sx: Math.abs(sx), edge, bob });
             requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
