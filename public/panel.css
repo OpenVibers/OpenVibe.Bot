@@ -1724,9 +1724,9 @@ html[data-ov-motion="off"] .stage-pad-key { transition: none; }
 .stage-replay-body { margin: 0; min-height: 100vh; overflow: hidden; background: radial-gradient(120% 90% at 50% 18%, #1d3b52 0%, #10202e 55%, #0a141c 100%); }
 .stage-replay-body .stage-chrome, .stage-replay-body .stage-you, .stage-replay-body .stage-pad { display: none !important; }
 .stage-replay-body .stage-canvas, .stage-replay-body .stage-hit { pointer-events: none !important; }
-/* On tape over a recording: nothing of its own, the video shows through (no colour scheme: one that differs from the
-   frame's makes the browser paint the frame solid). */
-html.is-tape { color-scheme: normal; background: transparent; }
+/* On tape over a recording: nothing of its own, the video shows through. Light, as the watch page's frame says: a colour
+   scheme that differs from the frame's makes the browser paint the frame solid (white over the video). */
+html.is-tape { color-scheme: light; background: transparent; }
 .stage-replay-body.is-tape { background: transparent; min-height: 0; height: 100vh; }
 .stage-tape-host { position: fixed; inset: 0; }
 .stage-replay-tag { position: fixed; left: 6px; bottom: 6px; z-index: 2; margin: 0; padding: 2px 8px; border-radius: 999px; background: rgba(12, 16, 22, 0.55);

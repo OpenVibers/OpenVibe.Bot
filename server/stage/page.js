@@ -52,9 +52,10 @@ ${card ? '' : '<p class="stage-replay-tag" data-replay-status>Played by pretend 
  */
 function renderTape({ robot, parentOrigins = [] }) {
     const body = `<main id="panel" class="stage-tape-host" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}" data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
-    // See-through over the video: a frame shows the page behind it only when both use the same colour scheme, so this
-    // one uses none (the watch page gives its frame `color-scheme: normal`).
-    return page('A game, on tape', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-tape.js'], bodyClass: 'stage-replay-body is-tape', htmlClass: 'is-tape', colorScheme: 'normal', robots: 'noindex' });
+    // See-through over the video: Chrome shows the page behind a frame only when the frame and its document use the
+    // same colour scheme, and a frame left `normal` takes its page's (dark on OpenVibe.Video). So both say light: the
+    // watch page gives its frame `color-scheme: light` (the game draws in its own colours either way).
+    return page('A game, on tape', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-tape.js'], bodyClass: 'stage-replay-body is-tape', htmlClass: 'is-tape', colorScheme: 'light', robots: 'noindex' });
 }
 
 module.exports = { renderStageEditor, renderReplay, renderTape };
