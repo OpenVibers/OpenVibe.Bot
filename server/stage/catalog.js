@@ -35,9 +35,10 @@ const KINDS = Object.freeze({
     goal: { label: 'Goal', words: 'Progress toward a number: a bar, the count and the target.', props: ['label', 'value', 'target', 'unit', 'color'] },
     ticker: { label: 'Ticker', words: 'Words that scroll across, with live values in {braces}.', props: ['text', 'speed'] },
     shape: { label: 'Shape', words: 'A box, a frame or a band of colour, to lay things out on.', props: ['fill', 'fill_to', 'opacity'] },
+    rule: { label: 'Rule', words: 'Something the stage does by itself: every few minutes, at a time each day, or when a number crosses a line.', overlay: 'none', props: ['trigger', 'actions', 'note'] },
     poll: { label: 'Poll', words: 'A question viewers vote on, counted live on the stream.', props: ['question', 'choices', 'who', 'results', 'chat'] },
 });
-const NO_STYLE = new Set(['game']);
+const NO_STYLE = new Set(['game', 'rule']);
 const FONTS = ['system', 'rounded', 'serif', 'mono', 'display'];
 const ANIMATIONS = ['none', 'fade', 'pop', 'slide', 'pulse', 'float', 'glow'];
 const OPS = ['>', '>=', '<', '<=', '=', '!=', 'set', 'empty'];
@@ -170,6 +171,28 @@ function cleanKindProps(kind, p) {
         if (!/^[A-Za-z0-9_]{1,32}$/.test(board)) throw bad('a leaderboard names one of the game\'s boards: biggest, score …');
         return { board, title: str(p.title, 'title', 40), rows: Math.round(num(p.rows, 1, 20, 5)), value_label: str(p.value_label, 'value label', 20), color: COLOR.test(String(p.color || '')) ? p.color : '' };
     }
+    if (kind === 'rule') {
+        const t = p.trigger && typeof p.trigger === 'object' ? p.trigger : {};
+        let trigger;
+        if (t.type === 'daily') {
+            const at = String(t.at || '');
+            if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) throw bad('a daily rule\'s time is HH:MM, as 09:30');
+            const tz = str(t.tz, 'trigger.tz', 64) || 'UTC';
+            try { new Intl.DateTimeFormat('en', { timeZone: tz }); } catch { throw bad('trigger.tz must be a time zone, as America/Los_Angeles'); }
+            trigger = { type: 'daily', at, tz };
+        } else if (t.type === 'when') {
+            const value = binding(t.value, 'trigger.value');
+            if (!value) throw bad('a "when" rule watches a value, as game.hud.food or poll.<id>.total');
+            const op = OPS.includes(t.op) ? t.op : '>';
+            const than = typeof t.than === 'number' && Number.isFinite(t.than) ? t.than : str(t.than, 'trigger.than', 40);
+            trigger = { type: 'when', value, op, ...(op === 'set' || op === 'empty' ? {} : { than }), cooldown_s: Math.round(num(t.cooldown_s, 10, 86400, 60)) };
+        } else {
+            trigger = { type: 'every', minutes: Math.round(num(t.minutes, 1, 1440, 30)) };
+        }
+        const actions = (Array.isArray(p.actions) ? p.actions : []).slice(0, 4).map(cleanRuleAction);
+        if (!actions.length) throw bad('a rule does at least one thing');
+        return { trigger, actions, note: str(p.note, 'note', 120) };
+    }
     if (kind === 'timer') {
         const mode = ['countdown', 'stopwatch', 'clock'].includes(p.mode) ? p.mode : 'countdown';
         const when = (v, field) => { if (!v) return ''; const t = Date.parse(String(v)); if (!Number.isFinite(t)) throw bad(`${field} must be a date and time`); return new Date(t).toISOString(); };
@@ -210,6 +233,31 @@ function cleanKindProps(kind, p) {
     throw bad(`there is no element kind ${kind}`);
 }
 
+const ELEMENT_REF = /^stg_[0-9A-Za-z_-]{6,64}$/;
+/** One thing a rule does: a game's owner tool, a poll's close / open / reset, or showing or hiding another element. */
+function cleanRuleAction(a, i) {
+    const at = `action ${i + 1}`;
+    if (!a || typeof a !== 'object') throw bad(`${at} must be an object`);
+    if (a.do === 'tool') {
+        const name = str(a.name, `${at}: name`, 32, { required: true });
+        if (!NAME.test(name)) throw bad(`${at}: a tool's name is a short word: food, reset, clear_food`);
+        const args = a.args && typeof a.args === 'object' && !Array.isArray(a.args) ? a.args : {};
+        if (JSON.stringify(args).length > 500) throw bad(`${at}: args are at most 500 characters`);
+        return { do: 'tool', name, args: JSON.parse(JSON.stringify(args)) };
+    }
+    const element = String(a.element || '');
+    if (a.do === 'poll') {
+        if (!ELEMENT_REF.test(element)) throw bad(`${at}: name the poll (its element id)`);
+        if (!['close', 'open', 'reset'].includes(a.op)) throw bad(`${at}: a poll is closed, opened or reset`);
+        return { do: 'poll', element, op: a.op };
+    }
+    if (a.do === 'show' || a.do === 'hide') {
+        if (!ELEMENT_REF.test(element)) throw bad(`${at}: name the element to ${a.do} (its id)`);
+        return { do: a.do, element };
+    }
+    throw bad(`${at}: do is tool, poll, show or hide`);
+}
+
 function cleanElement(body = {}, partial = false, had = null) {
     const kind = had ? had.kind : str(body.kind, 'kind', 16, { required: true });
     if (!KINDS[kind]) throw bad(`kind must be one of ${Object.keys(KINDS).join(', ')}`);
@@ -218,7 +266,8 @@ function cleanElement(body = {}, partial = false, had = null) {
     const name = str(pick('name', KINDS[kind].label), 'name', 60) || KINDS[kind].label;
     const props = body.props !== undefined || !partial ? cleanProps(kind, body.props !== undefined ? body.props : (had ? had.props : {})) : had.props;
     const place = cleanPlace(pick('place', {}), kind);
-    const visible = VISIBLE.has(pick('visible', 'everyone')) ? pick('visible', 'everyone') : 'everyone';
+    // A rule is the owner's: never sent to viewers.
+    const visible = kind === 'rule' ? 'owner' : (VISIBLE.has(pick('visible', 'everyone')) ? pick('visible', 'everyone') : 'everyone');
     const enabled = pick('enabled', true) !== false;
     return { kind, name, props, place, visible, enabled };
 }

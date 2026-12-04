@@ -1641,3 +1641,8 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .stage-poll-chat { opacity: 0.85; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Beside the robot's own controls (stage-view.js fitBar): in the free stretch, wrapping there, not centred over them. */
 .stage-layer.is-overlay .stage-bar.is-fitted { transform: none; justify-content: center; }
+/* A rule on the Stage page: its actions, and what it did lately. */
+.se-rule-actions { display: flex; flex-direction: column; gap: 10px; }
+.se-rule-action { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.se-rule-log { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.se-rule-log .is-bad { color: var(--danger, #e0533f); }

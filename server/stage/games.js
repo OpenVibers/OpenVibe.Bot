@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromOptions, chatSlug } = require('./catalog');
 const { present } = require('./store');
 const { createStagePolls } = require('./polls');
+const { createStageRules } = require('./rules');
 
 const LIMITS = Object.freeze({ memory: 16 * 1024 * 1024, loadMs: 500, callMs: 20 });
 const FAIL_LIMIT = 20;
@@ -89,10 +90,49 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     const gameElement = (list) => list.find((e) => e.kind === 'game' && e.enabled) || null;
     // eslint-disable-next-line no-use-before-define
     const polls = createStagePolls({ store, hub, elementsOf, canSee: (el, viewer) => canSee(el, viewer), now, log });
+    // The stage's rules (rules.js): the owner's own tools and polls, as the owner, when their time comes.
+    const OWNER = (robotId) => ({ robotId, playerId: null, name: 'A rule', guest: false, role: 'owner', signedIn: true, timedOut: false });
+    async function ruleValue(robotId, name) {
+        const g = games.get(robotId);
+        if (name === 'game.players' || name === 'stage.players') return g ? g.players.size : 0;
+        if (name.startsWith('game.hud.')) { const v = g && g.lastView && g.lastView.hud ? g.lastView.hud[name.slice(9)] : undefined; return v === undefined ? '' : v; }
+        if (name.startsWith('poll.')) {
+            const [, id, what] = name.split('.');
+            const el = (await elementsOf(robotId)).find((e) => e.id === id && e.kind === 'poll');
+            if (!el) return '';
+            const f = await polls.frame(el, OWNER(robotId));
+            if (what === 'total') return f.total;
+            let best = -1; let n = 0;
+            (f.counts || []).forEach((c, i) => { if (c > n) { n = c; best = i; } });
+            return what === 'leader_votes' ? n : (best >= 0 ? el.props.choices[best] : '');
+        }
+        return '';
+    }
+    async function ruleAct(robotId, a) {
+        if (a.do === 'tool') {
+            return new Promise((resolve) => {
+                const timer = setTimeout(() => resolve({ ok: true }), 1500);
+                // eslint-disable-next-line no-use-before-define
+                const r = owner(OWNER(robotId), { action: a.name, args: a.args || {} }, (x) => { clearTimeout(timer); resolve(x); });
+                if (!r.ok || !r.pending) { clearTimeout(timer); resolve(r); }
+            });
+        }
+        if (a.do === 'poll') return polls.tool(OWNER(robotId), { element: a.element, action: a.op });
+        const el = (await elementsOf(robotId)).find((e) => e.id === a.element);
+        if (!el) return { ok: false, error: 'That element is not on the stage any more.' };
+        if (el.kind === 'game' || el.kind === 'rule') return { ok: false, error: 'A rule shows and hides elements, not the game or rules.' };
+        if (el.enabled === (a.do === 'show')) return { ok: true };
+        await store.update(robotId, el.id, { enabled: a.do === 'show' });
+        // eslint-disable-next-line no-use-before-define
+        await changed(robotId);
+        return { ok: true };
+    }
+    const rules = createStageRules({ store, elementsOf, valueOf: ruleValue, act: ruleAct, now, log });
     const codeOf = (el) => el.code || templateCode(el.props && el.props.template) || null;
 
     // ── One robot's game ─────────────────────────────────────────────────────────────────────────────────────────
     async function attach(robotId) {
+        rules.watch(robotId, (id) => hub.subscribers(id).length > 0);
         const list = await elementsOf(robotId);
         const el = gameElement(list);
         let g = games.get(robotId);
@@ -331,6 +371,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     async function changed(robotId, { reset = false } = {}) {
         const fresh = await elementsOf(robotId, true);
         polls.forget(new Set(fresh.filter((e) => e.kind === 'poll').map((e) => e.id)));
+        rules.forget(new Set(fresh.filter((e) => e.kind === 'rule').map((e) => e.id)));
         const g = games.get(robotId);
         if (g && reset) {
             await stop(robotId, { snapshot: false });
@@ -383,6 +424,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     async function close() {
         closed = true;
         await polls.close().catch(() => {});
+        rules.close();
         for (const robotId of [...games.keys()]) await stop(robotId).catch(() => {});
         const w = worker; worker = null;
         for (const [id, x] of waiting) { clearTimeout(x.timer); x.resolve({ id, error: 'closed' }); }
@@ -433,7 +475,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, _games: games, _polls: polls };
+    return { attach, frameFor, input, owner, left, changed, running, check, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls };
 }
 
 /** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */
