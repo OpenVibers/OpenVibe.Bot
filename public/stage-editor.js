@@ -1080,8 +1080,9 @@
             nums.textContent = '';
             const n = (label, get, set, min, max) => { const i = numInput(get(), min, max, 1); i.addEventListener('input', () => set(Number(i.value))); return field(label, i); };
             nums.append(n('Frame width', () => s.frame_w, (v) => { s.frame_w = v; }, 1, 4096), n('Frame height', () => s.frame_h, (v) => { s.frame_h = v; }, 1, 4096));
-            // settle (slowing and sinking at its point) plays idle's row until it has its own.
-            for (const a of ['idle', 'swim', 'settle']) {
+            // settle (slowing and sinking at its point) plays idle's row until it has its own; turn (a quarter second,
+            // from the way the art faces to the other) is drawn by squeezing it through edge-on until it has its own.
+            for (const a of ['idle', 'swim', 'settle', 'turn']) {
                 const row = () => s.anims[a] || s.anims.idle;
                 const own = () => { if (!s.anims[a]) s.anims[a] = { ...s.anims.idle }; return s.anims[a]; };
                 nums.append(n(`${a}: row`, () => row().row, (v) => { own().row = v; }, 0, 63), n(`${a}: frames`, () => row().frames, (v) => { own().frames = v; }, 1, 64), n(`${a}: per second`, () => row().fps, (v) => { own().fps = v; }, 0, 60));
