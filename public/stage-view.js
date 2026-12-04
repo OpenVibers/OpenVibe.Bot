@@ -272,11 +272,13 @@
         if (!rec.turn || motion() === 'off') return { flip: !!rec.s.flip, sx: 1, edge: 0 };
         const k = clamp((t - rec.turn.at) / TURN_MS, 0, 1);
         if (k >= 1) { rec.turn = null; return { flip: !!rec.s.flip, sx: 1, edge: 0 }; }
+        // A sheet with its own turn row plays it instead (drawSheet): how far through, and which way it started.
+        const turning = { k, from: rec.turn.from };
         const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);   // eased in and out
         const c = Math.cos(Math.PI * e);
         // Edge-on it is never nothing: a narrow body seen from the front.
         const sx = Math.sign(c || 1) * Math.max(0.16, Math.abs(c));
-        return { flip: rec.turn.from, sx, edge: 1 - Math.abs(c) };
+        return { flip: rec.turn.from, sx, edge: 1 - Math.abs(c), turning };
     }
     function current(rec, t) {
         const k = clamp((t - rec.at) / interval, 0, 1);
@@ -397,6 +399,17 @@
         const a = anims[anim] || (anim === 'settle' && anims.swim && !anims.idle ? anims.swim : null) || anims.idle || { row: 0, frames: 1, fps: 0 };
         const f = a.frames > 1 && a.fps > 0 && motion() !== 'off' ? Math.floor(secs * a.fps) % a.frames : 0;
         const w = L; const h = L * st.frame_h / st.frame_w;
+        if (face.turning && anims.turn && anims.turn.frames > 1) {
+            // Its own turn: the row starts facing the way the art faces and ends facing the other; mirrored when the
+            // turn starts the other way.
+            const tr = anims.turn;
+            const tf = Math.min(tr.frames - 1, Math.floor(face.turning.k * tr.frames));
+            const turnMirror = !!face.turning.from !== (st.faces === 'left');
+            g.save(); g.translate(x, y); if (turnMirror) g.scale(-1, 1);
+            g.drawImage(img, tf * st.frame_w, tr.row * st.frame_h, st.frame_w, st.frame_h, -w / 2, -h / 2, w, h);
+            g.restore();
+            return;
+        }
         const mirror = st.faces === 'left' ? !flip : flip;
         g.save(); g.translate(x, y); g.scale((mirror ? -1 : 1) * face.sx, 1 + 0.06 * face.edge);
         if (face.edge > 0.5) g.filter = `brightness(${1 - 0.25 * (face.edge - 0.5)})`;
