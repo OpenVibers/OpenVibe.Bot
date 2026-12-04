@@ -1629,3 +1629,12 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .stage-poll-sheet .stage-poll-choices { display: flex; flex-direction: column; gap: 8px; }
 .stage-poll-sheet .stage-poll-choice { min-height: 44px; font-size: 15px; }
 .stage-poll-sheet .stage-poll-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; margin-top: 8px; }
+
+/* The Look tab: a sheet from a video or GIF. */
+.se-maker { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.se-maker-preview { border-radius: 10px; overflow: hidden; background: radial-gradient(120% 90% at 40% 10%, #3f8a6a 0%, #1d4f45 55%, #0b2420 100%); display: grid; place-items: center; }
+.se-maker-canvas { width: 100%; max-width: 360px; height: auto; aspect-ratio: 3 / 2; display: block; }
+.se-btn.se-upload.is-primary { background: var(--fill-accent, var(--accent)); color: var(--on-fill-accent, #fff); border-color: transparent; }
+/* A sprite sheet in one long row: its thumbnail shows its first frame, not a thin line. */
+.se-pics img.is-strip, .se-pic-pick img.is-strip { object-fit: cover; object-position: left center; }
+.se-style .se-chips .se-btn { white-space: nowrap; }

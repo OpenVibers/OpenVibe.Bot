@@ -29,7 +29,8 @@ ${isPublic ? '' : `<form class="se-warn" method="post" action="/robots/${id}/on-
 <div class="se-sheet-host" data-se-sheet></div>
 </main>`;
     // stage-view.js first: the Look tab draws each style as the game does.
-    return page(`Stage · ${robot.name}`, body, { scripts: ['/panel/stage-view.js', '/panel/stage-editor.js'], bodyClass: 'stage-editor-body', robots: 'noindex' });
+    // stage-sprites.js: a sheet from a video or GIF, made in the owner's browser (the Look tab's "From a video or GIF").
+    return page(`Stage · ${robot.name}`, body, { scripts: ['/panel/stage-view.js', '/panel/stage-sprites.js', '/panel/stage-editor.js'], bodyClass: 'stage-editor-body', robots: 'noindex' });
 }
 
 module.exports = { renderStageEditor };

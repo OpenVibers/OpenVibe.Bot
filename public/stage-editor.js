@@ -144,7 +144,7 @@
         const grid = el('div', 'se-pics');
         for (const a of state.assets) {
             const card = el('figure', 'se-pic');
-            card.append(el('img', '', { src: a.url, alt: '', loading: 'lazy' }));
+            card.append(el('img', a.width / a.height > 3 ? 'is-strip' : '', { src: a.url, alt: '', loading: 'lazy' }));
             const cap = el('figcaption');
             cap.append(el('span', '', { text: a.name }), el('small', '', { text: `${a.width}×${a.height} · ${Math.ceil(a.size / 1024)} KB` }));
             const rm = el('button', 'se-btn is-quiet', { type: 'button', text: 'Remove', 'aria-label': `Remove ${a.name}` });
@@ -246,7 +246,7 @@
                 grid.textContent = '';
                 for (const a of state.assets) {
                     const b = el('button', 'se-pic-pick', { type: 'button', role: 'radio', 'aria-checked': String(a.id === p.asset), 'aria-label': a.name });
-                    b.append(el('img', '', { src: a.url, alt: '' }));
+                    b.append(el('img', a.width / a.height > 3 ? 'is-strip' : '', { src: a.url, alt: '' }));
                     b.addEventListener('click', () => { p.asset = a.id; for (const c of grid.children) c.setAttribute('aria-checked', String(c === b)); });
                     grid.append(b);
                 }
@@ -725,7 +725,7 @@
             sheetPick.append(none);
             for (const a of state.assets) {
                 const b = el('button', 'se-pic-pick', { type: 'button', role: 'radio', 'aria-checked': String(a.id === s.asset), 'aria-label': a.name });
-                b.append(el('img', '', { src: a.url, alt: '' }));
+                b.append(el('img', a.width / a.height > 3 ? 'is-strip' : '', { src: a.url, alt: '' }));
                 b.addEventListener('click', () => { s.asset = a.id; if (!s.frame_w || s.frame_w === 64) { s.frame_w = a.width; s.frame_h = a.height; } fill(); fields(); });
                 sheetPick.append(b);
             }
@@ -741,10 +741,100 @@
             nums.append(field('Faces', chips([['right', 'Right'], ['left', 'Left']], s.faces || 'right', (v) => { s.faces = v; }, 'Faces')));
         };
         fill(); fields();
-        card.append(prev, sheetPick, uploadButton('Upload a sheet', async (a) => { await load(); s.asset = a.id; s.frame_w = a.width; s.frame_h = a.height; fill(); fields(); }), nums);
+        const makeRow = el('div', 'se-chips');
+        const makeBtn = el('button', 'se-btn', { type: 'button', text: 'From a video or GIF', 'aria-expanded': 'false' });
+        let maker = null;
+        makeBtn.addEventListener('click', () => {
+            if (maker) { maker.remove(); maker = null; makeBtn.setAttribute('aria-expanded', 'false'); return; }
+            maker = sheetMaker(name, (made) => {
+                s.asset = made.asset.id; s.frame_w = made.frame_w; s.frame_h = made.frame_h;
+                s.anims = { idle: { row: 0, frames: made.frames, fps: made.fps }, swim: { row: 0, frames: made.frames, fps: Math.min(60, Math.round(made.fps * 1.5)) } };
+                fill(); fields();
+                maker.remove(); maker = null; makeBtn.setAttribute('aria-expanded', 'false');
+                flash(`${(st && st.label) || name} has its sheet. Save to put it on your stream.`);
+            });
+            makeRow.after(maker);
+            makeBtn.setAttribute('aria-expanded', 'true');
+        });
+        makeRow.append(uploadButton('Upload a sheet', async (a) => { await load(); s.asset = a.id; s.frame_w = a.width; s.frame_h = a.height; fill(); fields(); }), makeBtn);
+        card.append(prev, sheetPick, makeRow, nums);
         animate(prev, { ...s, color: s.color || (st && st.color) || undefined }, name);
         return card;
     }
+    /**
+     * A sheet from a video or GIF (public/stage-sprites.js, in this browser): pick the clip, see it keyed and cropped,
+     * change frames, size, screen and edges and see it again, then Use it (uploaded as a picture, set as this sheet).
+     */
+    function sheetMaker(name, done) {
+        const S = window.OVSprites;
+        const box = el('div', 'se-maker', { role: 'group', 'aria-label': `${name}: a sheet from a video or GIF` });
+        if (!S) { box.append(el('p', 'se-hint', { text: 'This page did not load its sheet maker: reload it.' })); return box; }
+        const opts = { frames: 12, height: 128, key: 'auto', tolerance: 0.14, spill: true };
+        let file = null; let made = null; let run = 0; let timer = 0;
+        const pick = el('label', 'se-btn se-upload is-primary');
+        const input = el('input', '', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,image/gif', 'data-ov-native': '' });
+        pick.append(input, el('span', '', { text: 'Pick a video or GIF' }));
+        const status = el('p', 'se-hint', { role: 'status', text: 'A short loop on a green or blue screen works best: MP4, WebM or GIF.' });
+        const stageBox = el('div', 'se-maker-preview');
+        const c = el('canvas', 'se-maker-canvas', { width: '240', height: '160', 'aria-hidden': 'true' });
+        stageBox.append(c);
+        stageBox.hidden = true;
+        const use = el('button', 'se-btn is-primary', { type: 'button', text: 'Use it' });
+        use.hidden = true;
+        const again = () => { clearTimeout(timer); if (file) timer = setTimeout(make, 250); };
+        const row = (label, key, options) => box.append(field(label, chips(options, opts[key], (v) => { opts[key] = v; again(); }, label)));
+        box.append(pick, status);
+        row('Frames', 'frames', [[8, '8'], [12, '12'], [16, '16'], [24, '24'], [32, '32']]);
+        row('Height', 'height', [[64, 'Small'], [96, 'Medium'], [128, 'Large'], [192, 'Huge']]);
+        row('Screen', 'key', [['auto', 'Find it'], ['green', 'Green'], ['blue', 'Blue'], ['none', 'None (it has transparency)']]);
+        row('Edges', 'tolerance', [[0.08, 'Tight'], [0.14, 'Normal'], [0.24, 'Loose']]);
+        const sp = el('div', 'se-row');
+        sp.append(el('span', 'se-label', { text: 'Take the screen\'s colour off the edges' }), toggle(true, 'Take the screen\'s colour off the edges', (on) => { opts.spill = on; again(); }));
+        box.append(sp, stageBox, use);
+        input.addEventListener('change', () => { file = input.files && input.files[0]; if (file) make(); });
+        async function make() {
+            const mine = ++run;
+            use.hidden = true;
+            status.textContent = `Making ${opts.frames} frames…`;
+            try {
+                const r = await S.fromFile(file, opts);
+                if (mine !== run) return;
+                made = r;
+                stageBox.hidden = false;
+                const blob = await S.toUpload(r.canvas);
+                if (mine !== run) return;
+                made.blob = blob;
+                const kb = blob ? Math.ceil(blob.size / 1024) : 0;
+                status.textContent = blob ? `${r.frames} frames, ${r.frame_w}×${r.frame_h}, ${r.fps} a second · ${kb} KB${r.key ? ` · screen ${r.key.map((x) => x.toString(16).padStart(2, '0')).join('')}` : ''}` : 'Over 1 MB even as WebP: fewer frames or a smaller height.';
+                use.hidden = !blob;
+            } catch (e) { if (mine === run) { status.textContent = e.message; stageBox.hidden = true; } }
+        }
+        // The sheet playing over the tank, while the maker is open.
+        const g = c.getContext('2d');
+        const tick = (t) => {
+            if (!box.isConnected) return;
+            g.clearRect(0, 0, c.width, c.height);
+            if (made) {
+                const f = Math.floor(t / 1000 * made.fps) % made.frames;
+                const k = Math.min(c.width / made.frame_w, c.height / made.frame_h) * 0.9;
+                g.drawImage(made.canvas, f * made.frame_w, 0, made.frame_w, made.frame_h, (c.width - made.frame_w * k) / 2, (c.height - made.frame_h * k) / 2, made.frame_w * k, made.frame_h * k);
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        use.addEventListener('click', async () => {
+            if (!made || !made.blob) return;
+            use.disabled = true;
+            try {
+                const base = String((file && file.name) || name).replace(/\.[a-z0-9]+$/i, '').slice(0, 60);
+                const r = await call('POST', `/assets?name=${encodeURIComponent(`${base} sheet`)}`, undefined, made.blob);
+                await load();
+                done({ asset: r.asset, frame_w: made.frame_w, frame_h: made.frame_h, frames: made.frames, fps: made.fps });
+            } catch (e) { status.textContent = e.message; use.disabled = false; }
+        });
+        return box;
+    }
+
     /** The style's idle animation, from its sheet, while the sheet is open. */
     function animate(c, s, name) {
         const g = c.getContext('2d');
