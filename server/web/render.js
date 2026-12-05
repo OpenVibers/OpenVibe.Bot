@@ -1203,7 +1203,9 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
         });
     }
     const minSize = BOT_VIEW_MIN.panel;
-    const htmlAttrs = embed ? ` data-bot-view="panel" data-bot-min-width="${minSize[0]}" data-bot-min-height="${minSize[1]}"` : '';
+    // The feed alone (activity), or the panel without it (panel-tabbed): one page, the same socket and scripts.
+    const pageView = embed && (view === 'activity' || view === 'panel-tabbed') ? view : 'panel';
+    const htmlAttrs = embed ? ` data-bot-view="${pageView}" data-bot-min-width="${minSize[0]}" data-bot-min-height="${pageView === 'activity' ? 160 : minSize[1]}"` : '';
     const widgetOrder = (profile.widgets || []).map((w, i) => ({ w, i }))
         .sort((a, b) => (a.w.order != null ? a.w.order : 1e9 + a.i) - (b.w.order != null ? b.w.order : 1e9 + b.i));
     // The arrangeable part ids each widget draws: the drive is split into its stick and direction buttons.
