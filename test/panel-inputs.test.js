@@ -65,7 +65,7 @@ const buttonsOf = (profile, allowed = ['button']) => renderWidget(profile.widget
         assert.ok(js.includes("el.addEventListener(ev, stop);"), 'release, cancel and a lost capture stop it');
         assert.ok(js.includes("['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, stop)"), 'all three pointer ends');
         assert.ok(js.includes("window.addEventListener('blur', stopRepeats);") && js.includes("if (document.hidden) stopRepeats();") && js.includes("window.addEventListener('pagehide', stopRepeats);"), 'blur, a hidden page and pagehide stop it');
-        assert.ok(js.includes("window.dispatchEvent(new Event('ov-bot-release-all'))") && js.includes("window.addEventListener('ov-bot-release-all', stopRepeats);"), 'releaseAll (Stop) stops it');
+        assert.ok(js.includes("window.dispatchEvent(new CustomEvent('ov-bot-release-all', { detail: { why } }))") && js.includes("window.addEventListener('ov-bot-release-all', stopRepeats);"), 'releaseAll (Stop) stops it');
     });
 
     await check('panel.js: keys, stick and gamepad press direction buttons; the PTZ stick holds pan and tilt', () => {
@@ -104,8 +104,13 @@ const buttonsOf = (profile, allowed = ['button']) => renderWidget(profile.widget
         assert.ok(legend.includes('<kbd>W A S D</kbd> or arrows to drive · <kbd>Q</kbd> / <kbd>E</kbd> to tilt · <kbd>Space</kbd> to stop.'), 'the legend on LOOI');
         // A robot that turns and strafes (the Adeept on mecanum wheels): A and D turn, Q and E slide; its pan-tilt head looks
         // with I J K L.
-        // The look pad glides toward the finger, a capped step per tick (the owner, 2026-11-30: the camera went "too fast").
-        assert.ok(js.includes('function glideTick()') && /const LOOK_MAX_STEP = 0\.0\d+;/.test(js), 'the look pad glides at a capped speed');
+        // The look pad sends the spot and the robot glides there at its own capped speed (Link's driver); the pad does not
+        // glide too (the owner, 2026-12-05: a click took two seconds, and a second click on the spot centred the head).
+        assert.ok(!js.includes('function glideTick()') && js.includes('const LOOK_SEND_MS = 80;'), 'the pad sends the spot, the robot glides');
+        assert.ok(/if \(wait <= 0\) sendNow\(\);/.test(js), 'the first spot goes at once');
+        assert.ok(js.includes("if (e.pointerType === 'touch' && now - lastTap < 300"), 'only a finger double-taps to the centre, never a mouse');
+        assert.ok(js.includes("if (why === 'blur' || why === 'hidden' || why === 'pagehide') { if (sendTimer) sendNow(); return; }"), 'a blur sends the chosen spot instead of dropping it');
+        assert.ok(js.includes("window.addEventListener('blur', releaseAll);") && js.includes("why = typeof why === 'string' ? why : (why && why.type) || 'stop';"), 'release-all says why');
         // A signed-out viewer who may steer with the crowd (11-30): no Drive button, no "sign in" line, "Everyone drives".
         assert.ok(js.includes("b.hidden = guestTurn || crowdGuest;") && js.includes("if (crowdGuest) { notice(''); return; }") && js.includes("crowdGuest ? 'Everyone drives'"), 'a crowd guest is not asked to sign in');
         const mecanum = loadProfiles().get('adeept.adr036.mecanum');

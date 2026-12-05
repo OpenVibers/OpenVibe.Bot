@@ -1085,7 +1085,7 @@ function lookOf(profile, widget = null) {
  * when you let go, and a double tap centres it (public/panel.js).
  */
 function lookPad(look, enabled) {
-    return `<div class="look-pad stick stick--look" data-look-stick="${data({ x: 'pan', y: 'tilt', ranges: { pan: look.pan, tilt: look.tilt } })}" role="slider" tabindex="0" aria-label="Look: drag to point the camera, double tap to centre" aria-valuetext="centre"${enabled ? '' : ' aria-disabled="true"'}>`
+    return `<div class="look-pad stick stick--look" data-look-stick="${data({ x: 'pan', y: 'tilt', ranges: { pan: look.pan, tilt: look.tilt } })}" role="slider" tabindex="0" aria-label="Look: click or drag to point the camera; Home looks straight ahead" aria-valuetext="centre"${enabled ? '' : ' aria-disabled="true"'}>`
         + '<span class="stick-ring"></span><span class="stick-cross"></span><span class="look-dot stick-knob" data-knob></span></div>';
 }
 

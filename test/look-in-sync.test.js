@@ -74,7 +74,7 @@ const { boot, check, done } = require('./helpers/app');
         const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'panel.js'), 'utf8');
         assert.match(src, /m\.type === 'look'\) \{\s*for \(const pad of lookPads\) pad\.sync\(m\.look\)/);
         assert.match(src, /for \(const pad of lookPads\) pad\.sync\(m\.look\);\s*if \(m\.operators\)/, 'joined carries it too');
-        assert.match(src, /const sync = \(look\) => \{\s*if \(!look \|\| typeof look !== 'object' \|\| pointer != null \|\| glide\) return;/, 'never under a finger or a glide');
+        assert.match(src, /const sync = \(look\) => \{\s*if \(!look \|\| typeof look !== 'object' \|\| pointer != null \|\| sendTimer \|\| performance\.now\(\) < localUntil\) return;/, 'never under a finger, while a spot waits, or just after this pad sent one');
     });
 
     await t.close();
