@@ -1768,7 +1768,7 @@ html.is-tape { color-scheme: light; background: transparent; }
 .stage-deck.is-compact > .stage-stat-label { font-size: 12px; }
 
 /* The slide buttons either side of the stick (12-05): one row, stick in the middle, round icon buttons at its sides. */
-:is(#panel, html) .drive-pad.drive-pad--flank { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; justify-content: stretch; align-items: center; column-gap: 10px; padding-inline: 4px; }
+:is(#panel:not(.bot-surface), html) .drive-pad.drive-pad--flank { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; justify-content: stretch; align-items: center; column-gap: 10px; padding-inline: 4px; }
 .drive-pad--flank > .stick, .drive-pad--flank > .bot-stick { grid-column: 2; grid-row: 1; justify-self: center; width: min(15rem, 100%); }
 .drive-pad--flank > .pad, .drive-pad--flank > .pad > .axis { display: contents; }
 .drive-pad--flank > .pad .hold:first-child { grid-column: 1; grid-row: 1; }
