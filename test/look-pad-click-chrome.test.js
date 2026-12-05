@@ -85,7 +85,7 @@ const server = http.createServer((req, res) => {
         const before = await dotAt();
         await pg.evaluate(() => window.__frame({ type: 'look', look: { pan: 0, tilt: 0 } }));
         assert.strictEqual(await dotAt(), before, 'a stale look frame just after a click does not pull the dot back');
-        await wait(1600);
+        await wait(4100);   // LOOK_LOCAL_MS: before it, Bot's frames move only the camera ring
         await pg.evaluate(() => window.__frame({ type: 'look', look: { pan: 0.25, tilt: 0.1 } }));
         assert.notStrictEqual(await dotAt(), before, 'a look frame later (another viewer moved it) is drawn');
         // Clicking a spot and then elsewhere on the page at once (the window loses focus): the spot still goes.
@@ -107,6 +107,13 @@ const server = http.createServer((req, res) => {
         const gaps = pans.slice(1).map((m, i) => m.at - pans[i].at);
         assert.ok(gaps.every((g) => g >= 70), `a drag sends at most every ~80 ms (${gaps.map(Math.round).join(' ')})`);
         assert.ok(pans[pans.length - 1].v > 0.7, `and its last spot (${pans[pans.length - 1].v})`);
+        // A click past a corner (12-05, the owner's screenshots: the dot hung out of the pad): the whole dot stays inside.
+        for (const [ux, uy] of [[-1.4, 1.4], [1.4, -1.4], [-1.4, -1.4]]) {
+            const c = at(ux, uy);
+            await pg.mouse.click(c.x, c.y); await wait(200);
+            const box = await pg.evaluate((sel) => { const p = document.querySelector(sel).getBoundingClientRect(); const d = document.querySelector(sel + ' [data-knob]').getBoundingClientRect(); return { p: [p.left, p.top, p.right, p.bottom], d: [d.left, d.top, d.right, d.bottom] }; }, PAD);
+            assert.ok(box.d[0] >= box.p[0] && box.d[1] >= box.p[1] && box.d[2] <= box.p[2] && box.d[3] <= box.p[3], `the dot stays inside the pad at (${ux}, ${uy}): ${JSON.stringify(box)}`);
+        }
         await ctx.close();
         // A finger's double tap on one spot centres.
         ({ ctx, pg, at } = await open({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } }));

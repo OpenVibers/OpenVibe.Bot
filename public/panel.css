@@ -780,12 +780,9 @@ body.bot-mode-compact .bot-compact .bot-notice { color: var(--warn); background:
    joystick"). The lock sits on the stick itself (relative already), clear of the pad's arrangement icon. */
 /* One badge per stick: the overlay's stick is a .bot-stick around a drive pad's .stick, and both drew one (12-02, the
    owner's screenshot: two lock badges side by side over the stream). */
-#panel[data-role="watcher"]:has([data-drive]:not([hidden])) :is(.bot-stick, .widget-drive .drive-pad > .stick:not(.bot-stick .stick))::after {
-  content: "Tap to drive"; position: absolute; left: 50%; bottom: 9%; transform: translateX(-50%); pointer-events: none;
-  padding: 3px 9px; border-radius: 999px; white-space: nowrap; font: 700 11px/1.2 system-ui, sans-serif; letter-spacing: 0.01em;
-  color: var(--on-fill-accent, #fff); background: color-mix(in srgb, var(--fill-accent, #2563eb) 88%, transparent);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-}
+/* 12-05 (the owner: remove the "Tap to drive" chip): a locked stick is a little dimmer; a press on it still asks for the
+   controls, and the Drive button above says what to do. */
+#panel[data-role="watcher"]:has([data-drive]:not([hidden])) :is(.bot-stick, .widget-drive .drive-pad > .stick:not(.bot-stick .stick)) { opacity: 0.82; }
 
 /* A person's docked overlay: the four edges and their order. The default overlay keeps the rules above; this
    only takes over when the layout is the person's own (data-ov-custom). */
@@ -1112,13 +1109,20 @@ html[data-ov-motion="off"] .seg-radio span { transition: none; }
 
 /* ── The look pad (the owner, 2026-11-30, on the Adeept: the one slider over the stream panned the head with nothing
    to tilt it): the head's whole reach as a rounded square, the dot where it points. */
-.look-pad.stick { width: min(11rem, 56vw); border-radius: 22%; cursor: crosshair; }
+.look-pad.stick { width: min(11rem, 56vw); border-radius: 18%; cursor: crosshair; }
 .look-pad .stick-ring { inset: 14%; border-radius: 18%; }
 .look-pad .stick-cross { inset: 14%; }
 .look-pad .look-dot, #panel:not(.bot-surface) .look-pad .look-dot { width: 28%; }
 .look-pad.held { cursor: grabbing; }
 /* The dot is where the head is going (the robot glides there itself): it settles on the spot quickly. */
 .look-pad .look-dot { transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* Where the camera points now (12-05): a faint ring that glides behind the dot to the spot the head reports; it shows
+   only while the head is still on its way. The dot is where you asked. */
+.look-pad .look-cam { position: absolute; left: 50%; top: 50%; width: 22%; aspect-ratio: 1; margin: -11% 0 0 -11%; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent);
+  pointer-events: none; opacity: 0; transition: transform 0.45s cubic-bezier(0.25, 0.9, 0.3, 1), opacity 0.3s ease; }
+.look-pad .look-cam.is-away { opacity: 0.75; }
+@media (prefers-reduced-motion: reduce) { .look-pad .look-cam { transition: opacity 0.3s ease; } }
 .look-pad.held .look-dot { transition-duration: 0.06s; }
 @media (prefers-reduced-motion: reduce) { .look-pad .look-dot { transition: none; } }
 .controls > .look-pad { margin: 0 auto 0.75rem; }
@@ -1762,3 +1766,12 @@ html.is-tape { color-scheme: light; background: transparent; }
 .stage-deck.is-compact .stage-deck-btn { flex: none; min-height: 40px; padding: 0 12px; }
 .stage-deck.is-compact .stage-deck-meta, .stage-deck.is-compact .stage-deck-note { display: none; }
 .stage-deck.is-compact > .stage-stat-label { font-size: 12px; }
+
+/* The slide buttons either side of the stick (12-05): one row, stick in the middle, round icon buttons at its sides. */
+:is(#panel, html) .drive-pad.drive-pad--flank { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; justify-content: stretch; align-items: center; column-gap: 10px; padding-inline: 4px; }
+.drive-pad--flank > .stick, .drive-pad--flank > .bot-stick { grid-column: 2; grid-row: 1; justify-self: center; width: min(15rem, 100%); }
+.drive-pad--flank > .pad, .drive-pad--flank > .pad > .axis { display: contents; }
+.drive-pad--flank > .pad .hold:first-child { grid-column: 1; grid-row: 1; }
+.drive-pad--flank > .pad .hold:last-child { grid-column: 3; grid-row: 1; }
+.drive-pad--flank > .pad .hold { width: 52px; height: 52px; border-radius: 50%; padding: 0; display: grid; place-items: center; }
+.drive-pad--flank > .pad .axis-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -172,7 +172,10 @@ function drivePad(axes, enabled, attrs = {}, flatten = false) {
     const rest = Object.fromEntries(Object.entries(axes).filter(([a]) => !onStick.has(a)));
     const joystick = stick ? driveStick(stick, enabled, `data-ov-part="stick" ${attrs.stick || ''}`) : '';
     const pad = Object.keys(rest).length ? `<div class="pad" data-ov-part="pad" ${attrs.pad || ''}>${axisButtons(rest, enabled)}</div>` : '';
-    return `<div class="drive-pad" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}"${flatten ? ' data-ov-flatten="true"' : ''}>${joystick}${pad}</div>`;
+    // One axis left beside the stick (a mecanum's slide): its two buttons sit either side of the stick, not in a row of
+    // their own under it (12-05, the owner: "redesign & remove" the Slide row).
+    const flank = !flatten && joystick && Object.keys(rest).length === 1 ? ' drive-pad--flank' : '';
+    return `<div class="drive-pad${flank}" data-axes="${data(axes)}" data-drive-map="${data(driveMap(axes))}"${flatten ? ' data-ov-flatten="true"' : ''}>${joystick}${pad}</div>`;
 }
 
 /** An actuator's name as a label: backpack_lights → Backpack lights. */
