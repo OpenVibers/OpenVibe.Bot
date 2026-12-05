@@ -468,9 +468,11 @@
             el.addEventListener(event, (e) => releaseProfileButton(el, `pointer:${e.pointerId}`));
         el.addEventListener('contextmenu', (e) => e.preventDefault());
     }
-    function releaseAll() {
-        // Held slider repeats stop too (Stop, blur, a hidden page): the slider code listens for this.
-        try { window.dispatchEvent(new Event('ov-bot-release-all')); } catch { /* */ }
+    function releaseAll(why) {
+        // Held slider repeats stop too (Stop, blur, a hidden page): the slider code listens for this. Why it happened rides
+        // along (blur, hidden, pagehide, or a stop): the look pad's chosen spot still goes on a blur.
+        why = typeof why === 'string' ? why : (why && why.type) || 'stop';
+        try { window.dispatchEvent(new CustomEvent('ov-bot-release-all', { detail: { why } })); } catch { /* */ }
         for (const [kind, h] of [...holds]) for (const source of [...h.src.keys()]) {
             if (source instanceof Element) releaseButton(source); else holdRelease(kind, source);
         }
@@ -490,7 +492,7 @@
     $$('[data-hold]').forEach((el) => holdable(el, pressButton, releaseButton));
     $$('[data-tone]').forEach((el) => holdable(el, pressTone, releaseTone));
     window.addEventListener('blur', releaseAll);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll('hidden'); });
     window.addEventListener('pagehide', releaseAll);
 
     // ── The drive's axes, read from the page (the profile's ranges) ───────────────────────────────────
@@ -701,16 +703,15 @@
     // ── The look pad: a pan-tilt head's position, drawn as a dot (render.js lookPad) ─────────────────────────────────
     // The owner, 2026-11-30, on the Adeept: the one upright slider over the stream panned the head, and nothing tilted it.
     // The pad is the head's whole reach: right is pan's high end, up is tilt's high end. Press or drag anywhere and the
-    // head glides there; it stays where it is let go; a double tap centres it. The pan and tilt sliders of the full panel
-    // move with it and it with them. I/K tilt up/down and J/L pan left/right while held.
-    // It glides (the owner, 2026-11-30: the camera "goes too fast as is when you're looking around … it seems like you
-    // could break it"): the finger sets a goal, drawn as a ring, and every LOOK_SEND_MS the head moves toward it by at
-    // most LOOK_MAX_STEP of the pad, slowing as it arrives (LOOK_EASE of what is left). One absolute target per axis per
-    // tick, only when it changed. Centre to an edge takes about two seconds.
+    // head goes there; it stays where it is let go; a double tap with a finger centres it. The pan and tilt sliders of
+    // the full panel move with it and it with them. I/K tilt up/down and J/L pan left/right while held.
+    // The pad sends where the finger is, at most every LOOK_SEND_MS, and the robot glides there itself at its own capped
+    // speed (Link's Adeept driver: servo_speed_dps, a smooth start and stop). It used to glide here too, so a click took
+    // two seconds to arrive and a second click on the same spot read as a double tap and centred the head (the owner,
+    // 2026-12-05: "a quarter of the time you click a spot … it doesn't actually go there … wiggles around in that spot").
     const LOOK_SEND_MS = 80;
-    const LOOK_MAX_STEP = 0.045;
-    const LOOK_MIN_STEP = 0.012;
-    const LOOK_EASE = 0.25;
+    const LOOK_KEY_STEP = 0.045;     // what one tick of a held I/J/K/L key moves
+    const LOOK_LOCAL_MS = 1500;      // after this pad sends, Bot's echoes of older spots are not drawn
     const LOOK_KEYS = { KeyI: ['y', 1], KeyK: ['y', -1], KeyJ: ['x', -1], KeyL: ['x', 1] };
     const lookPads = [];
     for (const el of $$('[data-look-stick]')) {
@@ -719,59 +720,61 @@
         const kind = section ? JSON.parse(section.dataset.command).kind : 'actuator';
         const names = { x: cfg.x, y: cfg.y };
         const ranges = cfg.ranges || {};
-        const at = { x: 0, y: 0 };            // where the head is sent: -1…1, right and up
-        const goal = { x: 0, y: 0 };          // where it is going (the finger, a key, a double tap)
+        const goal = { x: 0, y: 0 };          // where the head is going: -1…1, right and up (the finger, a key, a tap)
         const lastSent = { x: null, y: null };
-        let glide = null;
+        let sendTimer = null;
+        let lastSendAt = -Infinity;
+        let localUntil = 0;
         const dot = $('[data-knob]', el);
-        let ring = $('.look-goal', el);
-        if (!ring) { ring = document.createElement('span'); ring.className = 'look-goal'; ring.setAttribute('aria-hidden', 'true'); el.appendChild(ring); }
         const toValue = (axis, u) => { const r = ranges[names[axis]] || [-1, 1]; return round(u >= 0 ? u * r[1] : -u * r[0]); };
         const toUnit = (axis, v) => { const r = ranges[names[axis]] || [-1, 1]; v = Number(v) || 0; return v >= 0 ? (r[1] ? v / r[1] : 0) : (r[0] ? -v / r[0] : 0); };
         const enabled = () => el.getAttribute('aria-disabled') !== 'true' && joined && allowed.includes(kind);
         const words = (u, pos, neg) => (Math.abs(u) < 0.05 ? 'centre' : `${Math.round(Math.abs(u) * 100)} % ${u > 0 ? pos : neg}`);
         function paint() {
             // The dot is 28 % of the pad: 128 % of its own size takes its centre to the pad's edge.
-            if (dot) dot.style.transform = `translate(${at.x * 128}%, ${-at.y * 128}%)`;
-            // The goal ring is 16 % of the pad: 225 % of its own size takes its centre where the dot's can go.
-            ring.style.transform = `translate(${goal.x * 225}%, ${-goal.y * 225}%)`;
-            el.classList.toggle('gliding', Math.abs(goal.x - at.x) > 0.03 || Math.abs(goal.y - at.y) > 0.03);
-            el.classList.toggle('active', Math.abs(at.x) > 0.02 || Math.abs(at.y) > 0.02);
-            el.setAttribute('aria-valuetext', `${words(at.x, 'right', 'left')} across, ${words(at.y, 'up', 'down')}`);
+            if (dot) dot.style.transform = `translate(${goal.x * 128}%, ${-goal.y * 128}%)`;
+            el.classList.toggle('active', Math.abs(goal.x) > 0.02 || Math.abs(goal.y) > 0.02);
+            el.setAttribute('aria-valuetext', `${words(goal.x, 'right', 'left')} across, ${words(goal.y, 'up', 'down')}`);
             for (const axis of ['x', 'y']) {
-                const value = toValue(axis, at[axis]);
+                const value = toValue(axis, goal[axis]);
                 for (const input of $$(`input[data-actuator="${names[axis]}"]`)) input.value = String(value);
                 for (const out of $$(`[data-value-of="${names[axis]}"]`)) out.textContent = String(value);
             }
         }
         function flush(axis) {
-            const value = toValue(axis, at[axis]);
-            if (value === lastSent[axis] || !enabled()) return;
+            const value = toValue(axis, goal[axis]);
+            if (value === lastSent[axis] || !enabled()) return false;
             lastSent[axis] = value;
             send(kind, { name: names[axis], value });
+            return true;
         }
-        function glideTick() {
-            glide = null;
-            let moving = false;
-            for (const axis of ['x', 'y']) {
-                const d = goal[axis] - at[axis];
-                if (Math.abs(d) < 0.004) { at[axis] = goal[axis]; continue; }
-                const step = Math.min(Math.abs(d), Math.min(LOOK_MAX_STEP, Math.max(LOOK_MIN_STEP, Math.abs(d) * LOOK_EASE)));
-                at[axis] += Math.sign(d) * step;
-                moving = true;
-            }
-            paint();
-            flush('x'); flush('y');
-            if (moving) glide = setTimeout(glideTick, LOOK_SEND_MS);
+        function sendNow() {
+            if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+            lastSendAt = performance.now();
+            const x = flush('x'), y = flush('y');
+            if (x || y) localUntil = lastSendAt + LOOK_LOCAL_MS;
+        }
+        // The first spot goes at once; a drag sends its newest spot every LOOK_SEND_MS, and its last one always.
+        function schedule() {
+            if (sendTimer) return;
+            const wait = LOOK_SEND_MS - (performance.now() - lastSendAt);
+            if (wait <= 0) sendNow();
+            else sendTimer = setTimeout(sendNow, wait);
         }
         function moveTo(x, y) {
             goal.x = Math.max(-1, Math.min(1, x));
             goal.y = Math.max(-1, Math.min(1, y));
             paint();
-            if (!glide) glideTick();
+            schedule();
         }
-        // Stop, a blur or a hidden page: the head stays where it is now, not where it was going.
-        window.addEventListener('ov-bot-release-all', () => { goal.x = at.x; goal.y = at.y; if (glide) { clearTimeout(glide); glide = null; } paint(); });
+        // Stop: what is waiting is not sent, and the head stays where the robot stopped it (Bot's next look frame draws
+        // it). A blur, a hidden page or leaving: the spot already chosen still goes; it is a place, not a held key.
+        window.addEventListener('ov-bot-release-all', (e) => {
+            const why = e && e.detail && e.detail.why;
+            if (why === 'blur' || why === 'hidden' || why === 'pagehide') { if (sendTimer) sendNow(); return; }
+            if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
+            localUntil = 0;
+        });
         // The pad is a square reach: each axis on its own, the dot's centre kept inside the pad.
         const pointAt = (e) => {
             const r = el.getBoundingClientRect();
@@ -792,8 +795,11 @@
             el.classList.add('held');
             const now = performance.now();
             const [ux, uy] = pointAt(e);
-            // A double tap (two taps in one place, quickly) looks straight ahead.
-            if (now - lastTap < 320 && Math.hypot(ux - lastTapAt[0], uy - lastTapAt[1]) < 0.3) { lastTap = 0; tracking = false; moveTo(0, 0); return; }
+            // A double tap with a finger, on one spot, looks straight ahead. A mouse never: a second click on a spot is
+            // someone insisting on that spot, and Home (or the pad's centre) is there for straight ahead.
+            if (e.pointerType === 'touch' && now - lastTap < 300 && Math.hypot(ux - lastTapAt[0], uy - lastTapAt[1]) < 0.08) {
+                lastTap = 0; tracking = false; moveTo(0, 0); return;
+            }
             lastTap = now;
             lastTapAt = [ux, uy];
             tracking = true;
@@ -814,24 +820,25 @@
         // A slider of the full panel moved by hand: the dot follows it (the slider sends its own command).
         for (const axis of ['x', 'y']) {
             for (const input of $$(`input[data-actuator="${names[axis]}"]`)) {
-                input.addEventListener('input', () => { at[axis] = goal[axis] = toUnit(axis, input.value); lastSent[axis] = toValue(axis, at[axis]); paint(); });
+                input.addEventListener('input', () => { goal[axis] = toUnit(axis, input.value); lastSent[axis] = toValue(axis, goal[axis]); paint(); });
             }
         }
         // Where the camera points, from Bot (`look` in joined and its own frame; the owner, 12-01: one viewer's pad showed
         // the centre while the camera pointed elsewhere, and their first drag swung it across at full speed). The pad
-        // takes it whenever nobody is moving it here; while this pad is held or gliding, what it sends is the newest word.
+        // takes it whenever nobody is moving it here: never under a finger, while a spot waits to go, or for
+        // LOOK_LOCAL_MS after this pad sent one (Bot's frame can still carry the spot before it).
         // An axis Bot has no value for is at the centre (the driver centres the head when it connects).
         const sync = (look) => {
-            if (!look || typeof look !== 'object' || pointer != null || glide) return;
+            if (!look || typeof look !== 'object' || pointer != null || sendTimer || performance.now() < localUntil) return;
             for (const axis of ['x', 'y']) {
                 const v = Number(look[names[axis]]);
-                at[axis] = goal[axis] = Math.max(-1, Math.min(1, toUnit(axis, Number.isFinite(v) ? v : 0)));
-                lastSent[axis] = toValue(axis, at[axis]);
+                goal[axis] = Math.max(-1, Math.min(1, toUnit(axis, Number.isFinite(v) ? v : 0)));
+                lastSent[axis] = toValue(axis, goal[axis]);
             }
             paint();
         };
         paint();
-        lookPads.push({ el, enabled, sync, center: () => moveTo(0, 0), step: (axis, sign) => moveTo(goal.x + (axis === 'x' ? sign * LOOK_MAX_STEP : 0), goal.y + (axis === 'y' ? sign * LOOK_MAX_STEP : 0)) });
+        lookPads.push({ el, enabled, sync, center: () => moveTo(0, 0), step: (axis, sign) => moveTo(goal.x + (axis === 'x' ? sign * LOOK_KEY_STEP : 0), goal.y + (axis === 'y' ? sign * LOOK_KEY_STEP : 0)) });
     }
     const look = { down: new Set(), timer: null };
     function lookStop() { if (look.timer) { clearInterval(look.timer); look.timer = null; } }
