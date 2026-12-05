@@ -1790,8 +1790,8 @@ html.is-tape { color-scheme: light; background: transparent; }
 html[data-ov-motion="off"] .readout.just-changed { animation: none; }
 /* The live activity feed as a page's own tab (12-05, the owner: activity "move" out of the robot panel, its own tab):
    ?mode=activity shows only the feed, filling the frame; ?mode=panel-tabbed is the panel without it. */
-html[data-bot-view="activity"] #panel > :not(.pbp) { display: none !important; }
-html[data-bot-view="activity"] #panel { padding: 8px; }
+html[data-bot-view="activity"] #panel:not(.bot-surface) > :not(.pbp) { display: none !important; }
+html[data-bot-view="activity"] #panel:not(.bot-surface) { padding: 8px; }
 html[data-bot-view="activity"] .pbp, html[data-bot-view="activity"] .pbp[hidden] { display: grid !important; grid-template-rows: auto minmax(0, 1fr); height: calc(100dvh - 16px); margin: 0; }
 html[data-bot-view="activity"] .pbp-list { max-height: none; overflow-y: auto; }
 html[data-bot-view="activity"] .pbp-list:empty::before { content: "Nothing yet: what people do with the robot shows up here."; display: block; padding: 18px 8px; color: var(--muted, #8a96a8); text-align: center; }
