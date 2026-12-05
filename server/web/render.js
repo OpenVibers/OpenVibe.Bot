@@ -41,6 +41,11 @@ const ROLE_LABEL = { owner: 'Owner', mod: 'Mod', operator: 'Operator', viewer: '
 
 // ── Icons: 24×24 strokes in currentColor, decorative (the text beside them is the label) ─────────────────────
 const PATHS = {
+    battery: '<rect x="2" y="7" width="17" height="10" rx="2.5"/><path d="M22 11v2"/><path d="M6 10.5v3M9.5 10.5v3"/>',
+    signal: '<path d="M4 18v-2M9 18v-5M14 18v-8M19 18V7"/>',
+    ruler: '<path d="M3 17 17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
+    route: '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h6.5a3.5 3.5 0 0 0 0-7h-5a3.5 3.5 0 0 1 0-7H16"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     up: '<path d="M12 5v14M5 12l7-7 7 7"/>',
     down: '<path d="M12 19V5M5 12l7 7 7-7"/>',
     left: '<path d="M5 12h14M12 5l-7 7 7 7"/>',
@@ -131,6 +136,9 @@ ${scripts.map((s) => `<script src="${esc(versioned(s))}" defer></script>`).join(
 `;
 }
 
+/** A widget's heading glyph, by its type (telemetry by its capability). */
+const WIDGET_ICON = { battery: 'battery', latency: 'signal', 'telemetry:sensor.ultrasonic': 'ruler', 'telemetry:sensor.line': 'route', telemetry: 'sliders',
+    look: 'eye', ptz: 'eye', lights: 'bulb', headlight: 'bulb', horn: 'horn', camera: 'camera', drive: 'gamepad', buttons: 'square' };
 const disabledUnless = (ok) => (ok ? '' : ' disabled');
 const topbar = (crumb = '', home = '/robots') => `<nav class="topbar"><a class="brand" href="${esc(home)}">${icon('robot')}<span>OpenVibe<b>.Bot</b></span></a>${crumb}</nav>`;
 
@@ -441,7 +449,9 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
         return `<section class="widget widget-drive" data-widget="drive" data-ov-host${flatten ? ' data-ov-flatten="true"' : ''}${cmd}><h2 data-ov-decor>${esc(label)}</h2>${inner}</section>`;
     }
     const partAttr = part ? ` data-ov-part="${esc(part)}" ${partAttrs[part] || ''}` : '';
-    return `<section class="widget widget-${esc(w.type)}" data-widget="${esc(w.type)}"${cmd}${partAttr}${w.type === 'settings' ? ' hidden' : ''}><h2>${esc(label)}</h2>${inner}</section>`;
+    // Every widget heading has its glyph (12-05, the owner: "add icon … we need more icons on the UI").
+    const glyph = WIDGET_ICON[w.type === 'telemetry' ? `telemetry:${w.capability || ''}` : w.type] || WIDGET_ICON[w.type];
+    return `<section class="widget widget-${esc(w.type)}" data-widget="${esc(w.type)}"${cmd}${partAttr}${w.type === 'settings' ? ' hidden' : ''}><h2>${glyph ? icon(glyph, 'icon widget-icon') : ''}${esc(label)}</h2>${inner}</section>`;
 }
 
 /** One owner switch: a checkbox posted as name=on, after a hidden name=off so an unchecked box still says off. */

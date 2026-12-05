@@ -1775,3 +1775,12 @@ html.is-tape { color-scheme: light; background: transparent; }
 .drive-pad--flank > .pad .hold:last-child { grid-column: 3; grid-row: 1; }
 .drive-pad--flank > .pad .hold { width: 52px; height: 52px; border-radius: 50%; padding: 0; display: grid; place-items: center; }
 .drive-pad--flank > .pad .axis-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Widget headings carry their glyph (12-05). */
+.widget > h2 { display: flex; align-items: center; gap: 6px; }
+.widget > h2 > .widget-icon { width: 1.15em; height: 1.15em; color: var(--accent); opacity: 0.9; }
+/* A live number that changed glides (panel.js tweenText) and flashes its colour once; the battery bar fills smoothly. */
+.readout.is-moving { transition: color 0.4s ease; }
+.readout.just-changed { animation: ov-readout-pulse 0.6s ease-out; }
+@keyframes ov-readout-pulse { from { text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); } to { text-shadow: none; } }
+html[data-ov-motion="off"] .readout.just-changed { animation: none; }

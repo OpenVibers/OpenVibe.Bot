@@ -2003,12 +2003,34 @@
             }
         }
         for (const el of $$('[data-battery]')) {
-            if (fraction == null) { el.removeAttribute('value'); el.dataset.state = 'unknown'; }
-            else { el.value = String(Math.max(0, Math.min(1, fraction))); el.dataset.state = 'known'; }
+            if (fraction == null) { el.removeAttribute('value'); el.dataset.state = 'unknown'; el._tweenFrom = null; }
+            else { tweenNumber(el, Math.max(0, Math.min(1, fraction)), (v) => { el.value = String(v); }); el.dataset.state = 'known'; }
         }
-        for (const el of $$('[data-battery-text]')) el.textContent = fraction != null ? `${Math.round(fraction * 100)} %` : '—';
+        for (const el of $$('[data-battery-text]')) {
+            if (fraction == null) { el.textContent = '—'; el._tweenFrom = null; }
+            else tweenNumber(el, fraction * 100, (v) => { el.textContent = `${Math.round(v)} %`; });
+        }
         for (const el of $$('[data-battery-note]')) { el.textContent = fraction != null ? '' : 'unknown'; el.hidden = fraction != null; }
         for (const el of $$('[data-battery-freshness]')) { el.textContent = freshness; el.hidden = !freshness; }
+    }
+    // A live number glides to its new value (12-05, the owner: "animate smooth … not so jaggedy"): 500 ms, eased, and
+    // a brief glow when it moved; the first value and Motion off are set at once.
+    function tweenNumber(el, to, draw) {
+        const from = el._tweenFrom;
+        el._tweenFrom = to;
+        if (el._tweenRaf) cancelAnimationFrame(el._tweenRaf);
+        const root = document.documentElement;
+        const still = !root || (root.dataset && root.dataset.ovMotion === 'off') || typeof requestAnimationFrame !== 'function'
+            || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+        if (from == null || still || Math.abs(to - from) < 1e-9) { draw(to); return; }
+        if (el.classList && Math.abs(to - from) / Math.max(1, Math.abs(from)) > 0.02) { el.classList.remove('just-changed'); void el.offsetWidth; el.classList.add('just-changed'); }
+        const t0 = performance.now(), ms = 500;
+        const step = (t) => {
+            const f = Math.min(1, (t - t0) / ms), e = 1 - (1 - f) ** 3;
+            draw(from + (to - from) * e);
+            el._tweenRaf = f < 1 ? requestAnimationFrame(step) : 0;
+        };
+        el._tweenRaf = requestAnimationFrame(step);
     }
     function paint(state) {
         if (!state) return;
@@ -2025,7 +2047,8 @@
         paintAge();
         for (const el of $$('[data-link]')) el.textContent = state.latency_ms != null ? `${state.latency_ms} ms` : '—';
         if (!samples.length) for (const el of $$('[data-latency]')) {
-            el.textContent = state.latency_ms != null ? `${state.latency_ms} ms` : '—';
+            if (state.latency_ms != null) tweenNumber(el, state.latency_ms, (v) => { el.textContent = `${Math.round(v)} ms`; });
+            else { el.textContent = '—'; el._tweenFrom = null; }
             el.dataset.quality = quality(state.latency_ms, 120, 300);
         }
         paintBattery(state);
