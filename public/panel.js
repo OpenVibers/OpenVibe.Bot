@@ -711,7 +711,7 @@
     // 2026-12-05: "a quarter of the time you click a spot … it doesn't actually go there … wiggles around in that spot").
     const LOOK_SEND_MS = 80;
     const LOOK_KEY_STEP = 0.045;     // what one tick of a held I/J/K/L key moves
-    const LOOK_LOCAL_MS = 1500;      // after this pad sends, Bot's echoes of older spots are not drawn
+    const LOOK_LOCAL_MS = 4000;      // after this pad sends, Bot's frames move only the camera ring, not the dot
     const LOOK_KEYS = { KeyI: ['y', 1], KeyK: ['y', -1], KeyJ: ['x', -1], KeyL: ['x', 1] };
     const lookPads = [];
     for (const el of $$('[data-look-stick]')) {
@@ -730,9 +730,29 @@
         const toUnit = (axis, v) => { const r = ranges[names[axis]] || [-1, 1]; v = Number(v) || 0; return v >= 0 ? (r[1] ? v / r[1] : 0) : (r[0] ? -v / r[0] : 0); };
         const enabled = () => el.getAttribute('aria-disabled') !== 'true' && joined && allowed.includes(kind);
         const words = (u, pos, neg) => (Math.abs(u) < 0.05 ? 'centre' : `${Math.round(Math.abs(u) * 100)} % ${u > 0 ? pos : neg}`);
+        // The pad's reach, measured (12-05, the owner: the dot ran out of the pad and the pad was "jaggedy"): the dot's
+        // centre goes as far as the pad's half size less the dot's half size and a small margin, whatever size the
+        // page's CSS gives either. A percentage assumed a 28 % dot; the sites' styles make it bigger.
+        const reach = () => {
+            const r = el.getBoundingClientRect();
+            const d = dot ? dot.getBoundingClientRect().width : r.width * 0.28;
+            return { x: Math.max(8, r.width / 2 - d / 2 - 6), y: Math.max(8, r.height / 2 - d / 2 - 6) };
+        };
+        // Where the camera points now, from Bot's frames: a faint ring that glides there behind the dot, so a spot
+        // the head is still travelling to never pulls the dot back.
+        let cam = el.querySelector('.look-cam');
+        if (!cam && dot) { cam = document.createElement('span'); cam.className = 'look-cam'; cam.setAttribute('aria-hidden', 'true'); el.insertBefore(cam, dot); }
+        const camAt = { x: 0, y: 0 };
+        function paintCam() {
+            if (!cam) return;
+            const m = reach();
+            cam.style.transform = `translate(${camAt.x * m.x}px, ${-camAt.y * m.y}px)`;
+            cam.classList.toggle('is-away', Math.hypot(camAt.x - goal.x, camAt.y - goal.y) > 0.06);
+        }
         function paint() {
-            // The dot is 28 % of the pad: 128 % of its own size takes its centre to the pad's edge.
-            if (dot) dot.style.transform = `translate(${goal.x * 128}%, ${-goal.y * 128}%)`;
+            const m = reach();
+            if (dot) dot.style.transform = `translate(${goal.x * m.x}px, ${-goal.y * m.y}px)`;
+            paintCam();
             el.classList.toggle('active', Math.abs(goal.x) > 0.02 || Math.abs(goal.y) > 0.02);
             el.setAttribute('aria-valuetext', `${words(goal.x, 'right', 'left')} across, ${words(goal.y, 'up', 'down')}`);
             for (const axis of ['x', 'y']) {
@@ -778,11 +798,10 @@
         // The pad is a square reach: each axis on its own, the dot's centre kept inside the pad.
         const pointAt = (e) => {
             const r = el.getBoundingClientRect();
-            const inset = 0.14;   // the dot's half size, as a share of the pad
-            const ux = ((e.clientX - r.left) / r.width - 0.5) / (0.5 - inset);
-            const uy = -((e.clientY - r.top) / r.height - 0.5) / (0.5 - inset);
-            return [ux, uy];
+            const m = reach();
+            return [(e.clientX - (r.left + r.width / 2)) / m.x, -(e.clientY - (r.top + r.height / 2)) / m.y];
         };
+        if (typeof ResizeObserver === 'function') new ResizeObserver(() => paint()).observe(el);
         let pointer = null;
         let lastTap = 0;
         let lastTapAt = [0, 0];
@@ -828,11 +847,19 @@
         // takes it whenever nobody is moving it here: never under a finger, while a spot waits to go, or for
         // LOOK_LOCAL_MS after this pad sent one (Bot's frame can still carry the spot before it).
         // An axis Bot has no value for is at the centre (the driver centres the head when it connects).
+        // The ring always follows Bot; the dot (where you asked) takes Bot's value only when nobody here moved it for a
+        // while and it differs (someone else, a key, the full panel's sliders), so it never jumps back mid-glide.
         const sync = (look) => {
-            if (!look || typeof look !== 'object' || pointer != null || sendTimer || performance.now() < localUntil) return;
+            if (!look || typeof look !== 'object') return;
+            const seen = {};
             for (const axis of ['x', 'y']) {
                 const v = Number(look[names[axis]]);
-                goal[axis] = Math.max(-1, Math.min(1, toUnit(axis, Number.isFinite(v) ? v : 0)));
+                seen[axis] = Math.max(-1, Math.min(1, toUnit(axis, Number.isFinite(v) ? v : 0)));
+            }
+            camAt.x = seen.x; camAt.y = seen.y;
+            if (pointer != null || sendTimer || performance.now() < localUntil) { paintCam(); return; }
+            for (const axis of ['x', 'y']) {
+                goal[axis] = seen[axis];
                 lastSent[axis] = toValue(axis, goal[axis]);
             }
             paint();
