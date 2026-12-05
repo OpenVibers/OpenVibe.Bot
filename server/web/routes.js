@@ -1420,10 +1420,10 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const one = (key) => typeof req.body[key] === 'string' ? req.body[key].trim() : '';
         const rows = Array.from({ length: count }, (_, i) => ({
             name: one(`name_${i}`), label: one(`label_${i}`), key: one(`key_${i}`),
-            cooldown: one(`cooldown_${i}`), hold: req.body[`hold_${i}`] === 'on',
+            cooldown: one(`cooldown_${i}`), hold: req.body[`hold_${i}`] === 'on', icon: one(`icon_${i}`),
         }));
         const state = { rows, point: req.body.point === 'on', pointCooldown: one('point_cooldown') };
-        if (action === 'add') rows.push({ name: '', label: '', key: '', cooldown: '', hold: false });
+        if (action === 'add') rows.push({ name: '', label: '', key: '', cooldown: '', hold: false, icon: '' });
         else if (/^remove:\d+$/.test(action)) {
             const i = Number(action.slice(7));
             if (i >= rows.length) throw new BotError(422, 'bot.invalid_input', 'invalid button row');
@@ -1442,7 +1442,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
                     throw new BotError(422, 'bot.invalid_input', 'each button needs a unique valid name and a label');
                 if (row.cooldown && !/^(0|[1-9]\d*)$/.test(row.cooldown)) throw new BotError(422, 'bot.invalid_input', 'button cooldown must be whole milliseconds');
                 buttons[row.name] = { label: row.label, ...(row.key ? { key: row.key } : {}),
-                    ...(row.cooldown ? { cooldown_ms: Number(row.cooldown) } : {}), ...(row.hold ? { hold: true } : {}) };
+                    ...(row.cooldown ? { cooldown_ms: Number(row.cooldown) } : {}), ...(row.hold ? { hold: true } : {}), ...(row.icon ? { icon: row.icon } : {}) };
             }
             if (state.pointCooldown && !/^(0|[1-9]\d*)$/.test(state.pointCooldown)) throw new BotError(422, 'bot.invalid_input', 'video click cooldown must be whole milliseconds');
             await domain.robots.saveLocalProfile(robot.id, me, { buttons,

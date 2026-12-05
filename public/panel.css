@@ -1775,3 +1775,8 @@ html.is-tape { color-scheme: light; background: transparent; }
 .drive-pad--flank > .pad .hold:last-child { grid-column: 3; grid-row: 1; }
 .drive-pad--flank > .pad .hold { width: 52px; height: 52px; border-radius: 50%; padding: 0; display: grid; place-items: center; }
 .drive-pad--flank > .pad .axis-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* A custom button's own icon (12-05). */
+.pad-button { display: inline-flex; align-items: center; gap: 6px; }
+.pad-button .pad-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; }
+.pad-button .pad-icon svg { width: 20px; height: 20px; }

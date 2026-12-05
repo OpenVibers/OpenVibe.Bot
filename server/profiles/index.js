@@ -83,6 +83,7 @@ function bad(why) { throw new BotError(500, 'bot.profile_invalid', why); }
 const AXES = { drive: new Set(['throttle', 'steer', 'x', 'y', 'rotation']), ptz: new Set(['pan', 'tilt', 'zoom']) };
 const ACTUATOR_TYPES = new Set(['number', 'rgb', 'tone', 'bool']);
 const DISPLAY_MODES = new Set(['text', 'face', 'image_png_b64']);
+let GLYPH_NAMES; try { GLYPH_NAMES = new Set(require('openvibe-shared/glyphs').NAMES); } catch { GLYPH_NAMES = new Set(); }
 const COMMAND_KINDS = new Set(['drive', 'actuator', 'ptz', 'say', 'display', 'halt', 'button', 'point']);
 const NAME_RE = /^[a-z][a-z0-9_]{0,23}$/;
 const BUTTON_RE = /^[a-z][a-z0-9_]{0,31}$/;
@@ -154,6 +155,9 @@ function validateCommands(id, commands) {
                 if (button.key != null && (typeof button.key !== 'string' || button.key.length > 16)) bad(`${where}.names.${name}.key is invalid`);
                 if (button.cooldown_ms != null && !(int(button.cooldown_ms) >= 0)) bad(`${where}.names.${name}.cooldown_ms is invalid`);
                 if (button.hold != null && typeof button.hold !== 'boolean') bad(`${where}.names.${name}.hold is invalid`);
+                // Its own icon (12-05, the owner: "a modular system for icons so people can set icons for stuff"): a glyph
+                // name from openvibe-shared's set (glyphs.NAMES), drawn beside the label.
+                if (button.icon != null && (typeof button.icon !== 'string' || !GLYPH_NAMES.has(button.icon))) bad(`${where}.names.${name}.icon is not an OpenVibe glyph`);
                 names[name] = { label: button.label, ...(button.key ? { key: button.key } : {}),
                     ...(button.cooldown_ms != null ? { cooldown_ms: button.cooldown_ms } : {}), ...(button.hold ? { hold: true } : {}) };
             }
