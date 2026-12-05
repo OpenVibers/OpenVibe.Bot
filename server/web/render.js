@@ -131,6 +131,8 @@ ${scripts.map((s) => `<script src="${esc(versioned(s))}" defer></script>`).join(
 `;
 }
 
+/** A button's own icon: an openvibe-shared glyph drawn inline (12-05; the profile check allows only real glyph names). */
+const glyphSvg = (name) => { try { return `<span class="pad-icon" aria-hidden="true">${require('openvibe-shared/glyphs').svg(name, { size: 20 })}</span>`; } catch { return ''; } };
 const disabledUnless = (ok) => (ok ? '' : ' disabled');
 const topbar = (crumb = '', home = '/robots') => `<nav class="topbar"><a class="brand" href="${esc(home)}">${icon('robot')}<span>OpenVibe<b>.Bot</b></span></a>${crumb}</nav>`;
 
@@ -417,7 +419,7 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
                 : '';
             inner = `${buttonStick}<div class="button-grid">${Object.entries(names).map(([name, button]) =>
                 `<button type="button" class="hold pad-button" data-button-name="${esc(name)}" data-button-hold="${button.hold ? 'true' : 'false'}"${button.key ? ` data-button-key="${esc(button.key)}"` : ''}${disabledUnless(enabled)}>`
-                + `<span>${esc(button.label)}</span>${button.key ? `<kbd>${esc(button.key)}</kbd>` : ''}</button>`).join('')}</div>`;
+                + `${button.icon ? glyphSvg(button.icon) : ''}<span>${esc(button.label)}</span>${button.key ? `<kbd>${esc(button.key)}</kbd>` : ''}</button>`).join('')}</div>`;
             break;
         }
         case 'settings':
@@ -743,11 +745,13 @@ ${toggle('live', s.live && s.live.on, "Send the robot's camera to my OpenVibe.Li
 /** Robot-owned button profile editor. Add and remove submit the form and redraw it without saving. */
 function localProfileForm(robot, profile, settings = {}) {
     const rows = settings.rows || Object.entries((profile.commands.button && profile.commands.button.names) || {})
-        .map(([name, b]) => ({ name, label: b.label, key: b.key || '', cooldown: b.cooldown_ms == null ? '' : String(b.cooldown_ms), hold: !!b.hold }));
+        .map(([name, b]) => ({ name, label: b.label, key: b.key || '', cooldown: b.cooldown_ms == null ? '' : String(b.cooldown_ms), hold: !!b.hold, icon: b.icon || '' }));
     const shown = rows.length ? rows : [{ name: '', label: '', key: '', cooldown: '', hold: false }];
     const point = settings.point !== undefined ? settings.point : !!profile.commands.point;
     const pointCooldown = settings.pointCooldown !== undefined ? settings.pointCooldown :
         (profile.commands.point && profile.commands.point.cooldown_ms != null ? String(profile.commands.point.cooldown_ms) : '');
+    // The icon field suggests every OpenVibe glyph name (12-05: people set their own icons).
+    let glyphList = ''; try { glyphList = `<datalist id="ov-glyph-names">${require('openvibe-shared/glyphs').NAMES.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`; } catch { /* no glyphs */ }
     const fields = shown.map((row, i) => `<fieldset class="button-def">
 <legend>Button ${i + 1}</legend>
 <div class="button-def-grid">
@@ -755,12 +759,13 @@ function localProfileForm(robot, profile, settings = {}) {
 <label class="field"><span>Label</span><input name="label_${i}" value="${esc(row.label)}" maxlength="40" autocomplete="off" placeholder="Horn"></label>
 <label class="field"><span>Key</span><input name="key_${i}" value="${esc(row.key)}" maxlength="16" autocomplete="off" placeholder="h"></label>
 <label class="field"><span>Cooldown (ms)</span><input name="cooldown_${i}" type="number" min="0" step="1" value="${esc(row.cooldown)}" placeholder="0"></label>
+<label class="field"><span>Icon</span><input name="icon_${i}" value="${esc(row.icon || '')}" maxlength="40" autocomplete="off" list="ov-glyph-names" placeholder="horn"></label>
 </div>
 <div class="button-def-foot">
 <label class="check"><input name="hold_${i}" type="checkbox" value="on"${row.hold ? ' checked' : ''}> Hold while pressed</label>
 <button type="submit" class="quiet" name="action" value="remove:${i}">Remove</button>
 </div>
-</fieldset>`).join('');
+</fieldset>`).join('') + glyphList;
     return `<section class="setting-card" aria-labelledby="buttons-h"><h2 id="buttons-h">Buttons</h2>
 <p class="setting-note">Each button sends its name to the robot. A key works while the panel has focus. Space always stops, and on a robot that drives its drive keys stay with driving. Buttons named forward, back (or backward), left (or turn_left) and right (or turn_right) also get a joystick, and W A S D, the arrows and a gamepad press them.</p>
 ${settings.error ? `<p class="error" role="alert">${esc(settings.error)}</p>` : ''}
