@@ -1780,3 +1780,11 @@ html.is-tape { color-scheme: light; background: transparent; }
 .pad-button { display: inline-flex; align-items: center; gap: 6px; }
 .pad-button .pad-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; }
 .pad-button .pad-icon svg { width: 20px; height: 20px; }
+/* Widget headings carry their glyph (12-05). */
+.widget > h2 { display: flex; align-items: center; gap: 6px; }
+.widget > h2 > .widget-icon { width: 1.15em; height: 1.15em; color: var(--accent); opacity: 0.9; }
+/* A live number that changed glides (panel.js tweenText) and flashes its colour once; the battery bar fills smoothly. */
+.readout.is-moving { transition: color 0.4s ease; }
+.readout.just-changed { animation: ov-readout-pulse 0.6s ease-out; }
+@keyframes ov-readout-pulse { from { text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent); } to { text-shadow: none; } }
+html[data-ov-motion="off"] .readout.just-changed { animation: none; }

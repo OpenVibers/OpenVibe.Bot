@@ -95,7 +95,7 @@ const { renderPanel } = require('../server/web/render');
             const ownerHtml = renderPanel({ robot, profile: p, role: 'owner', allowed_commands: ['button', 'point'] });
             assert.match(ownerHtml, /data-button-name="go"[^>]*><span>Go<\/span><\/button>/);
             assert.match(ownerHtml, /data-button-name="grab"[^>]*><span>Grab<\/span><\/button>/);
-            assert.match(ownerHtml, /<section class="widget widget-buttons" data-widget="buttons"[^>]*><h2>buttons<\/h2>/, 'a titled card like every widget');
+            assert.match(ownerHtml, /<section class="widget widget-buttons" data-widget="buttons"[^>]*><h2>(?:<[^>]*>[^<]*<\/[^>]+>)?buttons<\/h2>/, 'a titled card like every widget');
             assert.ok(ownerHtml.includes('data-video-click'));
             assert.ok(ownerHtml.includes('data-profile-form'));
             // The icon field is the shared picker (openvibe-shared 4.366.0; the owner, 12-05: set icons, no typing names).
