@@ -98,6 +98,9 @@ const { renderPanel } = require('../server/web/render');
             assert.match(ownerHtml, /<section class="widget widget-buttons" data-widget="buttons"[^>]*><h2>buttons<\/h2>/, 'a titled card like every widget');
             assert.ok(ownerHtml.includes('data-video-click'));
             assert.ok(ownerHtml.includes('data-profile-form'));
+            // The icon field is the shared picker (openvibe-shared 4.366.0; the owner, 12-05: set icons, no typing names).
+            assert.ok(/name="icon_0"[^>]*data-ov-icon-picker/.test(ownerHtml), 'the icon field is a picker');
+            assert.ok(/<script src="[^"]*ov-glyphs[^"]*" defer><\/script><script src="[^"]*ov-icon-picker[^"]*" defer>/.test(ownerHtml), 'glyphs, then the picker');
             const viewerHtml = renderPanel({ robot, profile: p, role: 'watcher', allowed_commands: [], mode: 'embed' });
             assert.match(viewerHtml, /data-button-name="go"[^>]*disabled><span>Go<\/span><\/button>/);
             assert.ok(!viewerHtml.includes('data-video-click') && !viewerHtml.includes('data-profile-form'));
