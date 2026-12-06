@@ -21,7 +21,7 @@
  * Every frame carries v, seq, ts. A command's `id` is an idempotency key: a repeated id answers with the
  * first result instead of reaching the device again.
  */
-const smooth = require('./smooth');
+const smooth = require('openvibe-shared/live-value');   // readings that do not jump: spike filter, glide, latency median/p95
 const { WebSocketServer } = require('ws');
 const jwt = require('jsonwebtoken');
 const { createControlTickets, ticketFromProtocols, PROTOCOL: TICKET_PROTOCOL } = require('./control-tickets');

@@ -1,8 +1,8 @@
 'use strict';
 // Live readings that do not jump (2026-12-05, the owner: "someone will hit the motor and then suddenly it voltage spikes
-// and it's like 20% battery … latency, same thing"): server/smooth.js.
+// and it's like 20% battery … latency, same thing"): openvibe-shared/live-value (was server/smooth.js until 12-05).
 const assert = require('assert');
-const { createSmoother, createLatency, batterySmoother } = require('../server/smooth');
+const { createSmoother, createLatency, batterySmoother } = require('openvibe-shared/live-value');
 
 // A battery at 66 % with a motor's sag to 20 % for one reading, then two: the shown level stays in the 60s.
 const b = batterySmoother();
