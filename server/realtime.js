@@ -21,6 +21,7 @@
  * Every frame carries v, seq, ts. A command's `id` is an idempotency key: a repeated id answers with the
  * first result instead of reaching the device again.
  */
+const smooth = require('openvibe-shared/live-value');   // readings that do not jump: spike filter, glide, latency median/p95
 const { WebSocketServer } = require('ws');
 const jwt = require('jsonwebtoken');
 const { createControlTickets, ticketFromProtocols, PROTOCOL: TICKET_PROTOCOL } = require('./control-tickets');
@@ -963,7 +964,13 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         conn.lastHeartbeat = now();
         switch (msg.type) {
             case 'heartbeat': {
-                if (Number.isFinite(msg.rtt_ms)) conn.rttMs = Math.round(msg.rtt_ms);
+                if (Number.isFinite(msg.rtt_ms)) {
+                    // The rolling median, not the last sample (12-05): one slow packet is not "the latency".
+                    if (!conn.rttFilter) conn.rttFilter = smooth.createLatency({ window: 15 });
+                    const rtt = conn.rttFilter.push(msg.rtt_ms);
+                    conn.rttMs = rtt.median;
+                    conn.rttP95 = rtt.p95;
+                }
                 // What the machine's coding agents have left (Codes C9c), stored for Codes' Agents page and router.
                 if (msg.fleet !== undefined) noteFleet(conn, msg.fleet);
                 // `echo` carries the device's `t` back for its RTT; the envelope `seq` stays Bot's own counter.
@@ -1051,6 +1058,20 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (!urgent) {
             if (now() - conn.lastTelemetry < Math.floor(1000 / config.control.telemetryHz)) return;
             conn.lastTelemetry = now();
+        }
+        // The battery through a spike filter and a glide (12-05, the owner: a motor's voltage sag showed as "20%"):
+        // the frame keeps the device's raw reading as battery_raw, and battery is the smoothed fraction.
+        // The frame stays as the device sent it; the state's battery is the smoothed one. A frame that says what the
+        // battery did (battery_full, battery_poll, battery_low …) is believed at once: the filter starts again from it.
+        const rawBattery = batteryFraction(msg);
+        if (rawBattery != null) {
+            if (!conn.batteryFilter) conn.batteryFilter = smooth.batterySmoother();
+            if (urgent && msg.events.some((e) => e && /^battery/.test(String(e.kind || '')))) conn.batteryFilter.reset();
+            conn.batterySmoothed = Math.round(conn.batteryFilter.push(rawBattery, now()) * 1000) / 1000;
+        } else {
+            // No battery in this frame: unknown again (a dash), never the last smoothed number.
+            conn.batterySmoothed = null;
+            if (conn.batteryFilter) conn.batteryFilter.reset();
         }
         conn.telemetry = msg;
         if (msg.sensors && typeof msg.sensors === 'object') lookFromTelemetry(conn, msg.sensors.look);
@@ -2120,7 +2141,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const telemetry = online && conn.telemetry ? conn.telemetry : null;
         const live = {
             latency_ms: online ? (conn.rttMs != null ? conn.rttMs : null) : null,
-            battery: batteryFraction(telemetry),
+            battery: online && conn.batterySmoothed != null ? conn.batterySmoothed : batteryFraction(telemetry),
             telemetry,
             status: online && conn.status ? conn.status : null,
         };

@@ -1637,7 +1637,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const asked = String(req.query.mode || '').toLowerCase();
         // ?mode=controllers: the Controllers view (public/controllers.js), the same for every robot and person.
         if (asked === 'controllers') return res.type('html').send(renderControllersPage({ robot: { id: robot.id, name: robot.name }, parentOrigins: (config.embed && config.embed.origins) || [] }));
-        const view = ['overlay', 'compact'].includes(asked) ? asked : 'panel';
+        // ?mode=activity: only the live activity feed (a page's own Activity tab, 12-05); ?mode=panel-tabbed: the panel
+        // without its feed (the page shows the feed in that tab).
+        const view = ['overlay', 'compact', 'activity', 'panel-tabbed'].includes(asked) ? asked : 'panel';
         return sendPanel(req, res, robot, profile, role, 'embed', !!req.viewer, {}, view);
     }));
 
