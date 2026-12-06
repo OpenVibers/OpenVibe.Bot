@@ -752,6 +752,9 @@ function localProfileForm(robot, profile, settings = {}) {
         (profile.commands.point && profile.commands.point.cooldown_ms != null ? String(profile.commands.point.cooldown_ms) : '');
     // The icon field suggests every OpenVibe glyph name (12-05: people set their own icons).
     let glyphList = ''; try { glyphList = `<datalist id="ov-glyph-names">${require('openvibe-shared/glyphs').NAMES.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`; } catch { /* no glyphs */ }
+    // The picker (openvibe-shared 4.366.0): each icon field becomes a button with a searchable grid of every glyph;
+    // the datalist stays as the fallback when scripts are off.
+    try { const serve = require('openvibe-shared/serve'); glyphList += `<script src="${esc(serve.url('ov-glyphs.js'))}" defer></script><script src="${esc(serve.url('ov-icon-picker.js'))}" defer></script>`; } catch { /* serve unavailable */ }
     const fields = shown.map((row, i) => `<fieldset class="button-def">
 <legend>Button ${i + 1}</legend>
 <div class="button-def-grid">
@@ -759,7 +762,7 @@ function localProfileForm(robot, profile, settings = {}) {
 <label class="field"><span>Label</span><input name="label_${i}" value="${esc(row.label)}" maxlength="40" autocomplete="off" placeholder="Horn"></label>
 <label class="field"><span>Key</span><input name="key_${i}" value="${esc(row.key)}" maxlength="16" autocomplete="off" placeholder="h"></label>
 <label class="field"><span>Cooldown (ms)</span><input name="cooldown_${i}" type="number" min="0" step="1" value="${esc(row.cooldown)}" placeholder="0"></label>
-<label class="field"><span>Icon</span><input name="icon_${i}" value="${esc(row.icon || '')}" maxlength="40" autocomplete="off" list="ov-glyph-names" placeholder="horn"></label>
+<label class="field"><span>Icon</span><input name="icon_${i}" value="${esc(row.icon || '')}" maxlength="40" autocomplete="off" list="ov-glyph-names" data-ov-icon-picker placeholder="horn"></label>
 </div>
 <div class="button-def-foot">
 <label class="check"><input name="hold_${i}" type="checkbox" value="on"${row.hold ? ' checked' : ''}> Hold while pressed</label>
