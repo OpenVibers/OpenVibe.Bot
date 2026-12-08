@@ -360,6 +360,10 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         }
         // Guests (signed out) may take turns on a queue robot: the owner's switch, off unless set.
         if (typeof limits.guest_turns === 'boolean') out.guest_turns = limits.guest_turns;
+        // The owner's show switches on the robot's page (server/owner-switches.js): whether a show is on, and how viewers
+        // drive during one (crowd, or taking turns), kept while the robot is private between shows.
+        if (typeof limits.show === 'boolean') out.show = limits.show;
+        if (limits.show_policy === 'queue' || limits.show_policy === 'crowd') out.show_policy = limits.show_policy;
         // Guests steer a crowd robot (the owner's "Everyone at once", 11-30): kept, unlike the panel's switch for now.
         if (typeof limits.crowd_guests === 'boolean') out.crowd_guests = limits.crowd_guests;
         // The fast lane: followers of the owner's channel, and their subscribers, go first (each the owner's switch).

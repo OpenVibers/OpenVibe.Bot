@@ -172,6 +172,8 @@ const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
 
+const ownerSwitches = require('../owner-switches');
+
 function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, stageGallery = null, stageTape = null, releaseLastmod } = {}) {
     const r = express.Router();
     // The machines hub belongs to OpenVibe Link (owner, 11-09): every /machines path answers a 301 to Link's hub,
@@ -537,7 +539,32 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const model = row ? modelOf(row.profile) : { id: robot.profile_id, name: robot.profile_id };
         const owner = (await namesOf([robot.owner_subject])).get(robot.owner_subject) || null;
         const state = { online: await onlineOf(robot.id) };
-        res.type('html').send(renderRobotPage({ config, robot: { id: robot.id, name: robot.name, access_policy: robot.access_policy }, model, owner, state, role: role === 'queue' ? null : role }));
+        const switches = role === 'owner' ? ownerSwitches.switchesOf(robot) : null;
+        res.type('html').send(renderRobotPage({ config, robot: { id: robot.id, name: robot.name, access_policy: robot.access_policy }, model, owner, state, role: role === 'queue' ? null : role, switches, note: NOTES[req.query.done] || null }));
+    }));
+    // The owner's switches (12-07, the owner: "make it easier to toggle controls or stop them from openvibe.bot"): plain
+    // form posts from the robot's page, the owner only, as a person; each answers by going back to the page.
+    const ownerOnly = async (req) => {
+        const me = requireUser(req);
+        if (!sameOrigin(req)) throw new BotError(403, 'bot.forbidden', 'cross-site form posts are refused');
+        const robot = await domain.robots.get(req.params.id);
+        if (!robot || robot.owner_subject !== me.subject) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
+        return { me, robot };
+    };
+    const NOTES = { show: 'Saved.', stopped: 'Stopped: the show is off, the robot is private, and a stop went to it.', 'stopped-offline': 'Stopped: the show is off and the robot is private. The robot is offline, so nothing was moving.' };
+    r.post('/r/:id/switches', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { me, robot } = await ownerOnly(req);
+        const want = {};
+        if (req.body.show === 'on' || req.body.show === 'off') want.show = req.body.show === 'on';
+        if (req.body.viewers === 'drive' || req.body.viewers === 'watch') want.viewers_drive = req.body.viewers === 'drive';
+        await ownerSwitches.setSwitches({ domain, hub }, robot, want, { subject: me.subject, kind: 'user' });
+        return res.redirect(303, `/r/${encodeURIComponent(robot.id)}?done=show#owner`);
+    }));
+    r.post('/r/:id/stop-everything', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const { me, robot } = await ownerOnly(req);
+        const { halted } = await ownerSwitches.stopEverything({ domain, hub }, robot, { subject: me.subject, kind: 'user' });
+        const reached = halted && halted.result && halted.result !== 'refused';
+        return res.redirect(303, `/r/${encodeURIComponent(robot.id)}?done=${reached ? 'stopped' : 'stopped-offline'}#owner`);
     }));
     // Adding a robot (the five-minute path's first step): name it, choose what it is, who may drive.
     async function addPage(req, res, extra = {}) {
