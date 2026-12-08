@@ -128,3 +128,12 @@
 .dir-table thead th { font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary, #96a7c2); }
 .dir-table tbody th { font-weight: 650; }
 .dir-table tbody td:nth-child(2) { font-variant-numeric: tabular-nums; }
+
+/* The owner's switches on a robot's page (12-07): big enough for a thumb, Stop everything in the panel's danger red. */
+.bot-owner { margin: 16px 0; }
+.bot-owner-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 0; }
+.bot-owner .dir-btn { min-height: 44px; }
+.bot-owner-now { margin: 6px 0 0; font-weight: 600; }
+.bot-owner-note { margin: 6px 0 0; color: var(--accent, #3472d8); }
+.dir-btn.bot-stop-all { background: var(--fill-danger, #c43838); border-color: transparent; color: #fff !important; }
+.dir-btn.bot-stop-all:hover { filter: brightness(1.08); }

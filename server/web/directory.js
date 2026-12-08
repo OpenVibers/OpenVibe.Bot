@@ -226,7 +226,27 @@ ${model.community ? `<section class="dir-sec card"><h2>From the community</h2><p
 }
 
 // ── GET /r/:id ──────────────────────────────────────────────────────────────────────────────────────
-function renderRobotPage({ config, robot, model, owner = null, state = null, role = null }) {
+// The owner's switches (server/owner-switches.js): three buttons that work on a phone, with no script.
+function ownerSwitchesCard(robot, sw, note) {
+    if (!sw) return '';
+    const id = esc(robot.id);
+    const showBtn = sw.show
+        ? `<button type="submit" name="show" value="off" class="dir-btn">End the show</button>`
+        : `<button type="submit" name="show" value="on" class="dir-btn dir-primary">Start a show</button>`;
+    const style = sw.viewer_style === 'queue' ? 'taking turns' : 'all at once';
+    const viewersBtn = !sw.show ? '' : sw.viewers_drive
+        ? `<button type="submit" name="viewers" value="watch" class="dir-btn">Viewers only watch</button>`
+        : `<button type="submit" name="viewers" value="drive" class="dir-btn dir-primary">Let viewers drive</button>`;
+    const now = !sw.show ? 'No show: the robot is yours alone, and viewers\' controls are locked.'
+        : sw.viewers_drive ? `Show on: viewers drive (${style}).` : 'Show on: you and your Mods drive, viewers watch.';
+    return `<section class="dir-form bot-owner" id="owner" aria-labelledby="owner-h"><h2 id="owner-h" class="dir-field-label">Your switches</h2>
+${note ? `<p class="bot-owner-note" role="status">${esc(note)}</p>` : ''}<p class="bot-owner-now">${esc(now)}</p>
+<form method="post" action="/r/${id}/switches" class="bot-owner-row">${showBtn}${viewersBtn}</form>
+<form method="post" action="/r/${id}/stop-everything" class="bot-owner-row"><button type="submit" class="dir-btn bot-stop-all">Stop everything</button></form>
+<p class="muted dir-note">Stop everything ends the show, locks the controls to you and stops the robot at once.</p></section>`;
+}
+
+function renderRobotPage({ config, robot, model, owner = null, state = null, role = null, switches = null, note = null }) {
     const online = !!(state && state.online);
     const turn = robot.access_policy === 'queue' ? link(`/panel/${robot.id}`, 'Take a turn at the controls', 'dir-btn dir-primary') : '';
     const member = role ? link(`/panel/${robot.id}`, role === 'owner' ? 'Open your panel' : 'Open the panel', 'dir-btn dir-primary') : '';
@@ -234,6 +254,7 @@ function renderRobotPage({ config, robot, model, owner = null, state = null, rol
 <p><span class="dir-state" data-state="${online ? 'online' : 'offline'}"><span class="dir-dot"></span>${online ? 'Online' : 'Offline'}</span> ${link(`/models/${model.id}`, model.name, 'dir-pill')} <span class="muted">by ${esc(ownerName(owner))}</span></p>
 <p class="muted">${esc(POLICY_WORDS[robot.access_policy] || '')}</p>
 ${member || turn ? `<p class="dir-actions">${member || turn}</p>` : ''}</div>
+${ownerSwitchesCard(robot, switches, note)}
 <div class="dir-live"><iframe src="/panel/${esc(robot.id)}/embed" title="${esc(robot.name)}: live panel" loading="lazy" allow="autoplay; gamepad"></iframe></div>
 <p class="muted dir-note">Watching is open to everyone; driving follows the owner's rules and passes the same gate as on its own panel.</p>`;
     return shell({ config, path: `/r/${robot.id}`, title: robot.name, description: `${robot.name}, a ${model.name} on OpenVibe.Bot. ${POLICY_WORDS[robot.access_policy] || ''}`.trim(), body });
