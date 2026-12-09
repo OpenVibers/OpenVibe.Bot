@@ -1328,6 +1328,11 @@ html.embed-page[data-bot-view="panel"] #panel:not(.bot-surface) .panel-head h1 {
 .pbp-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; min-height: 2rem; padding: 0.2rem 0.4rem; border-radius: 8px; font-size: 0.88rem; animation: pbp-in .25s ease-out; }
 .pbp-row:first-child { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .pbp-row.is-out { opacity: 0.6; }
+/* The same list on Shared's live feed (ov-feed.js, plan 5.1): rows kept by id, so only a new row slides in (the old rows
+   above replayed pbp-in on every frame); the look is the old rows'. */
+.pbp-list .ovfeed-item { position: relative; min-height: 2rem; padding: 0.2rem 0.4rem; border-radius: 8px; font-size: 0.88rem; }
+.pbp-list .ovfeed-item:first-child { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.pbp-list .ovfeed-item.is-out { opacity: 0.6; }
 .pbp-when { flex: none; width: 2.6rem; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 0.78rem; }
 .pbp-who { flex: none; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pbp-what { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }

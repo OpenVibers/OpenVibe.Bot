@@ -1483,19 +1483,66 @@
             menu.append(b);
         }
         // Under its line, inside the list: never cut off by the list's scroll.
-        btn.closest('.pbp-row').append(menu);
+        btn.closest('.pbp-row, .ovfeed-item').append(menu);
         btn.setAttribute('aria-expanded', 'true');
         const first = menu.querySelector('button');
         if (first) first.focus();
     }
     document.addEventListener('click', (e) => { if (pbpBox && !e.target.closest('.pbp-menu, [data-pbp-mod]')) closePbpMenus(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePbpMenus(); });
+    // Shared's live feed (ov-feed.js, plan 5.1) when the page has it: rows kept by id, new ones slide in, a repeat's ×N
+    // counts up, the times move on. Without it, the list is painted again from each frame (below).
+    let pbpFeed = null;
+    let pbpTimeouts = {};
+    let pbpOpenFor = null;
+    function decoratePbp() {
+        return (e, extra, row) => {
+            const timeouts = pbpTimeouts;
+            const openFor = pbpOpenFor;
+            extra.textContent = '';
+            row.classList.toggle('is-out', !!(e.subject && timeouts[e.subject]));
+            if (e.role && PBP_ROLE[e.role]) {
+                const chip = document.createElement('span');
+                chip.className = 'pbp-role';
+                chip.dataset.role = e.role;
+                chip.textContent = PBP_ROLE[e.role];
+                extra.append(chip);
+            }
+            if (e.subject && timeouts[e.subject] && !canTimeOut(e)) {
+                const out = document.createElement('span');
+                out.className = 'pbp-out';
+                out.textContent = 'Timed out';
+                extra.append(out);
+            }
+            if (canTimeOut(e)) {
+                const mod = document.createElement('button');
+                mod.type = 'button';
+                mod.className = 'pbp-mod';
+                mod.dataset.pbpMod = String(e.id);
+                mod.setAttribute('aria-haspopup', 'menu');
+                mod.setAttribute('aria-expanded', 'false');
+                mod.title = `Time out ${e.name || 'this person'}`;
+                mod.textContent = timeouts[e.subject] ? 'Timed out' : 'Time out';
+                if (timeouts[e.subject]) mod.dataset.out = 'true';
+                mod.addEventListener('click', (ev) => { ev.stopPropagation(); openPbpMenu(mod, e, !!timeouts[e.subject]); });
+                extra.append(mod);
+                if (openFor === String(e.id)) setTimeout(() => openPbpMenu(mod, e, !!timeouts[e.subject]), 0);
+            }
+        };
+    }
     function paintPlayByPlay(frame) {
         if (!pbpBox || !pbpList) return;
         pbpLast = frame;
         const entries = Array.isArray(frame.entries) ? frame.entries : [];
         const timeouts = frame.timeouts || {};
         pbpBox.hidden = false;
+        if (window.OVFeed) {
+            pbpOpenFor = (() => { const b = $('[data-pbp-mod][aria-expanded="true"]', pbpBox); return b ? b.dataset.pbpMod : null; })();
+            pbpTimeouts = timeouts;
+            if (!pbpFeed) pbpFeed = window.OVFeed.mount(pbpList, { empty: 'Nothing yet. Every drive, look, light and turn shows here as it happens.', max: 60, decorate: decoratePbp() });
+            pbpFeed.set(entries.map((e) => ({ ...e, who: e.name || 'Someone', what: e.what, count: e.count })), { now: frame.now });
+            return;
+        }
         // A menu open on a line stays open while the list refreshes under it.
         const openFor = (() => { const b = $('[data-pbp-mod][aria-expanded="true"]', pbpBox); return b ? b.dataset.pbpMod : null; })();
         pbpList.textContent = '';
