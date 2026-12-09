@@ -140,7 +140,7 @@
   .hm-fold-block > summary > span { display: none; }
 }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
-/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes #274, #153, 12-09). */
+/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
 
 /* 11-18 (the owner's phone: the folded sections as separate cards with big gaps, no sign they open, and the jobs heading
    twice once open, "improve"): on a phone the folds sit close as one list, each with a chevron that turns, and inside one
