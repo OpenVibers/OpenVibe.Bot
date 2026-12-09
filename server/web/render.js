@@ -257,14 +257,25 @@ const isSim = (profile) => !!(profile && profile.mapping && profile.mapping.driv
 const isStage = (profile) => !!(profile && Array.isArray(profile.capabilities) && profile.capabilities.includes('stage'));
 
 /** The panel's scripts: the client, plus the shared arena and its camera for a simulated robot (and /try's local rover). */
+/**
+ * Shared's one live feed (openvibe-shared 4.383.0 ov-feed.js, plan 5.1): the Live activity list keeps its rows, slides
+ * new ones in and counts repeats up. Only when the pinned Shared has it; panel.js paints the list itself otherwise.
+ */
+function feedScript() {
+    try {
+        if (!require('openvibe-shared/files').BROWSER.includes('ov-feed.js')) return [];
+        return [require('openvibe-shared/serve').url('ov-feed.js')];
+    } catch { return []; }
+}
+
 function panelScripts(profile, local = false, embed = false) {
     // controllers.js before panel.js: the gamepad loop reads each controller through its setup (12-01).
     // stage-view.js before panel.js: the panel hands the stage its socket when it starts (public/stage-view.js); the art
     // kit (stage-art.js: drawn bodies, vector parts, shapes) before it.
     // ov-style.js first: the layout the server drew (data-ov-style) goes on before anything measures it.
     const frame = embed ? ['/panel/ov-style.js', '/panel/embed-frame.js'] : ['/panel/ov-style.js'];
-    if (!isSim(profile)) return [...frame, '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js'];
-    return [...frame, '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
+    if (!isSim(profile)) return [...frame, ...feedScript(), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js'];
+    return [...frame, ...feedScript(), '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
 }
 
 function camerasOf(profile = {}) {
