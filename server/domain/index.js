@@ -1150,6 +1150,30 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const row = await db.one('SELECT count(*)::int AS n FROM run_jobs WHERE node_id = $1 AND state = $2', [deviceId, 'running']);
         return Number(row && row.n ? row.n : 0);
     }
+    /**
+     * The jobs that ran on the machine (plan 8.2, the Link hub, 12-09): the owner's own in the last `days`, newest first,
+     * with what each was, how it ended and how long it took; other people's jobs (a machine lent with shared_jobs) only
+     * as a count, never who or what.
+     */
+    async function recentJobs(deviceId, owner, { limit = 20, days = 30 } = {}) {
+        const since = now() - days * 86400000;
+        const mineOf = [deviceId, owner, `user:${owner}`, since];
+        const rows = await db.many(`SELECT id, class, state, provider, created_at, finished_at, wall_ms, exit_reason, exit_code FROM run_jobs
+            WHERE node_id = $1 AND (subject = $2 OR subject = $3) AND created_at >= $4 ORDER BY created_at DESC LIMIT $5`, [...mineOf, Math.max(1, Math.min(50, limit))]);
+        const others = await db.one(`SELECT count(*)::int AS n FROM run_jobs
+            WHERE node_id = $1 AND subject IS DISTINCT FROM $2 AND subject IS DISTINCT FROM $3 AND created_at >= $4`, mineOf);
+        const iso2 = (ms) => (ms == null ? null : new Date(Number(ms)).toISOString());
+        return {
+            days,
+            jobs: rows.map((j) => ({
+                id: j.id, class: j.class, state: j.state, provider: j.provider || null,
+                created_at: iso2(j.created_at), finished_at: iso2(j.finished_at),
+                wall_ms: j.wall_ms == null ? null : Number(j.wall_ms), exit_reason: j.exit_reason || null,
+                exit_code: j.exit_code == null ? null : Number(j.exit_code),
+            })),
+            others: Number(others && others.n ? others.n : 0),
+        };
+    }
 
     // ── Desk leases (contracts 0.223.0 bot.desk-lease@1, the Desks plan's D6) ──────────────────────────────────────
     const leaseOut = (r) => (r ? {
@@ -1996,7 +2020,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         devices: { byCredential, bindNode, issuePublishKey, revokeVideo, updateDeclared, setSpecs, setFleet, revokeNode, ensureServerDevice, get: getDevice, listForRobot: listDevicesForRobot, rotate: rotateDevice, revoke: revokeDevice, revokeByNode, touchSeen, setOnline, ownerOf, onChange,
             recordFirstRun, firstRunOf, firstRunFunnel },
         machines: { mint: mintMachine, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
-            setRoles: setMachineRoles, rename: renameMachine, runningJobs, reportStatus: reportMachineStatus,
+            setRoles: setMachineRoles, rename: renameMachine, runningJobs, recentJobs, reportStatus: reportMachineStatus,
             screen: { key: screenKey, liveKey: liveScreenKey, live: screenLive, end: screenEnd, archive: screenArchive } },
         phone: { mint: mintPhone, ref: phoneRef },
         deskLeases,
