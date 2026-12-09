@@ -69,7 +69,9 @@ const { due } = require('../server/stage/rules');
             const r = await t.call('POST', `${base}/elements/${feed.id}/run`, { user: alex });
             assert.strictEqual(r.status, 200, r.text);
             assert.deepStrictEqual(r.json.results.map((x) => [x.do, x.ok]), [['tool', true], ['hide', true]]);
-            assert.strictEqual(r.json.history[0].why, 'now');
+            // The run is kept in its history. An "every" rule may also fire on its own as it is made, so the two can land in
+            // either order (test-pg, 12-09): the manual run is looked for, not assumed first.
+            assert.ok(r.json.history.some((h) => h.why === 'now'), JSON.stringify(r.json.history.map((h) => h.why)));
             const els = (await t.call('GET', base, { user: alex })).json.elements;
             assert.strictEqual(els.find((e) => e.id === banner.id).enabled, false, 'hidden again');
             assert.strictEqual((await t.call('POST', `${base}/elements/${feed.id}/run`, { user: bob })).status, 403, 'only the owner runs it');
