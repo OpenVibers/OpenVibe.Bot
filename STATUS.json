@@ -7,11 +7,11 @@
   "domain": "openvibe.bot (www -> apex; /device and /control WebSockets; /install)",
   "contracts": "openvibe-contracts v0.458.0",
   "sdk": "openvibe-sdk v0.193.0",
-  "shared": "openvibe-shared v4.373.0",
+  "shared": "openvibe-shared v4.375.0",
   "packages": [
     "openvibe-contracts v0.458.0",
     "openvibe-sdk v0.193.0",
-    "openvibe-shared v4.373.0"
+    "openvibe-shared v4.375.0"
   ],
   "capabilities": [
     "bot.robot.read",
@@ -70,5 +70,5 @@
     "make your own controls (stage 2): the panel's bot.controls and the overlay's bot.overlay are ui.surface@1 catalogs built from the robot's profile, each person's ui.layout@1 comes from OpenVibe.Network and is drawn server-side before first paint, Arrange (openvibe-shared/ov-arrange.js, loaded only on press) moves, resizes, styles and hides parts with live openvibe-sdk/ui-layout validation, Undo/Reset/Save/Share and an Ask OpenVibe suggestion previewed before it is kept; Stop is one optional part (off by default) and robot commands are untouched",
     "the stage (12-03; ~/openvibe/research-2026-12-03/stage.md): elements on a stream (game, text, stat, meter, image, button) drawn over the video on Live and in the panel; games run on Bot in QuickJS on their own worker with Bot's rules around them (who plays, tap pace, player cap, time-outs, owner tools), progress for signed-in players, the world kept every 30 s; Shrimp Quest first; made on the Stage page (/panel/:id/stage), over the API (/api/v1/robots/:id/stage) or by the person's agent (the stage tools on /mcp); /docs/stage; a stream with no robot is stream.stage (driver stage)"
   ],
-  "updated": "2026-12-08"
+  "updated": "2026-12-09"
 }
