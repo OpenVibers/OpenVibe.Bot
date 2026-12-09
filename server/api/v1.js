@@ -1129,6 +1129,13 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         res.set('Cache-Control', 'private, no-store');
         res.json({ machine_id: device.id, shares: await shares.list(device, subject) });
     }));
+    // The jobs that ran on the machine (plan 8.2, the Link hub, 12-09): the owner's own, newest first, and how many of
+    // other people's ran there (never who or what).
+    r.get('/machines/:id/jobs', wrap(async (req, res) => {
+        const { device, subject } = await hubMachine(req, { read: true });
+        res.set('Cache-Control', 'private, no-store');
+        res.json({ machine_id: device.id, ...await domain.machines.recentJobs(device.id, subject) });
+    }));
     r.delete('/machines/:id/shares/:share', manage, wrap(async (req, res) => {
         const { device, subject } = await hubMachine(req);
         const out = await shares.revoke(device, subject, req.params.share);
