@@ -185,7 +185,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     });
     const networkReads = createNetworkReads({ searchUrl: config.search && config.search.url, log });
     // The public front page is crawlable; sign-in, the API and every signed-in or per-robot page are not.
-    r.get('/robots.txt', (req, res) => res.type('text/plain').send(['User-agent: *', 'Allow: /$', 'Disallow: /auth/', 'Disallow: /api/',
+    r.get('/robots.txt', (req, res) => res.type('text/plain').send(['# Content signals: you may use this site\'s content for search, AI answers (ai-input) and AI training.', 'Content-Signal: search=yes, ai-input=yes, ai-train=yes', '', 'User-agent: *', 'Allow: /$', 'Disallow: /auth/', 'Disallow: /api/',
         'Disallow: /robots/new', 'Disallow: /robots/submit', 'Disallow: /robots/submissions', 'Disallow: /pair/', 'Disallow: /setup/sd-card/keys', 'Disallow: /panel/', 'Disallow: /install', 'Disallow: /link', `Sitemap: ${config.baseUrl}/sitemap.xml`, ''].join('\n')));
     // `curl -fsSL` follows the redirect. The target is config only (checked at boot): no query parameter steers it.
     r.get('/install', (req, res) => res.redirect(302, config.installer.sourceUrl));
