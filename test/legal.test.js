@@ -74,7 +74,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual(page.status, 404);
         assert.match(page.headers.get('content-type'), /^text\/html/);
         const html = await page.text();
-        assert.ok(html.includes('<h1>Page not found</h1>'), html.slice(0, 300));
+        assert.ok(html.includes('class="ovk-gone-title">Page not found</h1>'), html.slice(0, 300));
         assert.ok(html.includes('id="navbar-mount"'), 'the page is in the site Frame');
         const api = await fetch(t.base + '/api/no-such-route');
         assert.strictEqual(api.status, 404);

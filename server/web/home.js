@@ -295,26 +295,25 @@ function framePage({ config, title, description, canonicalPath = '/', body, head
     });
 }
 
-/** The page a browser gets for a path nothing serves: Bot's Frame, one way back, and no clue about what was asked for. */
-function renderNotFound({ config }) {
+/**
+ * The page a browser gets for a path nothing serves, or a thing that is not there (12-09, the error-page walk: a missing
+ * robot answered "no such robot" as plain text, with no bar, no footer and a 980 px layout on a phone): Bot's Frame and
+ * the network's not-found card (openvibe-shared kit.gone), with the ways on and no clue about what was asked for.
+ */
+function renderNotFound({ config, title = 'Page not found', text = null, actions = null }) {
     const host = String(config.baseUrl).replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    const said = text || `There is no page at this address on ${host}. The link may be old or mistyped.`;
     return framePage({
         config,
-        title: `Page not found · ${SITE_NAME}`,
-        description: `There is no page at this address on ${host}.`,
+        title: `${title} · ${SITE_NAME}`,
+        description: said,
         noindex: true,
         head: [
             `<link rel="stylesheet" href="${ovServe.url(showcase.STYLESHEET)}">`,
             UPDATES_FONT,
         ].join('\n'),
         body: `<main id="main" class="page">
-${kit.pageHead({ title: `Page not found`, icon: 'gear', back: { href: '/', label: 'Home' } })}
-<p>There is no page at this address on ${esc(host)}. The link may be old or mistyped.</p>
-<div class="sc-actions">
-<a class="sc-btn sc-primary" href="/">${SITE_NAME} home</a>
-<a class="sc-btn" href="/robots">Robots</a>
-<a class="sc-btn" href="/docs">Build</a>
-</div>
+${kit.gone({ title, text: said, actions: actions || [{ href: '/', label: `${SITE_NAME} home` }, { href: '/robots', label: 'Robots' }, { href: '/docs', label: 'Build' }] })}
 </main>`,
     });
 }

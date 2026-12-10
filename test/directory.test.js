@@ -86,6 +86,26 @@ const { loadProfiles } = require('../server/profiles');
         assert.strictEqual((await get('/r/rob_nothing')).status, 404);
     });
 
+    await check('a robot that is not there, in a browser, is the not-found card in Bot\'s Frame; a script gets the plain line', async () => {
+        // 12-09, the error-page walk: "no such robot" as plain text, with no bar, no footer and a 980 px layout on a phone.
+        const page = await fetch(t.base + '/r/rob_nothing', { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
+        const html = await page.text();
+        assert.strictEqual(page.status, 404);
+        assert.match(page.headers.get('content-type'), /text\/html/);
+        assert.match(html, /<meta name="viewport"/, 'a phone layout');
+        assert.match(html, /id="navbar-mount"/, 'the network bar');
+        assert.match(html, /class="ovk-gone-title">Robot not found<\/h1>/, 'the not-found card');
+        assert.match(html, /or its owner keeps it private/, 'a private robot answers exactly like no robot');
+        assert.match(html, /href="\/robots"><span>Robots you can drive</, 'a way on');
+        assert.match(page.headers.get('x-robots-tag') || '', /noindex/);
+        const plain = await fetch(t.base + '/r/rob_nothing');
+        assert.strictEqual(plain.status, 404);
+        assert.match(plain.headers.get('content-type'), /text\/plain/, 'a script still gets the plain line');
+        const model = await fetch(t.base + '/models/nothing-here', { headers: { accept: 'text/html' } });
+        assert.strictEqual(model.status, 404);
+        assert.match(await model.text(), /class="ovk-gone-title">Model not found<\/h1>/);
+    });
+
     await check('/models and /models/:id: every model by how it connects, its setup and its panel', async () => {
         const r = await get('/models');
         assert.strictEqual(r.status, 200);
