@@ -958,6 +958,29 @@ ${row('Longest command', 'max_command_ms', `${effective.maxCommandMs} ms`)}
 
 
 /**
+ * The look range (12-09; the owner, on the Adeept: "the tilt servo is still jerking over and over"): how far the head
+ * can really turn and tilt. Bot clamps every pan and tilt command into it (server/look-range.js) and the look pad and
+ * sliders end there, so the servo is never sent past its mechanical stop, where it pushes and shakes. Owner only (the
+ * card sits with the limits); "Full range" clears it.
+ */
+function lookRangeCard(robot, profile) {
+    const look = profile ? lookOf(profile) : null;
+    if (!look) return '';
+    const set = require('../look-range').of(robot) || {};
+    const v = (axis, i) => (set[axis] ? set[axis][i] : look[axis][i]);
+    const field = (label, name, value) => `<label>${esc(label)} <input type="number" name="${name}" min="-1" max="1" step="0.05" value="${esc(String(value))}" inputmode="decimal"></label>`;
+    return `<section class="setting-card" id="look-range" aria-labelledby="look-range-h"><h2 id="look-range-h">Look range</h2>
+<p class="setting-note">How far the camera can really turn and tilt. Pan and tilt stop here for everyone, so the head never pushes against its own stop, which is when a servo shakes. -1 is all the way down or left, 1 all the way up or right.${set.tilt || set.pan ? '' : ' Now: the full range.'}</p>
+<form method="post" action="/robots/${esc(robot.id)}/look-range" class="setting-form look-range-form">
+${field('Lowest tilt', 'tilt_min', v('tilt', 0))}
+${field('Highest tilt', 'tilt_max', v('tilt', 1))}
+${field('Furthest left', 'pan_min', v('pan', 0))}
+${field('Furthest right', 'pan_max', v('pan', 1))}
+<p><button type="submit">Save</button> <button type="submit" name="reset" value="1" class="quiet">Full range</button></p>
+</form></section>`;
+}
+
+/**
  * The robot's devices (the owner's page; Maticus, 11-23): what connects as this robot, online now or when it was last
  * seen, and Revoke for one no longer used (its credential, its Network link and its video key go; it disconnects at once).
  * Revoking asks once more, inline.
@@ -1295,7 +1318,7 @@ ${tryIt ? tryIntro() : ''}
 ${embed ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
 ${widgets.join('\n')}
 </div>
-${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
+${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${limitsInfo ? lookRangeCard(robot, profile) : ''}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
 </main>`;
     return page(tryIt ? 'Try the panel with a simulated rover' : robot.name, body, {
         scripts: panelScripts(profile, tryIt, embed), bodyClass: embed ? 'embed-page' : 'panel-page',

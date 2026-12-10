@@ -360,6 +360,9 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         }
         // Guests (signed out) may take turns on a queue robot: the owner's switch, off unless set.
         if (typeof limits.guest_turns === 'boolean') out.guest_turns = limits.guest_turns;
+        // The head's look range (server/look-range.js): what pan and tilt can really reach; commands are clamped into it.
+        const look = require('../look-range').clean(limits.look);
+        if (look) out.look = look;
         // The owner's show switches on the robot's page (server/owner-switches.js): whether a show is on, and how viewers
         // drive during one (crowd, or taking turns), kept while the robot is private between shows.
         if (typeof limits.show === 'boolean') out.show = limits.show;
@@ -1972,7 +1975,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             return { ok: false, code: 'bot.command_not_allowed', reason: 'headlights are for the owner, Mods and operators', robot, role };
         }
         let built;
-        try { built = buildValue(kind, value, eff, profile); } catch (e) { return { ok: false, code: e.code || 'bot.invalid_input', reason: e.detail || e.message, robot, role }; }
+        try { built = buildValue(kind, value, eff, require('../look-range').narrow(profile, require('../look-range').of(robot))); } catch (e) { return { ok: false, code: e.code || 'bot.invalid_input', reason: e.detail || e.message, robot, role }; }
         if (kind === 'setting' && role !== 'owner') {
             const s = settingsOf(profile)[built.name];
             if (Array.isArray(s.owner_only) && Object.hasOwn(built, 'value') && s.owner_only.includes(built.value)) {
