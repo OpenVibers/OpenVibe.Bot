@@ -203,7 +203,8 @@ direction keys show on a phone only when the game takes no taps).
 (keys 1 to 6): `buttons: [{ key: 'shield', label: 'Shield', toggle: true }, { key: 'shoot', label: 'Shoot' }]`. A key is
 a short lowercase name (not one of the keys above), a label up to 14 characters. A toggle stays on until pressed again
 and lights while on: say which are on in the player's own line, `players[id].on: ['shield']` (only they see it), or it
-follows their last press. A button that is not a toggle is held: `down` true, then false.
+follows their last press. A button that is not a toggle is held: `down` true, then false. A button resting after use
+shows it: `players[id].cooldowns: { shoot: 0.4 }` (seconds left) draws a sweep on it that empties as it comes back.
 
 **Where the buttons sit.** Over the video, a game shows a bar (Play, Leave, the owner's tools) and each player's own
 card (their numbers and the `actions` button). `controls` says where:
