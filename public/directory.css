@@ -43,6 +43,9 @@
 .dir-browser { color: #a78bfa; } .dir-phone { color: #f472b6; } .dir-onboard { color: var(--success-text, #22c55e); } .dir-bridge { color: var(--warning-text, #f59e0b); } .dir-server { color: #38bdf8; }
 .dir-pill { display: inline-block; font-size: 12.5px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border, #1f2d47); text-decoration: none; color: var(--text-primary, #e6edf7) !important; }
 .dir-pill.dir-quiet { color: var(--text-secondary, #96a7c2) !important; }
+/* A pill that is a link hits at 44 px on a touch screen and keeps its look (12-09, UI note #424, Codex's 360 px walk: the
+   robot page's model link hit at 266 x 27). */
+@media (pointer: coarse) { a.dir-pill { position: relative; } a.dir-pill::after { content: ""; position: absolute; inset: -10px -2px; } }
 .dir-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; color: var(--text-secondary, #96a7c2); }
 .dir-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
 .dir-state[data-state="online"] { color: var(--success-text, #22c55e); }
