@@ -138,7 +138,7 @@ const guideExample = () => {
         assert.ok(Object.values(art).every((a) => a.body === 'parts' && a.parts.length >= 8), 'every critter is drawn from parts');
     });
 
-    await check('the sandbox gives a game the kit and nothing else; a try uses its first tool and a key', async () => {
+    await check('the sandbox gives a game the kit and its modules, nothing else; a try uses its first tool and a key', async () => {
         const sg = createStageGames({ store: { list: async () => [] }, hub: { subscribers: () => [], viewerOf: () => null, send() {} }, log: { warn() {}, info() {} } });
         try {
             const r = await sg.check(templateCode('star-catch'));
@@ -146,7 +146,7 @@ const guideExample = () => {
             assert.deepStrictEqual(r.tried, { tool: 'star', key: 'up' });
             assert.ok(r.view.shapes.length >= 1);
             const fsTry = await sg.check("const fs = require('fs'); module.exports = { view() { return {}; } };");
-            assert.match(fsTry.error, /only stage\/kit/);
+            assert.match(fsTry.error, /a game can require stage\/kit, stage\/meters, stage\/school, stage\/hunt \(not fs\)/);
             const frozen = await sg.check("const k = require('stage/kit'); k.clamp = null; module.exports = { view() { return { sprites: [], hud: { ok: typeof require('stage/kit').clamp } }; } };");
             assert.strictEqual(frozen.ok, true, frozen.error);
             assert.strictEqual(frozen.view.hud.ok, 'function', 'the kit cannot be changed by a game');
@@ -157,7 +157,7 @@ const guideExample = () => {
         // …and in plain Node, as the guide says.
         const g = loadGame(guideExample());
         assert.strictEqual(g.meta.name, 'Bubble Pop');
-        assert.throws(() => loadGame("require('fs')"), /only stage\/kit/);
+        assert.throws(() => loadGame("require('fs')"), /a game can require stage\/kit, stage\/meters, stage\/school, stage\/hunt \(not fs\)/);
     });
 
     const t = await boot();
