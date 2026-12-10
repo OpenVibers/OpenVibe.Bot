@@ -1521,3 +1521,17 @@
 
     load();
 })();
+
+// The OBS link's Copy (12-10): the link to the clipboard, or selected where the clipboard is refused.
+(function () {
+    document.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-se-obs-copy]') : null;
+        if (!btn) return;
+        const input = document.querySelector('[data-se-obs]');
+        if (!input) return;
+        const said = (word) => { btn.textContent = word; setTimeout(() => { btn.textContent = 'Copy'; }, 1600); };
+        const select = () => { input.focus(); input.select(); said('Selected'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(input.value).then(() => said('Copied'), select);
+        else select();
+    });
+})();

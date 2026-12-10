@@ -7,7 +7,7 @@
  */
 const { page, esc } = require('../web/render');
 
-function renderStageEditor({ robot, liveUrl = null, isPublic = false }) {
+function renderStageEditor({ robot, liveUrl = null, isPublic = false, baseUrl = '' }) {
     const id = esc(robot.id);
     const body = `<main id="main" class="stage-editor" data-stage-editor data-robot="${id}"${liveUrl ? ` data-live="${esc(liveUrl)}"` : ''}>
 <header class="se-head">
@@ -19,6 +19,8 @@ ${isPublic ? '' : `<form class="se-warn" method="post" action="/robots/${id}/on-
 <section class="se-preview" aria-label="Live preview">
 <div class="se-screen"><iframe title="Your stage, live" src="/panel/${id}/embed?mode=overlay&amp;video=0" loading="lazy"></iframe></div>
 <p class="se-hint">Live: this is your stage as viewers get it. Play it here, drop food, try your buttons.${liveUrl ? ` <a href="${esc(liveUrl)}" rel="noopener">Open your channel</a>` : ''}</p>
+${isPublic ? `<div class="se-obs"><label for="se-obs-url">In OBS or any restream: add a Browser source with this link over your camera (1920 × 1080). The game draws live on a clear background.</label>
+<div class="se-obs-row"><input id="se-obs-url" class="se-obs-url" type="text" readonly value="${esc(`${baseUrl}/stage/overlay/${robot.id}`)}" data-se-obs><button class="se-btn" type="button" data-se-obs-copy>Copy</button></div></div>` : ''}
 </section>
 <section class="se-block" aria-labelledby="se-on"><h2 id="se-on">On your stage</h2><div class="se-list" data-se-list><p class="se-empty">Loading…</p></div></section>
 <section class="se-block" aria-labelledby="se-add"><h2 id="se-add">Add</h2><div class="se-add" data-se-add></div></section>
@@ -50,6 +52,16 @@ ${card ? '' : '<p class="stage-replay-tag" data-replay-status>Played by pretend 
  * draws the game as it was at the time the page around it hands it (OpenVibe.Video's watch page: ov-stage-time), and
  * sizes it to that video (ov-bot-video).
  */
+/**
+ * The stage for OBS (12-10, Maticus: Shrimp Quest was missing from his Kick restream): a Browser source over the camera
+ * draws the game live and transparent, with nothing to press (public/stage-overlay.js on the watch socket). Only for a
+ * stage shown on a stream (embed_public), which anyone may watch already.
+ */
+function renderObsOverlay({ robot }) {
+    const body = `<main id="panel" class="stage-tape-host stage-obs-host" data-robot-id="${esc(robot)}"><div data-bot-overlay hidden></div></main>`;
+    return page('Stage overlay', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-overlay.js'], bodyClass: 'stage-replay-body is-tape is-obs', htmlClass: 'is-tape', colorScheme: 'light', robots: 'noindex' });
+}
+
 function renderTape({ robot, parentOrigins = [], live = false }) {
     // live: the game as it is now (a channel's card on OpenVibe.Live's home), not a recording's time.
     const body = `<main id="panel" class="stage-tape-host" data-robot-id="${esc(robot)}" data-tape="${esc(robot)}"${live ? ' data-live' : ''} data-parent-origins="${esc(parentOrigins.join(' '))}"><div data-bot-overlay hidden></div></main>`;
@@ -59,4 +71,4 @@ function renderTape({ robot, parentOrigins = [], live = false }) {
     return page('A game, on tape', body, { scripts: ['/panel/stage-art.js', '/panel/stage-view.js', '/panel/stage-tape.js'], bodyClass: 'stage-replay-body is-tape', htmlClass: 'is-tape', colorScheme: 'light', robots: 'noindex' });
 }
 
-module.exports = { renderStageEditor, renderReplay, renderTape };
+module.exports = { renderObsOverlay, renderStageEditor, renderReplay, renderTape };
