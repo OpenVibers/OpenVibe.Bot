@@ -560,7 +560,7 @@
     /** A custom element: what it is called, its code, the live values it is sent and the game actions it may press. */
     function modForm(draft, p, bodyBox) {
         const title = textInput(p.title, { maxlength: '80' }); title.addEventListener('input', () => { p.title = title.value; });
-        const code = el('textarea', 'se-input se-code', { rows: '14', spellcheck: 'false', autocapitalize: 'off', maxlength: '40000', 'aria-label': 'Its code' });
+        const code = el('textarea', 'se-input se-code', { rows: '14', spellcheck: 'false', autocapitalize: 'off', maxlength: '120000', 'aria-label': 'Its code' });
         code.value = draft.code || '';
         code.addEventListener('input', () => { draft.code = code.value; });
         const list = (v) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);

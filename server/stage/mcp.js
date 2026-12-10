@@ -47,7 +47,7 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'results: live|after } that viewers vote on over the stream, its count bound as {poll.<element id>.total} and {poll.<element id>.leader}. '
     + 'A rule is never drawn: { trigger: { type: every, minutes } | { type: daily, at: "HH:MM", tz } | { type: when, value: a binding, op, than, '
     + 'cooldown_s }, actions: up to 4 of { do: tool, name, args } (a game owner tool) | { do: poll, element, op: close|open|reset } | { do: show|hide, '
-    + 'element } }; it runs as the owner while the stage is open. A mod (Custom) is your own HTML with <style> and <script> (code, up to 40,000 '
+    + 'element } }; it runs as the owner while the stage is open. A mod (Custom) is your own HTML with <style> and <script> (code, up to 120,000 '
     + 'characters) drawn in a sealed frame with no network: props { title, values: up to 12 bindings it is sent, presses: up to 8 game actions it may '
     + 'press }; in it, stage.on(fn) calls fn(values) now and on every change, stage.values holds them, stage.press(name, args) presses an allowed '
     + 'action; pictures as data: URIs or the stage\'s own /stage-assets/ files. A game keeps the code each change replaced (the last 20): '

@@ -825,12 +825,12 @@ function peopleCard(robot, people) {
     };
     const queue = robot.access_policy === 'queue' ? ' Anyone signed in can also take a turn: this robot uses the open queue.' : '';
     return `<section class="setting-card people" aria-labelledby="people-h"><h2 id="people-h">People</h2>
-<p class="setting-note">Operators drive; viewers watch.${queue}</p>
+<p class="setting-note">Operators drive; Mods also run the Stage game's tools (never its settings); viewers watch.${queue}</p>
 <ul class="people-list">
 <li class="person"><span class="who"><b>You</b><small>Owner</small></span></li>
 ${(people || []).map(row).join('\n')}
 </ul>
-<form class="people-add" method="post" action="/robots/${esc(robot.id)}/operators"><label class="sr-only" for="people-name">Username</label><input id="people-name" name="username" placeholder="@username" required maxlength="41" autocomplete="off"><select name="role" aria-label="Role"><option value="operator">Operator</option><option value="viewer">Viewer</option></select><button type="submit">Add</button></form>
+<form class="people-add" method="post" action="/robots/${esc(robot.id)}/operators"><label class="sr-only" for="people-name">Username</label><input id="people-name" name="username" placeholder="@username" required maxlength="41" autocomplete="off"><select name="role" aria-label="Role"><option value="operator">Operator</option><option value="mod">Mod (game tools)</option><option value="viewer">Viewer</option></select><button type="submit">Add</button></form>
 </section>`;
 }
 

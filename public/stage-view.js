@@ -408,12 +408,17 @@
                 g.beginPath(); g.ellipse(X(p.x), Y(p.y) + L * 0.18, L * 0.55, L * 0.16, 0, 0, Math.PI * 2); g.stroke();
             }
             const st = styles[s.style];
-            if (s.glow && motion() !== 'off') {
-                const r = L * (0.75 + 0.08 * Math.sin(secs * 3 + hash(s.id)));
+            // The glow is the game's (12-10, Maticus: a shield): steady or pulsing, how strong (glowStrength, 0.55 the
+            // old look) and how wide (glowSize). Unset, it pulses as it always did; with motion off it never pulses.
+            const steadyGlow = s.glowMode === 'steady';
+            if (s.glow && (motion() !== 'off' || steadyGlow)) {
+                const wide = s.glowSize || 1;
+                const r = L * wide * (0.75 + (steadyGlow || motion() === 'off' ? 0 : 0.08 * Math.sin(secs * 3 + hash(s.id))));
+                const a = Math.max(0, Math.min(255, Math.round(0x88 * ((s.glowStrength == null ? 0.55 : s.glowStrength) / 0.55))));
                 const grad = g.createRadialGradient(X(p.x), Y(p.y), L * 0.1, X(p.x), Y(p.y), r);
-                grad.addColorStop(0, `${s.glow}88`); grad.addColorStop(1, `${s.glow}00`);
+                grad.addColorStop(0, `${s.glow}${a.toString(16).padStart(2, '0')}`); grad.addColorStop(1, `${s.glow}00`);
                 g.fillStyle = grad; g.beginPath(); g.arc(X(p.x), Y(p.y), r, 0, Math.PI * 2); g.fill();
-            } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6, 0, Math.PI * 2); g.stroke(); }
+            } else if (s.glow) { g.strokeStyle = s.glow; g.lineWidth = 2; g.beginPath(); g.arc(X(p.x), Y(p.y), L * 0.6 * (s.glowSize || 1), 0, Math.PI * 2); g.stroke(); }
             g.globalAlpha = (s.alpha == null ? 1 : s.alpha) * (s.dim ? 0.4 : 1);   // dim: its viewer is away: faded, not labelled "(away)"
             const face = facing(rec, t);
             // Hovering, it rises and falls a little (drawn here: the world stays still).
@@ -422,7 +427,20 @@
             const color = (st && st.color) || s.tint || (st && st.artColor) || colorOf(s.style, st);
             drawCharacter(X(p.x), Y(p.y) + bob, L, st, color, { secs: secs + hash(s.id), anim: s.anim, pace, face, angle: s.angle || 0 });
             g.globalAlpha = 1;
-            if (s.label || s.say) names.push({ text: s.label || '', say: s.say || '', x: X(p.x), y: Y(p.y) - L * 0.55, mine, dim: !!s.dim });
+            // Its bars (12-10: health, air, poop…), stacked just over it, each a thin track and its share in colour.
+            let barTop = Y(p.y) - L * 0.62;
+            if (Array.isArray(s.bars) && s.bars.length) {
+                const bw = Math.max(18, L * 0.9), bh = Math.max(3, Math.round(L * 0.075)), gap = Math.max(1, Math.round(bh * 0.45));
+                for (let i = s.bars.length - 1; i >= 0; i--) {
+                    const b = s.bars[i];
+                    const y = barTop - bh;
+                    const x0 = X(p.x) - bw / 2;
+                    g.fillStyle = 'rgba(8, 12, 22, 0.62)'; g.fillRect(x0 - 1, y - 1, bw + 2, bh + 2);
+                    g.fillStyle = b.color || '#5fd38a'; g.fillRect(x0, y, bw * b.v, bh);
+                    barTop = y - gap - 1;
+                }
+            }
+            if (s.label || s.say) names.push({ text: s.label || '', say: s.say || '', x: X(p.x), y: Math.min(Y(p.y) - L * 0.55, barTop), mine, dim: !!s.dim });
         }
         drawShapes(box, t, true);
         // Names last, above every shrimp, and never on top of each other (each one that would overlap moves up).

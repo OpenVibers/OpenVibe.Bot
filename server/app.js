@@ -241,6 +241,8 @@ function createApp(opts = {}) {
     app.use(/^\/api\/v1\/jobs$/, express.json({ limit: '1mb' }));
     // A clip of speech for a robot's speaker (POST /robots/:id/speech): the channel's chat TTS, base64.
     app.use(/^\/api\/v1\/robots\/[^/]+\/speech$/, express.json({ limit: '1100kb' }));
+    // A stage element's body carries a game's code (up to 120,000 characters, server/stage/store.js), escaped.
+    app.use(/^\/api\/v1\/robots\/[^/]+\/stage\/elements(\/[^/]+)?$/, express.json({ limit: '512kb' }));
     app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames, stageGallery }));
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
     // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the

@@ -17,8 +17,9 @@ const { cleanElement } = require('./catalog');
 
 const MAX_ELEMENTS = 40;
 const MAX_ASSETS = 60;
-// Bot's API reads JSON bodies up to 64 KB (app.js): a game's code, escaped, stays under it.
-const MAX_CODE = 40000;
+// A game's code (12-10, Maticus: Shrimp Quest sat 31 characters under 40,000 and its next loop needs 15-25k more):
+// 120,000. The routes that carry it read JSON bodies up to 512 KB (app.js, web/routes.js), so escaped it still fits.
+const MAX_CODE = 120000;
 const MAX_SAVE = 4096;
 const VERSIONS = 20;   // a game's earlier code versions kept
 const MAX_WORLD = 256 * 1024;
