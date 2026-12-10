@@ -158,7 +158,8 @@ The file sets `module.exports`. Every handler is optional except `view`.
 - `world` stays inside the sandbox between calls and is snapshotted every 30 s; plain data only (no functions or
   classes in it).
 - The sandbox: QuickJS, 16 MB, 20 ms a turn, 500 ms to load, 120,000 characters of code, no network, no files, no
-  timers. `require('stage/kit')` is the only module. A game that fails 20 turns in a row stops until it is saved again.
+  timers. The modules are `stage/kit`, `stage/meters`, `stage/school` and `stage/hunt` (below). A game that fails 20 turns
+  in a row stops until it is saved again.
 
 ### Input a game receives
 
@@ -455,6 +456,30 @@ the colour it is drawn in. Up to 40 options; each has `label`, `help`, `group` a
 | `fx(world, type, x, y, more)`, `drain(world)` | add an event; take this view's events |
 | `press(world, player, input)`, `held(world, id, key)`, `axis(world, id)` | keys: keep them (true when the input was a key), ask one, the arrows as `{ x, y }` from -1 to 1 |
 | `board(list, n)` | a leaderboard's rows, highest `value` first |
+
+## Modules for a living tank
+
+Beside the kit, three parts a game requires the same way (a major version may follow the name: `stage/school@1`).
+Each is plain functions on plain data in the world, so a snapshot keeps it and the same seed plays the same way.
+
+**`stage/meters`**: each player's bars (air, poop, level), moved by a rate a second and held to 0..1, drawn as
+`players[id].meters`:
+
+```js
+const meters = require('stage/meters');
+const AIR = { key: 'air', label: 'Air', color: '#5fb8e0', start: 1, rate: -0.03, alertBelow: 0.2 };
+// join: meters.add(world, player.id, [AIR])     tick: meters.tick(world, dt)     leave: meters.remove(world, id)
+// input: meters.set(world, id, 'air', 1) · meters.change(world, id, 'air', -0.1) · meters.get · meters.rate · meters.empty · meters.full
+// view: players: { [id]: { meters: meters.of(world, id) } }
+```
+
+**`stage/school`**: a school of fish. `school.step(fish, dt, { speed, sight, apart, avoid: [{ x, y, r }], area })` steers
+each `{ x, y }` by its neighbours (apart, together, the same way), back from the edges and away from what it avoids; `flip`
+follows the way it swims.
+
+**`stage/hunt`**: a hunter (an octopus). `hunt.step(hunter, prey, dt, { speed, sight, reach, rest, random: ctx.random })`
+chases the nearest prey it can see (not one marked `safe`), answers the one it caught this step (or null) and then rests;
+with nothing in sight it wanders to points chosen with the game's own random.
 
 ## What Bot keeps, whatever the game says
 
