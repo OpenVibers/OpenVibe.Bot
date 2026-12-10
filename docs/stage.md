@@ -157,7 +157,7 @@ The file sets `module.exports`. Every handler is optional except `view`.
   reset the game). Handle both.
 - `world` stays inside the sandbox between calls and is snapshotted every 30 s; plain data only (no functions or
   classes in it).
-- The sandbox: QuickJS, 16 MB, 20 ms a turn, 500 ms to load, 40,000 characters of code, no network, no files, no
+- The sandbox: QuickJS, 16 MB, 20 ms a turn, 500 ms to load, 120,000 characters of code, no network, no files, no
   timers. `require('stage/kit')` is the only module. A game that fails 20 turns in a row stops until it is saved again.
 
 ### Input a game receives
@@ -167,6 +167,7 @@ The file sets `module.exports`. Every handler is optional except `view`.
 | `tap` | a tap or click on the play area | `x`, `y` |
 | `aim` | `meta.input.aim`: the finger or button held and dragged (at the tap pace) | `x`, `y` |
 | `key` | `meta.input.keys`: a key went down or up (arrows or WASD; A is Space, Z or J; B is X, K or Enter; a pad on phones) | `key` (`up`, `down`, `left`, `right`, `a`, `b`), `down` (true or false) |
+| `button` | `meta.input.buttons`: one of the game's own buttons (a toggle when pressed; a hold when it goes down and up) | `key`, `down`, and `on` (the state the player asked for) for a toggle |
 | any name | a move from `view.players[id].actions`, or a button element with `action: game.input` | `args` |
 
 Bot paces taps and aims per player (`settings.tap_ms`, 250 ms by default). A key press is paced too, and a release
@@ -197,6 +198,12 @@ meta: {
 
 `input` defaults to `{ tap: true, aim: false, keys: [] }`. `a` and `b` name the A and B buttons on a phone's pad (the
 direction keys show on a phone only when the game takes no taps).
+
+`buttons` gives every player up to six buttons of the game's own, on their controls on a phone and on a computer
+(keys 1 to 6): `buttons: [{ key: 'shield', label: 'Shield', toggle: true }, { key: 'shoot', label: 'Shoot' }]`. A key is
+a short lowercase name (not one of the keys above), a label up to 14 characters. A toggle stays on until pressed again
+and lights while on: say which are on in the player's own line, `players[id].on: ['shield']` (only they see it), or it
+follows their last press. A button that is not a toggle is held: `down` true, then false.
 
 **Where the buttons sit.** Over the video, a game shows a bar (Play, Leave, the owner's tools) and each player's own
 card (their numbers and the `actions` button). `controls` says where:
@@ -262,9 +269,9 @@ moving them a little each tick looks smooth.
 **Events** are moments: a sound plays (the owner picks one per type) and an effect shows. `kit.fx(world, type, x, y)`
 adds one and `kit.drain(world)` hands this view's events over.
 
-**players** gives each viewer their own line: their numbers (`hud`, labelled by `meta.you`) and their moves
-(`actions`, under the button `meta.actions` names). A move sends `input` with its `name` and `args`. Bot sends each
-viewer only their own line.
+**players** gives each viewer their own line: their numbers (`hud`, labelled by `meta.you`), their moves
+(`actions`, under the button `meta.actions` names) and which of the game's toggle buttons are on (`on`). A move sends
+`input` with its `name` and `args`. Bot sends each viewer only their own line.
 
 **boards** are rankings for leaderboard elements on the stage (`{ board: 'score' }`).
 
@@ -538,7 +545,7 @@ The whole list is on https://openvibe.bot/docs/stage.
 ## Your own element (kind `mod`)
 
 When no kind draws what you want, write it: a `mod` element's `code` is HTML with its own `<style>` and `<script>`
-(up to 40,000 characters), drawn in a sealed box over the stream.
+(up to 120,000 characters), drawn in a sealed box over the stream.
 - **Props:** `{ title, values: [up to 12 bindings], presses: [up to 8 game actions] }`.
 - **In the script:** `stage.on(fn)` calls `fn(values)` now and whenever one changes (`values['game.hud.food']`);
   `stage.values` holds the latest; `stage.press('feed', { … })` presses one of `presses` as the viewer, like a button.

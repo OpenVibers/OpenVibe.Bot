@@ -17,7 +17,7 @@ const { metaOf } = require('../server/stage/games');
         const view = fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-view.js'), 'utf8');
         assert.match(view, /if \(mine && s\.ring !== false\)/);
         assert.match(view, /!playing && !leftHere && hasMine\(\)/, 'a character left behind after Leave does not count as playing');
-        assert.match(view, /m\.error === 'Join first\.' && \['tap', 'aim', 'key', 'move'\]\.includes\(was\)\) \{ playing = false; leftHere = true; renderChrome\(\); openPicker\(\);/);
+        assert.match(view, /m\.error === 'Join first\.' && \['tap', 'aim', 'key', 'move', 'button'\].includes\(was\)\) \{ playing = false; leftHere = true; renderChrome\(\); openPicker\(\);/);
     });
 
     await check('where the buttons sit: top, bottom or a dragged point for the bar and the card, kept inside the video', () => {
