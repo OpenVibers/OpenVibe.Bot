@@ -376,7 +376,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     };
     const profileOf = async (robot) => {
         const row = await getProfile(domain.db, robot.profile_id, robot.profile_version);
-        return row ? row.profile : null;
+        // The look pad and sliders end at the robot's look range (server/look-range.js), as its commands do.
+        return row ? require('../look-range').narrow(row.profile, require('../look-range').of(robot)) : null;
     };
     // A sim or configured-ONVIF robot needs no machine to install: attach its in-process device if the profile
     // is one (and, for ONVIF, BOT_ONVIF_CAMERAS names it). Anything else falls through to the pairing page.
@@ -1146,6 +1147,32 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         await domain.robots.update(robot.id, { limits }, { subject: me.subject, kind: 'user' });
         if (hub) { await hub.refreshConfig(robot.id); hub.broadcast(robot.id); }
         return res.redirect(303, `/panel/${robot.id}#commission`);
+    }));
+    // The look range (12-09): how far the head can really turn and tilt, the owner's alone. Every pan and tilt command is
+    // clamped into it, so the servo is never sent past its mechanical stop. "Full range" clears it.
+    r.post('/robots/:id/look-range', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
+        const me = requireUser(req);
+        if (!sameOrigin(req)) throw new BotError(403, 'bot.forbidden', 'cross-site form posts are refused');
+        const robot = await domain.robots.get(req.params.id);
+        if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
+        if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner may set this robot\'s look range');
+        const b = req.body || {};
+        const stored = typeof robot.limits === 'string' ? JSON.parse(robot.limits || '{}') : { ...(robot.limits || {}) };
+        if (b.reset) {
+            delete stored.look;
+        } else {
+            const pair = (lo, hi) => (lo === undefined && hi === undefined ? undefined : [Number(lo), Number(hi)]);
+            const wanted = { pan: pair(b.pan_min, b.pan_max), tilt: pair(b.tilt_min, b.tilt_max) };
+            const clean = require('../look-range').clean;
+            // Every range given must hold: one upside down is refused, never dropped while the other saves.
+            const bad = Object.entries(wanted).some(([axis, r]) => r !== undefined && !clean({ [axis]: r }));
+            const look = clean(wanted);
+            if (bad || !look) throw new BotError(422, 'bot.invalid_input', 'each range is two numbers from -1 to 1, the first lower, at least 0.1 apart');
+            stored.look = look;
+        }
+        await domain.robots.update(robot.id, { limits: stored }, { subject: me.subject, kind: 'user' });
+        if (hub) { await hub.refreshConfig(robot.id); hub.broadcast(robot.id); }
+        return res.redirect(303, `/panel/${robot.id}#look-range`);
     }));
     // A device the owner no longer uses, revoked from the robot's page: the same steps as POST /api/v1/devices/:id/revoke
     // (Network's principal and the OpenRestream key go too, and the socket closes at once).
