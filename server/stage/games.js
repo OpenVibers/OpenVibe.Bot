@@ -14,7 +14,7 @@
  *   createStageGames({ store, hub, log, now, limits, WorkerImpl, templates }) → {
  *     attach(robotId), frameFor(robotId, viewer), input(viewer, msg), owner(viewer, msg), left(viewer),
  *     changed(robotId), running(robotId), close(),
- *     play(code, { seconds, players, options, styles }),
+ *     play(code, { seconds, players (1-20), options, styles }),
  *   }
  *   play: the game played by pretend viewers for a few seconds in the same sandbox, nobody watching: they join, tap,
  *   steer, press keys, and the owner's tools are used (never one that asks first). Its views, recorded, are what the
@@ -40,6 +40,8 @@ const IDLE_DROP_MS = 60000;
 const MAX_CALLS = 200;
 const PLAY_MAX_STEPS = 240;
 const PLAY_NAMES = ['Ada', 'Bo', 'Cy', 'Dee'];
+// Dev mode (12-10, Maticus's write-up): a crowd of up to 20 pretend viewers, so a game is tried at stream size.
+const PLAY_MAX_PLAYERS = 20;
 const DIRS = ['up', 'down', 'left', 'right'];
 /** A small seeded generator (mulberry32): the same game and seed play the same way every time. */
 function seeded(seed) {
@@ -650,13 +652,17 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const taps = meta.input.tap !== false || meta.input.aim;
             const dirs = DIRS.filter((k) => meta.input.keys.includes(k));
             const buttons = ['a', 'b'].filter((k) => meta.input.keys.includes(k));
+            const own = meta.input.buttons || [];
             // Each pretend viewer joins a little after the last, as a different character; one in two steers by keys
-            // when the game takes both (all of them when it takes no taps).
-            const crowd = Array.from({ length: Math.min(4, Math.max(1, Number(players) || 3)) }, (_, i) => ({
-                p: { id: `usr_play${String(i + 1).padStart(4, '0')}`, name: PLAY_NAMES[i], role: 'viewer', guest: false },
-                style: kinds.length ? kinds[i % kinds.length] : '', joinAt: Math.round(i * hz * 0.6),
-                keys: dirs.length > 0 && (!taps || i % 2 === 1), next: 0, aim: null, held: null, button: null,
+            // when the game takes both (all of them when it takes no taps). A crowd all joins in the first half.
+            const count = Math.min(PLAY_MAX_PLAYERS, Math.max(1, Math.round(Number(players)) || 3));
+            const gap = Math.min(0.6, Math.max(0.05, (steps / hz) * 0.5 / count));
+            const crowd = Array.from({ length: count }, (_, i) => ({
+                p: { id: `usr_play${String(i + 1).padStart(4, '0')}`, name: PLAY_NAMES[i] || `Player ${i + 1}`, role: 'viewer', guest: false },
+                style: kinds.length ? kinds[i % kinds.length] : '', joinAt: Math.round(i * hz * gap),
+                keys: dirs.length > 0 && (!taps || i % 2 === 1), next: 0, aim: null, held: null, button: null, own: null, on: new Set(),
             }));
+            const stepMs = [];
             // The owner's first tool once (Shrimp Race's start), then the ones placed by a tap (food, a star); never one
             // that asks first (clear) nor a later button that would undo the first (stop).
             const usable = meta.tools.filter((t) => !t.confirm);
@@ -672,6 +678,17 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                     if (i < s.joinAt) continue;
                     if (i === s.joinAt) { call({ fn: 'join', player: s.p, args: { style: s.style }, save: null }); s.next = i + Math.round(hz * between(0.2, 0.6)); continue; }
                     if (s.button) { call({ fn: 'input', player: s.p, input: { type: 'key', key: s.button, down: false } }); s.button = null; }
+                    // The game's own buttons (meta.input.buttons): now and then a press; a hold lets go the next step,
+                    // a toggle flips.
+                    if (s.own) { call({ fn: 'input', player: s.p, input: { type: 'button', key: s.own, down: false } }); s.own = null; }
+                    if (own.length && rnd() < 0.03) {
+                        const b = own[Math.floor(rnd() * own.length)];
+                        if (b.toggle) {
+                            const on = !s.on.has(b.key);
+                            if (on) s.on.add(b.key); else s.on.delete(b.key);
+                            call({ fn: 'input', player: s.p, input: { type: 'button', key: b.key, down: true, on } });
+                        } else { call({ fn: 'input', player: s.p, input: { type: 'button', key: b.key, down: true } }); s.own = b.key; }
+                    }
                     if (s.keys) {
                         if (i >= s.next) {
                             if (s.held) call({ fn: 'input', player: s.p, input: { type: 'key', key: s.held, down: false } });
@@ -699,7 +716,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                     used.push(t.name);
                     call({ fn: 'owner', action: t.name, args: { ...t.args, ...(t.tap ? { x: between(0.2, 0.8), y: between(0.25, 0.75) } : {}) } });
                 }
+                const stepAt = Date.now();
                 const s = await ask({ type: 'step', key, input: { dt, now: 1000 + Math.round(i * dt * 1000), seed: seed + i, calls, settings, options: opts, saves: false, world: false }, limits }, REPLY_MS + limits.callMs);
+                stepMs.push(Date.now() - stepAt);
                 if (s.error) { errors.push(s.error); break; }
                 for (const e of s.errors || []) if (errors.length < 5 && !errors.includes(e)) errors.push(e);
                 for (const rep of s.replies || []) if (rep.ok === false) refused += 1;
@@ -727,6 +746,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                     seconds: Math.round((frames.length / hz) * 10) / 10, players: crowd.filter((c) => c.joinAt < frames.length).length,
                     sprites: last ? last.sprites.length : 0, shapes: last ? last.shapes.length : 0, hud: last ? last.hud : {},
                     events, refused, tools: used, keys: crowd.some((c) => c.keys), errors, ms: Date.now() - began,
+                    // How long a step took in the sandbox (the shared worker's queue included), against the step's time.
+                    step_ms: { avg: stepMs.length ? Math.round((stepMs.reduce((a, b) => a + b, 0) / stepMs.length) * 10) / 10 : 0, max: stepMs.length ? Math.max(...stepMs) : 0, budget: Math.round(1000 / hz) },
+                    buttons: own.length > 0,
                 },
             };
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }

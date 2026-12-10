@@ -71,6 +71,8 @@ const STEP = String.raw`(() => {
   const ctx = { now: input.now, random: globalThis.__random, settings: input.settings || {}, options: input.options || {} };
   const replies = [];
   const errors = [];
+  // The game's line that threw (12-10, dev mode: "an error console with the line that threw").
+  const where = (e) => { const m = /game\.js:(\d+)/.exec(String((e && e.stack) || '')); return m ? ' (line ' + m[1] + ')' : ''; };
   for (const c of input.calls) {
     const fn = g[c.fn];
     if (typeof fn !== 'function') { if (c.ref != null) replies.push({ ref: c.ref, ok: c.fn === 'leave' }); continue; }
@@ -84,18 +86,18 @@ const STEP = String.raw`(() => {
       // A string is a refusal in words ("The tank is full"); anything else is fine.
       if (c.ref != null) replies.push(typeof out === 'string' ? { ref: c.ref, ok: false, error: out.slice(0, 160) } : { ref: c.ref, ok: true });
     } catch (e) {
-      const msg = String((e && e.message) || e).slice(0, 200);
+      const msg = String((e && e.message) || e).slice(0, 200) + where(e);
       errors.push(c.fn + ': ' + msg);
       if (c.ref != null) replies.push({ ref: c.ref, ok: false, error: 'the game failed: ' + msg });
     }
   }
   if (typeof g.tick === 'function' && input.dt > 0) {
-    try { g.tick(world, input.dt, ctx); } catch (e) { errors.push('tick: ' + String((e && e.message) || e).slice(0, 200)); }
+    try { g.tick(world, input.dt, ctx); } catch (e) { errors.push('tick: ' + String((e && e.message) || e).slice(0, 200) + where(e)); }
   }
   const view = g.view(world, ctx);
   let saves = null;
   if (input.saves && typeof g.saves === 'function') {
-    try { saves = g.saves(world, ctx); } catch (e) { errors.push('saves: ' + String((e && e.message) || e).slice(0, 200)); }
+    try { saves = g.saves(world, ctx); } catch (e) { errors.push('saves: ' + String((e && e.message) || e).slice(0, 200) + where(e)); }
   }
   return JSON.stringify({ view: view === undefined ? null : view, replies, errors, saves, world: input.world ? world : undefined });
 })()`;
