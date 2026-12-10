@@ -355,6 +355,25 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         }
         const push = (c) => (back ? rejoin(g, viewer, player, c) : g.calls.push(c));
         if (type === 'leave') { g.players.delete(viewer.playerId); g.came.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
+        if (type === 'button') {
+            // One of the game's own buttons (meta.input.buttons): a hold sends down and up, a toggle sends its press
+            // with the state the player asked for (on). Only a button the game declared; as fast as keys, no faster.
+            const raw = msg.input && typeof msg.input === 'object' ? msg.input : {};
+            const name = String(raw.key || '');
+            const declared = ((g.meta && g.meta.input && g.meta.input.buttons) || []).find((b) => b.key === name);
+            if (!declared) return { ok: false, error: 'That is not a button this game has.', quiet: true };
+            const down = raw.down !== false;
+            if (declared.toggle && !down) return { ok: true };
+            if (down) {
+                const at = now(); const k = `${viewer.playerId}:button:${name}`;
+                if (at - (g.keyAt.get(k) || 0) < Math.max(40, g.settings.tap_ms / 5)) return { ok: false, error: 'slow', quiet: true };
+                g.keyAt.set(k, at);
+                if (g.keyAt.size > 5000) g.keyAt.delete(g.keyAt.keys().next().value);
+            }
+            const input = { type: 'button', key: name, down, ...(declared.toggle ? { on: raw.on === true } : {}) };
+            push({ call: { ref, fn: 'input', player, input }, reply });
+            return { ok: true, pending: true };
+        }
         if (type === 'key') {
             const raw = msg.input && typeof msg.input === 'object' ? msg.input : {};
             const key = String(raw.key || '');

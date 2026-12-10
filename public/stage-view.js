@@ -234,7 +234,7 @@
         dots = v.dots || [];
         hud = v.hud || {};
         boards = v.boards || {};
-        if (m.you !== undefined || m.view) { const was = JSON.stringify(you); you = m.you || null; if (JSON.stringify(you) !== was) renderYou(); }
+        if (m.you !== undefined || m.view) { const was = JSON.stringify(you); you = m.you || null; if (JSON.stringify(you) !== was) { renderYou(); syncButtons(); } }
         lastViewAt = t;
         // A character of yours is in the game (this page reloaded, or came back to a dropped connection): you are
         // playing, and your next move puts you back in (Bot joins you again). Not after you pressed Leave here.
@@ -249,7 +249,7 @@
         pending.delete(m.id);
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
-            if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
+            if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
             if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return;
         }
         if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
@@ -750,14 +750,44 @@
      * The keys a game takes (meta.input.keys) as a pad on a touch screen: A and B on the right, and the directions on
      * the left only when the game takes no taps (a phone's video is small: a game played by tapping keeps its picture).
      */
+    // The game's own buttons (meta.input.buttons, 12-10): on every player's controls, a phone's and a computer's (with
+    // 1 to 6 on the keyboard). A toggle lights while it is on: as the game says in the player's own line (players[id].on)
+    // when it says, else as this player last set it.
+    const btnLocal = new Map(); const btnDown = new Set();
+    const buttonsOf = () => { const b = inputOf().buttons; return Array.isArray(b) ? b : []; };
+    function btnOn(key) { return you && Array.isArray(you.on) ? you.on.includes(key) : !!btnLocal.get(key); }
+    function pressButton(bt, isDown) {
+        if (!playing || !bt) return false;
+        if (bt.toggle) {
+            if (!isDown) return true;
+            const on = !btnOn(bt.key);
+            btnLocal.set(bt.key, on);
+            ask('stage_input', { input: { type: 'button', key: bt.key, down: true, on } }, 'button');
+            syncButtons();
+            return true;
+        }
+        if (isDown === btnDown.has(bt.key)) return true;
+        if (isDown) btnDown.add(bt.key); else btnDown.delete(bt.key);
+        ask('stage_input', { input: { type: 'button', key: bt.key, down: isDown } }, 'button');
+        return true;
+    }
+    function syncButtons() {
+        if (!chrome) return;
+        for (const b of chrome.querySelectorAll('.stage-pad-key.is-toggle')) {
+            const on = btnOn(b.getAttribute('data-btn'));
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+    }
     function renderPad() {
         if (!chrome) return;
         let pad = chrome.querySelector('.stage-pad');
         const input = inputOf();
-        const keys = (input.keys || []).filter((k) => k === 'a' || k === 'b' || (input.tap === false && !input.aim));
         const touch = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
-        if (!(frame && frame.game && playing && keys.length && touch)) { if (pad) pad.remove(); return; }
-        if (pad) return;
+        const keys = touch ? (input.keys || []).filter((k) => k === 'a' || k === 'b' || (input.tap === false && !input.aim)) : [];
+        const buttons = buttonsOf();
+        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); btnLocal.clear(); btnDown.clear(); return; }
+        if (pad) { syncButtons(); return; }
         pad = el('div', 'stage-pad', { 'data-bot-hit': '' });
         const dirs = el('div', 'stage-pad-group'); const acts = el('div', 'stage-pad-group');
         const names = { up: 'Up', down: 'Down', left: 'Left', right: 'Right' };
@@ -771,9 +801,19 @@
             b.addEventListener('contextmenu', (e) => e.preventDefault());
             (act ? acts : dirs).append(b);
         }
+        buttons.forEach((bt, i) => {
+            const b = el('button', `stage-pad-key is-act is-btn${bt.toggle ? ' is-toggle' : ''}`, { type: 'button', 'data-btn': bt.key, 'aria-label': bt.label, text: bt.label, ...(bt.toggle ? { 'aria-pressed': 'false' } : {}) });
+            if (!touch) b.append(el('kbd', 'stage-pad-hint', { text: String(i + 1), 'aria-hidden': 'true' }));
+            const up = () => { if (!b.classList.contains('is-down')) return; b.classList.remove('is-down'); pressButton(bt, false); };
+            b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* fine */ } b.classList.add('is-down'); pressButton(bt, true); });
+            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+            b.addEventListener('contextmenu', (e) => e.preventDefault());
+            acts.append(b);
+        });
         pad.append(dirs, acts);
         pad.classList.toggle('has-dirs', dirs.childNodes.length > 0);
         chrome.append(pad);
+        syncButtons();
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
     const OLD_FX = {
@@ -875,6 +915,19 @@
         return true;
     }
     function onKey(e) {
+        const digit = /^Digit([1-6])$/.exec(e.code || '');
+        const bt = digit ? buttonsOf()[Number(digit[1]) - 1] : null;
+        if (bt && playing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+            const tag = e.target && e.target.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+            e.preventDefault();
+            if (e.repeat) return;
+            const isDown = e.type === 'keydown';
+            const b = chrome && chrome.querySelector(`.stage-pad-key[data-btn="${bt.key}"]`);
+            if (b && !bt.toggle) b.classList.toggle('is-down', isDown);
+            pressButton(bt, isDown);
+            return;
+        }
         const name = KEYMAP[e.code];
         if (!name || e.altKey || e.ctrlKey || e.metaKey) return;
         const tag = e.target && e.target.tagName;
@@ -884,7 +937,7 @@
     }
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('keyup', onKey);
-    win.addEventListener('blur', () => { for (const k of [...down]) key(k, false); });
+    win.addEventListener('blur', () => { for (const k of [...down]) key(k, false); for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false); });
     function hitOn() {
         if (!hit) return;
         const want = !!(frame && frame.game && (frame.game.can_play || frame.tools));

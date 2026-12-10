@@ -289,10 +289,26 @@ function cleanTools(list) {
 // How viewers play: taps (a point), aim (the point follows a held finger or mouse), keys (arrows, WASD, A and B; a pad
 // on a touch screen).
 const KEYS = ['up', 'down', 'left', 'right', 'a', 'b'];
+// A game's own buttons (12-10, Maticus: "a per-player button or toggle … shield on/off, shoot"): up to six, each a
+// short key (never a key's name), a label, and toggle (on until pressed again) or not (held while pressed).
+const BUTTON_KEY = /^[a-z][a-z0-9_-]{0,15}$/;
+const MAX_BUTTONS = 6;
+function cleanButtons(list) {
+    const out = [];
+    for (const b of Array.isArray(list) ? list : []) {
+        if (out.length >= MAX_BUTTONS) break;
+        const key = b && typeof b === 'object' ? String(b.key || '') : '';
+        if (!BUTTON_KEY.test(key) || KEYS.includes(key) || out.some((x) => x.key === key)) continue;
+        const label = storable(typeof b.label === 'string' && b.label.trim() ? b.label.trim() : key).slice(0, 14);
+        out.push({ key, label, ...(b.toggle === true ? { toggle: true } : {}) });
+    }
+    return out;
+}
 function cleanInput(i) {
     const o = i && typeof i === 'object' ? i : {};
     const keys = o.keys === true ? KEYS.slice() : (Array.isArray(o.keys) ? KEYS.filter((k) => o.keys.includes(k)) : []);
-    return { tap: o.tap !== false, aim: o.aim === true, keys, ...(typeof o.a === 'string' ? { a: storable(o.a).slice(0, 12) } : {}), ...(typeof o.b === 'string' ? { b: storable(o.b).slice(0, 12) } : {}) };
+    const buttons = cleanButtons(o.buttons);
+    return { tap: o.tap !== false, aim: o.aim === true, keys, ...(buttons.length ? { buttons } : {}), ...(typeof o.a === 'string' ? { a: storable(o.a).slice(0, 12) } : {}), ...(typeof o.b === 'string' ? { b: storable(o.b).slice(0, 12) } : {}) };
 }
 
 function cleanKindProps(kind, p) {
@@ -565,7 +581,9 @@ function cleanView(view) {
             actions.push({ name: String(a.name), label: storable(String(a.label || a.name)).slice(0, 40), args: JSON.parse(JSON.stringify(args)),
                 enabled: a.enabled !== false, ...(typeof a.words === 'string' ? { words: storable(a.words).slice(0, 80) } : {}) });
         }
-        players[id] = { hud: hudOf(pl.hud), actions };
+        // Which of the game's toggle buttons are on for this player (their buttons light from it).
+        const on = Array.isArray(pl.on) ? [...new Set(pl.on.filter((k) => typeof k === 'string' && BUTTON_KEY.test(k)))].slice(0, MAX_BUTTONS) : null;
+        players[id] = { hud: hudOf(pl.hud), actions, ...(on ? { on } : {}) };
     }
     // Rankings (a leaderboard element reads one by name): up to 4 boards, 20 rows each.
     const boards = {};
@@ -682,4 +700,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
