@@ -41,18 +41,23 @@ tab's **Try it**. A game that fails the try is refused with the error in words.
 
 ### Pretend viewers play it first
 
-A try is more than a load. Three pretend viewers play the game for ten seconds in the same sandbox:
+A try is more than a load. Pretend viewers play the game for ten seconds in the same sandbox: three, or a crowd of up
+to 20 (`players`; **Try with 20** on the Stage page) to try it at stream size:
 - they join a little apart, each as a different character (`meta.styles`, or the list option with `styles: true`);
 - they tap every second or two, and drag after a tap when the game aims;
 - they hold arrow keys and press A and B when it takes keys (all of them when it takes no taps);
+- they press the game's own buttons now and then (`input.buttons`: a toggle flips, a hold lets go);
 - the owner's first tool is used once, then the tools placed by a tap (never one that asks first, like Clear).
 
 The answer says what happened (`played` from `stage_game_check`, `tally` from `/play`):
-`{ seconds, players, sprites, shapes, hud, events, refused, tools, keys, errors }`. Here `hud` is the hud at the end,
-and `events` is a count by type.
+`{ seconds, players, sprites, shapes, hud, events, refused, tools, keys, buttons, errors, step_ms }`. Here `hud` is the
+hud at the end, `events` is a count by type, and `step_ms` is `{ avg, max, budget }`: how long a step took in the
+sandbox against the time it has (1000 / `tick_hz` ms).
 - **Zero events, or a hud that never moved:** the game loads but does not play yet.
 - **Many `refused`:** the game said no to most moves (fine for a race before its start).
-- **An error:** says which handler broke (`input: …`, `tick: …`); the run stops there.
+- **An error:** says which handler broke and the game's line that threw (`input: x is not defined (line 42)`); the
+  run stops there. A running game's last error says its line the same way.
+- **`step_ms.max` over `budget`:** the game is too slow for that crowd; it would fall behind on the stream.
 
 The same seed plays the same way every time, so a fix shows up as a changed tally. On the Stage page, **Try it**
 plays the recording above the code, drawn exactly as viewers would see it. `/play` also answers the recording itself
@@ -584,7 +589,7 @@ When no kind draws what you want, write it: a `mod` element's `code` is HTML wit
 | `POST /api/v1/robots/<id>/stage/share { name, description }` | share the stage's game on the gallery (the owner's own token) |
 | `GET /api/v1/robots/<id>/stage/gallery?q=` | stage games on the gallery |
 | `POST /api/v1/robots/<id>/stage/gallery/<listing id>/use` | put one on this stage (it becomes the game) |
-| `POST /api/v1/robots/<id>/stage/play { code?, seconds? }` | pretend viewers play it (the code, or the stage's own game): `{ ok, error?, tally, frames, game }` |
+| `POST /api/v1/robots/<id>/stage/play { code?, seconds?, players? }` | pretend viewers play it (the code, or the stage's own game): `{ ok, error?, tally, frames, game }` |
 | `POST /api/v1/robots/<id>/stage/elements { kind: 'game', name, code, props: { options, styles, settings } }` | add the game |
 | `PATCH /api/v1/robots/<id>/stage/elements/<element id> { code, props }` | change it (new code starts a new world; `props` is replaced whole) |
 | `POST /api/v1/robots/<id>/stage/assets?name=…` (the bytes) or `…/assets/from-url { url, name }` | a picture or a sound |

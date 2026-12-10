@@ -194,7 +194,7 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
         if (!code) fail(422, 'bot.invalid_element', 'there is no game to play: send its code');
         const p = (el && el.props) || {};
         res.setHeader('Cache-Control', 'no-store');
-        res.json(await stageGames.play(code, { seconds: body.seconds, options: p.options, styles: p.styles }));
+        res.json(await stageGames.play(code, { seconds: body.seconds, players: body.players, options: p.options, styles: p.styles }));
     }));
     // The gallery (OpenVibe.Design's, server/stage/gallery.js): share this stage's game, find others, take one.
     const galleryReady = () => { if (!stageGallery) fail(503, 'bot.unavailable', 'the gallery is not available here'); };

@@ -39,8 +39,11 @@
         if (!r.ok) return t.seconds ? `It broke after ${t.seconds} s: ${r.error}. The recording stops there.` : `Not yet: ${r.error}`;
         const ev = Object.entries(t.events || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`);
         const tools = [...new Set(t.tools || [])];
-        return `${name} played for ${t.seconds} s with ${t.players} pretend viewer${t.players === 1 ? '' : 's'}${t.keys ? ' (some on the arrow keys)' : ''}: `
-            + `${ev.length ? ev.join(', ') : 'no events yet'}${tools.length ? `; your ${tools.join(' and ')} tool${tools.length === 1 ? '' : 's'} used` : ''}. Nothing broke. Save to put it on your stream.`;
+        const sm = t.step_ms;
+        // Dev mode: how long a step took against the time it has (a step every 1/tick_hz s).
+        const speed = sm && sm.budget ? ` A step took ${sm.avg} ms on average and ${sm.max} ms at most, of the ${sm.budget} ms it has${sm.max > sm.budget ? ': too slow for this crowd' : ''}.` : '';
+        return `${name} played for ${t.seconds} s with ${t.players} pretend viewer${t.players === 1 ? '' : 's'}${t.keys ? ' (some on the arrow keys)' : ''}${t.buttons ? ' pressing its buttons' : ''}: `
+            + `${ev.length ? ev.join(', ') : 'no events yet'}${tools.length ? `; your ${tools.join(' and ')} tool${tools.length === 1 ? '' : 's'} used` : ''}. Nothing broke.${speed} Save to put it on your stream.`;
     }
     /** The recording, in the stage's own renderer (/stage/replay), above the code. */
     function showReplay(box, r) {
@@ -1101,18 +1104,22 @@
         // reaches the stream until Save.
         const replay = el('div', 'se-replay');
         replay.hidden = true;
-        tryIt.addEventListener('click', async () => {
-            codeNote.textContent = 'Pretend viewers are playing it in the sandbox…';
-            tryIt.disabled = true;
+        // Try with 20: a stream-sized crowd (dev mode, 12-10), to see the game hold up and how long a step takes.
+        const tryCrowd = el('button', 'se-btn is-quiet', { type: 'button', text: 'Try with 20' });
+        const tryWith = async (players) => {
+            codeNote.textContent = players > 3 ? `${players} pretend viewers are playing it in the sandbox…` : 'Pretend viewers are playing it in the sandbox…';
+            tryIt.disabled = true; tryCrowd.disabled = true;
             try {
-                const r = await call('POST', '/play', { code: code.value });
+                const r = await call('POST', '/play', { code: code.value, players });
                 codeNote.textContent = playedText(r);
                 if (r.frames && r.frames.length) showReplay(replay, r);
-            } catch (ex) { codeNote.textContent = ex.message; } finally { tryIt.disabled = false; }
-        });
+            } catch (ex) { codeNote.textContent = ex.message; } finally { tryIt.disabled = false; tryCrowd.disabled = false; }
+        };
+        tryIt.addEventListener('click', () => tryWith(3));
+        tryCrowd.addEventListener('click', () => tryWith(20));
         const back = el('button', 'se-btn is-quiet', { type: 'button', text: 'Back to the template' });
         back.addEventListener('click', async () => { try { await call('PATCH', `/elements/${e.id}`, { code: null }); closeSheet(); await load(); reloadPreview(); flash('Back to the template.'); } catch (ex) { flash(ex.message); } });
-        const codeActions = el('div', 'se-actions is-left'); codeActions.append(tryIt, ...(e.code ? [back] : []));
+        const codeActions = el('div', 'se-actions is-left'); codeActions.append(tryIt, tryCrowd, ...(e.code ? [back] : []));
         // Earlier versions: what each change replaced (the last 20); Look puts one in the box, Restore makes it the game.
         const hist = el('details', 'se-more se-history');
         hist.append(el('summary', '', { text: 'Earlier versions' }));
