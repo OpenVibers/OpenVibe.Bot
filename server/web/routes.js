@@ -58,7 +58,7 @@ const { createScreenShares } = require('../screen-shares');
 const { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage, renderStagePage } = require('./docs');
 const { renderSdCard } = require('./sd-card');
 const { checkProfile } = require('../profiles');
-const { renderHome, renderUpdates, HOME_CSP } = require('./home');
+const { renderHome, renderUpdates, renderNotFound, HOME_CSP } = require('./home');
 const { renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, renderSubmit, renderSubmissions, modelOf, sortModels } = require('./directory');
 const { createNetworkReads } = require('./network-reads');
 const { LICENSES } = require('../submissions');
@@ -391,6 +391,11 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         ? [(req, res, next) => { if (req.viewer && !req.principal) req.principal = req.viewer; next(); }, limits('bot.robot.manage', { minute: 30, hour: 300 })]
         : [];
     /** A page handler: 401 → sign in and come back, 403/404 → a plain answer, anything else → the app's 500. */
+    // What the not-found card says for each missing thing; anything else is the generic page.
+    const GONE = {
+        'bot.robot_not_found': { title: 'Robot not found', text: 'There is no robot at this address, or its owner keeps it private.', actions: [{ href: '/robots', label: 'Robots you can drive' }, { href: '/', label: 'OpenVibe.Bot home' }] },
+        'bot.profile_not_found': { title: 'Model not found', text: 'There is no robot model at this address. It may have been renamed.', actions: [{ href: '/docs/profiles', label: 'Every model' }, { href: '/', label: 'OpenVibe.Bot home' }] },
+    };
     const page = (fn) => async (req, res, next) => {
         res.setHeader('Cache-Control', 'no-store');
         try { await fn(req, res); } catch (e) {
@@ -403,6 +408,13 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             }
             // A refusal the person can act on (a bad form value, a robot with no stream, OpenRestream not answering) says so
             // with its own status instead of the generic error page.
+            // A thing that is not there, asked for by a browser, is the not-found card in Bot's Frame (12-09, the error-page
+            // walk: "no such robot" as plain text, no bar, no footer); a script still gets the plain line.
+            if (e.status === 404 && e.code && req.method === 'GET' && req.accepts(['text/plain', 'text/html']) === 'text/html') {
+                res.setHeader('Content-Security-Policy', HOME_CSP);
+                res.setHeader('X-Robots-Tag', 'noindex');
+                return res.status(404).type('html').send(renderNotFound({ config, ...(GONE[e.code] || {}) }));
+            }
             if ([403, 404, 409, 422, 502, 503].includes(e.status) && e.code) return res.status(e.status).type('text/plain').send(`${e.detail || e.code}\n`);
             return next(e);
         }
