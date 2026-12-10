@@ -583,7 +583,13 @@ function cleanView(view) {
         }
         // Which of the game's toggle buttons are on for this player (their buttons light from it).
         const on = Array.isArray(pl.on) ? [...new Set(pl.on.filter((k) => typeof k === 'string' && BUTTON_KEY.test(k)))].slice(0, MAX_BUTTONS) : null;
-        players[id] = { hud: hudOf(pl.hud), actions, ...(on ? { on } : {}) };
+        // How long each of the game's buttons still rests (seconds, 0.05 to 60): the button draws it as a sweep.
+        const cool = {};
+        for (const [k, v] of Object.entries(pl.cooldowns && typeof pl.cooldowns === 'object' && !Array.isArray(pl.cooldowns) ? pl.cooldowns : {}).slice(0, MAX_BUTTONS)) {
+            const n = Number(v);
+            if (BUTTON_KEY.test(k) && Number.isFinite(n) && n >= 0.05) cool[k] = Math.min(60, Math.round(n * 100) / 100);
+        }
+        players[id] = { hud: hudOf(pl.hud), actions, ...(on ? { on } : {}), ...(Object.keys(cool).length ? { cooldowns: cool } : {}) };
     }
     // Rankings (a leaderboard element reads one by name): up to 4 boards, 20 rows each.
     const boards = {};

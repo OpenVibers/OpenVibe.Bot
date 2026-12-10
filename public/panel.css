@@ -1735,6 +1735,10 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .stage-pad-key.is-down { background: rgba(255, 255, 255, 0.32); transform: scale(0.94); }
 .stage-pad-key.is-act { border-radius: 999px; min-width: 52px; width: auto; padding: 0 14px; }
 .stage-pad-key.is-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.stage-pad-key.is-btn { position: relative; }
+.stage-pad-key.is-cool { opacity: 0.72; }
+.stage-pad-key.is-cool::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: conic-gradient(rgba(10, 14, 24, 0.55) calc(var(--cd, 0) * 360deg), transparent 0); }
 .stage-pad-key.is-toggle.is-on { background: var(--accent, #4aa3ff); border-color: var(--accent, #4aa3ff); color: var(--on-accent, #fff); box-shadow: 0 0 0 3px rgba(74, 163, 255, 0.28); }
 .stage-pad-hint { font: 600 11px/1 ui-monospace, monospace; opacity: 0.7; padding: 2px 4px; border-radius: 4px; border: 1px solid currentColor; }
 .stage-pad-key[data-k]:not(.is-act)::before { content: ""; width: 14px; height: 14px; background: currentColor; }

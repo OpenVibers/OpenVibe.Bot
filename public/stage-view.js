@@ -771,12 +771,30 @@
         ask('stage_input', { input: { type: 'button', key: bt.key, down: isDown } }, 'button');
         return true;
     }
+    // A button resting after use (players[id].cooldowns, seconds left): a sweep that empties as it comes back. The
+    // longest left seen in one rest is its length.
+    const coolOf = new Map();
     function syncButtons() {
         if (!chrome) return;
         for (const b of chrome.querySelectorAll('.stage-pad-key.is-toggle')) {
             const on = btnOn(b.getAttribute('data-btn'));
             b.classList.toggle('is-on', on);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        const cools = you && you.cooldowns && typeof you.cooldowns === 'object' ? you.cooldowns : {};
+        for (const b of chrome.querySelectorAll('.stage-pad-key.is-btn')) {
+            const k = b.getAttribute('data-btn');
+            const left = Number(cools[k]) || 0;
+            if (left > 0) {
+                const of = Math.max(left, coolOf.get(k) || 0);
+                coolOf.set(k, of);
+                b.classList.add('is-cool');
+                b.style.setProperty('--cd', String(Math.min(1, left / of)));
+            } else if (b.classList.contains('is-cool')) {
+                coolOf.delete(k);
+                b.classList.remove('is-cool');
+                b.style.removeProperty('--cd');
+            }
         }
     }
     function renderPad() {
