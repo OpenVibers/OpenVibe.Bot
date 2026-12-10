@@ -215,6 +215,10 @@ function loadConfig(env = process.env) {
             // different subject on every request, so the per-person bucket alone has no overall ceiling).
             controlServiceMinute: Math.max(1, int(env.BOT_LIMITS_CONTROL_SERVICE_MINUTE, 1200)),
             controlServiceHour: Math.max(1, int(env.BOT_LIMITS_CONTROL_SERVICE_HOUR, 12000)),
+            // Run's job state reads (server/api/v1.js): one a second for every open job, so the bucket fits about fifty
+            // jobs open at once, all day.
+            jobStateMinute: Math.max(1, int(env.BOT_LIMITS_JOB_STATE_MINUTE, 3000)),
+            jobStateHour: Math.max(1, int(env.BOT_LIMITS_JOB_STATE_HOUR, 180000)),
         },
 
         jobs: {

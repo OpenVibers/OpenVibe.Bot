@@ -132,7 +132,14 @@ const WATCH_LINK_SERVICES = new Set(['svc:actor']);
 
 function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null, stageGallery = null }) {
     const r = express.Router();
-    r.use(limits.reads('bot.read'));
+    // Run mirrors every open job's state from GET /jobs/:id once a second by design (its poller, RUN_POLL_MS), and only
+    // the job dispatcher may read it (requireJobDispatch). Counted in every GET's bucket (3,000 an hour), one job
+    // running an hour went past it: 12-09, 3,246 refusals in 15 minutes, and a job the machine had already failed
+    // stayed "placed" in Run and "queued" in Codes until the person cancelled it. Those reads have their own bucket.
+    const readLimit = limits.reads('bot.read');
+    const jobStateReads = limits('bot.jobs.state', { minute: config.actorLimits.jobStateMinute, hour: config.actorLimits.jobStateHour });
+    const JOB_STATE = /^\/jobs\/[^/]+\/?$/;
+    r.use((req, res, next) => ((req.method === 'GET' || req.method === 'HEAD') && JOB_STATE.test(req.path) ? jobStateReads(req, res, next) : readLimit(req, res, next)));
     // Control first (bot.resource.control), then the index (bot.resource.read) for everything else under /resources.
     r.use('/resources/control', limits('bot.control', { minute: 120, hour: 1200 }), resourceControl.router({ domain, apiAuth, hub }));
     r.use('/resources', resourceIndex.router({ db: domain.db, apiAuth, hub, baseUrl: config.baseUrl }));
