@@ -16,6 +16,11 @@ viewer's browser draws it and sends their taps, drags and keys back.
 - Coordinates are shares of the play area: `x` 0 (left) to 1 (right), `y` 0 (top) to 1 (bottom).
 - Characters need no pictures: describe them as vector parts, shapes or emoji (see [Characters](#characters)), or
   upload sprite sheets later.
+- A game may be 120,000 characters, with up to 16 owner tools and 100 options. A **Mod** (People, on the robot's
+  panel) uses the tools but never the settings.
+- **On other platforms too:** once the stage is on the stream, the Stage page gives a link for OBS
+  (`https://openvibe.bot/stage/overlay/<robot>`): add it as a Browser source over your camera (1920 × 1080) and the
+  game draws live on a clear background, so a restream to Kick, Twitch or YouTube shows it as well.
 
 ## How to deliver a game (pick one)
 
@@ -208,7 +213,7 @@ Keep the buttons away from where the action is: viewers tap the rest of the vide
 
 ```js
 {
-  sprites: [{ id, player, style, x, y, size, flip, anim, pace, angle, label, say, tint, glow, alpha, z, dim }],  // ≤ 300
+  sprites: [{ id, player, style, x, y, size, flip, anim, pace, angle, label, say, tint, glow, glowMode, glowStrength, glowSize, bars, alpha, z, dim }],  // ≤ 300
   shapes:  [{ kind, id, x, y, … }],                                   // ≤ 200
   dots:    [{ id, x, y, r, color }],                                  // ≤ 600, small round lights
   hud:     { players: 3, status: 'Round 2' },                          // ≤ 24 numbers, words or booleans
@@ -236,7 +241,10 @@ moving them a little each tick looks smooth.
 | `label` | its name, drawn over it (names never overlap) |
 | `say` | words in a speech bubble over it (48 characters) |
 | `tint` | its colour when drawn (the owner's own colour for the style wins) |
-| `glow` | a soft light around it (`#rrggbb`) |
+| `glow` | a soft light around it (`#rrggbb`); leave it out for none |
+| `glowMode` | `'steady'` (a shield that is simply on) or `'pulse'` (the default: it breathes) |
+| `glowStrength`, `glowSize` | how bright (0.05 to 1; 0.55 is the default look) and how far it reaches (0.4 to 3 times the default) |
+| `bars` | up to four small bars stacked just over it, `[{ v, color }]`: `v` 0 to 1 (health, air, a meter), `color` `#rrggbb` |
 | `alpha`, `z`, `dim` | how see-through (0.05 to 1), drawing order (higher on top, then lower `y` first), faded (an away player) |
 
 **Shapes** are the world: obstacles, zones, stars, lines, words. Sizes are shares of the play area's height (`w` and

@@ -257,6 +257,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/stage-sprites.js', asset('stage-sprites.js', 'application/javascript'));   // its sheets from a video or GIF
     r.get('/panel/stage-replay.js', asset('stage-replay.js', 'application/javascript'));   // a recorded game, played back
     r.get('/panel/stage-tape.js', asset('stage-tape.js', 'application/javascript'));   // a stage on tape, over a recording
+    r.get('/panel/stage-overlay.js', asset('stage-overlay.js', 'application/javascript'));   // the stage for OBS, live
     // The stage on tape (server/stage/tape.js): a recording of the stream plays its game too. OpenVibe.Video's watch
     // page frames /stage/tape/<robot> over the video and hands it the video's time; the page reads the pieces it needs.
     // Only a robot whose stage is on its stream (embed_public) answers: what everyone watching it saw, nothing more.
@@ -267,6 +268,17 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const robot = await domain.robots.get(id).catch(() => null);
         return robot && robot.embed_public ? robot : null;
     };
+    // The stage for OBS (12-10): a public stage, live and transparent, for a Browser source over the camera. Anyone may
+    // watch a public stage already (the watch socket); a stage not on the stream is a plain 404, as on tape.
+    r.get('/stage/overlay/:robot', async (req, res, next) => {
+        try {
+            if (!await tapeRobot(req.params.robot)) return res.status(404).type('text/plain').send('This stage is not on a stream. Its owner turns on "Show on your stream" on OpenVibe Bot.');
+            res.setHeader('Content-Security-Policy', ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
+                "frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'"].join('; '));
+            res.setHeader('Cache-Control', 'public, max-age=300');
+            return res.type('html').send(require('../stage/page').renderObsOverlay({ robot: req.params.robot }));
+        } catch (e) { return next(e); }
+    });
     r.get('/stage/tape/:robot', async (req, res, next) => {
         try {
             if (!await tapeRobot(req.params.robot)) return res.status(404).type('text/plain').send('no such stage');
@@ -1581,7 +1593,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         res.setHeader('Content-Security-Policy', ["default-src 'self'", "script-src 'self' https://static.cloudflareinsights.com", "connect-src 'self' https://openvibe.chat https://cloudflareinsights.com",
             "media-src 'self' blob:", "frame-ancestors 'self'", "object-src 'none'", "base-uri 'self'"].join('; '));
         const liveOrigin = (config.embed && config.embed.origins && config.embed.origins[0]) || null;
-        res.type('html').send(require('../stage/page').renderStageEditor({ robot, liveUrl: liveOrigin, isPublic: !!robot.embed_public }));
+        res.type('html').send(require('../stage/page').renderStageEditor({ robot, liveUrl: liveOrigin, isPublic: !!robot.embed_public, baseUrl: config.baseUrl || '' }));
     }));
     if (stageGames) {
         const stageJson = (fn) => async (req, res, next) => {
