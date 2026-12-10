@@ -101,6 +101,30 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
             assert.strictEqual((await say(bob, 'leave')).message, 'You are not playing Tank.');
         });
 
+        const relay = async (word, name = 'Shrimp_Fan') => {
+            const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word, relay: { platform: 'kick', name } } });
+            assert.strictEqual(r.status, 200, r.text);
+            return r.json;
+        };
+        await check('a Kick viewer through the relay plays as a guest, the game\'s words only', async () => {
+            assert.deepStrictEqual(await relay('left'), { handled: true, ok: true });
+            await logHas(/join left:down left:up/);
+            assert.deepStrictEqual(await relay('jump'), { handled: false }, 'a word the game does not take');
+            const bad = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word: 'left', relay: { platform: 'k1ck!', name: '!!' } } });
+            assert.strictEqual(bad.status, 422);
+        });
+
+        await check('where the owner keeps the game for signed-in people, a relay viewer is told so', async () => {
+            const off = await t.call('PATCH', `/api/v1/robots/${robot.id}/stage/elements/${made.json.element.id}`, { user: alex, body: { props: { ...made.json.element.props, settings: { guests: false } } } });
+            assert.strictEqual(off.status, 200, off.text);
+            const end = Date.now() + 6000;
+            let r;
+            do { r = await relay('right', 'Other_Fan'); if (r.ok === false) break; await wait(150); } while (Date.now() < end);
+            assert.strictEqual(r.handled, true);
+            assert.strictEqual(r.ok, false);
+            assert.match(r.message, /^Sign in to play/);
+        });
+
         await check('a game that says input.chat: false takes no chat words', async () => {
             const put = await t.call('PATCH', `/api/v1/robots/${robot.id}/stage/elements/${made.json.element.id}`, { user: alex, body: { code: GAME(false) } });
             assert.ok(put.status === 200, put.text);
