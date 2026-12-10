@@ -209,7 +209,9 @@ shows it: `players[id].cooldowns: { shoot: 0.4 }` (seconds left) draws a sweep o
 **Playing from chat.** A stream's viewers play from its chat too: `!play` joins (`!join` as well, where the robot takes
 no turns), `!leave` leaves, one of the game's buttons presses it (`!shield` flips a toggle, `!shoot` taps a hold) and
 one of its keys takes one step (`!left`). A move from someone not playing yet joins them first. The game sees the same
-inputs as from the controls. A game that wants none of it says `input: { chat: false }`.
+inputs as from the controls. A game that wants none of it says `input: { chat: false }`. Kick, Twitch and YouTube viewers play too, through the
+stream's chat relay: each is a guest player named by their platform and name, so the game's **Guests may play**
+setting decides (on unless the owner turns it off).
 
 **A player's own meters.** `players[id].meters: [{ key: 'air', label: 'Air', v: 0.62, color: '#5fb8e0', alert: false }]`,
 up to four, each a share 0 to 1: bars in that player's corner (on a phone, thin bars along their You chip and labelled

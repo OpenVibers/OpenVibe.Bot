@@ -604,6 +604,26 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     // → { handled, ok, message }; handled false: the word is not the stage's (Live presses the robot's button instead).
     r.post('/robots/:id/stage/chat', commandControl, wrap(async (req, res) => {
         requireControlCap(req);
+        // A Kick, Twitch or YouTube viewer through OpenVibe.Live's chat relay (12-10, Maticus's write-up): no OpenVibe
+        // account, so a guest player named by platform and name. They reach the game's own words only (never a poll or a
+        // placed button), and only where the owner lets guests play the game. Only a service (Live) names one.
+        const relay = req.body && req.body.relay;
+        if (relay && typeof relay === 'object' && req.principal.kind === 'service' && !req.headers['x-ov-subject']) {
+            const platform = String(relay.platform || '').toLowerCase();
+            const name = String(relay.name || '').trim().slice(0, 40);
+            const slug = name.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+            if (!/^[a-z]{2,12}$/.test(platform) || !slug) fail(422, 'bot.invalid_input', 'a relay viewer: a platform and a name');
+            const word = String((req.body && req.body.word) || '').replace(/^!/, '').toLowerCase();
+            if (!/^[a-z0-9][a-z0-9_.-]{0,39}$/.test(word)) fail(422, 'bot.invalid_input', 'a chat word: letters, digits, - _ or .');
+            const robot = await domain.robots.get(req.params.id);
+            if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
+            if (!stageGames) return res.json({ handled: false });
+            const playerId = `rly_${platform}_${slug}`;
+            const timeouts = domain.moderation ? domain.moderation.list(robot.id) : {};
+            const viewer = { robotId: robot.id, playerId, name, guest: true, role: 'viewer', signedIn: false, relay: platform,
+                timedOut: !!(timeouts && timeouts[playerId]) };
+            return res.json(await stageGames.chatGame(viewer, word));
+        }
         const subject = actedFor(req);
         if (!/^usr_/.test(String(subject || ''))) fail(401, 'bot.sign_in', 'Sign in to use the stream\'s commands.');
         const word = String((req.body && req.body.word) || '').replace(/^!/, '').toLowerCase();

@@ -753,7 +753,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, play, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls };
+    return { attach, frameFor, input, owner, left, changed, running, check, play, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, chatGame: gameWord, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls };
 }
 
 /** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */
