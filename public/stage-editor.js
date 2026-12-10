@@ -48,7 +48,7 @@
     /** The recording, in the stage's own renderer (/stage/replay), above the code. */
     function showReplay(box, r) {
         box.hidden = false;
-        // On a phone the code is long and Try it sits under it: bring the recording into view.
+        // Bring the recording into view (the result line and Try sit right under it).
         box.scrollIntoView({ block: 'nearest', behavior: document.documentElement.getAttribute('data-ov-motion') === 'off' ? 'auto' : 'smooth' });
         let f = box.querySelector('iframe');
         const send = () => f.contentWindow.postMessage({ type: 'ov-stage-replay', play: r }, location.origin);
@@ -173,9 +173,11 @@
             chip('Your own game', 'Start from Star Catch, the kit\'s example (critters, stars, taps and keys), and make it anything.', async () => {
                 try {
                     const tpl = await call('GET', '/templates/star-catch');
-                    const made = await call('POST', '/elements', { kind: 'game', name: 'My game', props: { template: 'star-catch' }, code: tpl.code });
+                    // Off the stream until its first Save (UI note #468, 12-10: it went live the moment it was added,
+                    // while the editor said Save puts it on).
+                    const made = await call('POST', '/elements', { kind: 'game', name: 'My game', props: { template: 'star-catch' }, code: tpl.code, enabled: false });
                     await load(); reloadPreview();
-                    openSheet(state.elements.find((e) => e.id === made.element.id), 'code');
+                    openSheet({ ...state.elements.find((e) => e.id === made.element.id), firstSave: true }, 'code');
                 } catch (err) { flash(err.message); }
             });
         }
@@ -1147,7 +1149,10 @@
                 }
             } catch (ex) { hbody.append(el('p', 'se-error', { text: ex.message })); }
         });
-        panes.code.append(replay, code, codeNote, codeActions, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        // The recording, what happened and Try sit together above the code (UI note #467, 12-10: on a phone the result was
+        // under a tall editor, below the fold after a try).
+        if (e.firstSave && !codeNote.textContent) codeNote.textContent = 'Not on your stream yet: Try it, then Save to put it on.';
+        panes.code.append(replay, codeNote, codeActions, code, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
         // Share: the saved game on OpenVibe.Design's gallery, as you; pretend viewers play it first.
         if (panes.share) {
             const listingUrl = (id) => `${state.gallery.listing_base}${encodeURIComponent(id)}`;
@@ -1182,10 +1187,10 @@
         const go = el('button', 'se-btn is-primary', { type: 'button', text: 'Save' });
         go.addEventListener('click', async () => {
             go.disabled = true; err.hidden = true;
-            const body = { name: draft.name, props: p, visible: draft.visible, place: draft.place };
+            const body = { name: draft.name, props: p, visible: draft.visible, place: draft.place, ...(e.firstSave ? { enabled: true } : {}) };
             const changedCode = !!code.value.trim() && code.value !== base;
             if (changedCode) body.code = code.value;
-            try { await call('PATCH', `/elements/${e.id}`, body); closeSheet(); await load(); reloadPreview(); flash(changedCode ? 'Saved: the new code is running.' : 'Saved.'); } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
+            try { await call('PATCH', `/elements/${e.id}`, body); closeSheet(); await load(); reloadPreview(); flash(e.firstSave ? 'Saved: your game is on your stream.' : changedCode ? 'Saved: the new code is running.' : 'Saved.'); } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
         });
         actions.append(removeButton(e), go);
         card.append(head, bodyBox, err, actions);
