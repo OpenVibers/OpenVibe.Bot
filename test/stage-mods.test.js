@@ -42,9 +42,9 @@ const CODE = '<style>.n{font-size:40px}</style><div class="n" id="n">0</div><scr
             assert.strictEqual(made.status, 201, made.text);
             mod = made.json.element;
             assert.deepStrictEqual([mod.kind, mod.code, mod.revision], ['mod', CODE, 1]);
-            const big = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: alex, body: { kind: 'mod', code: 'x'.repeat(40001) } });
+            const big = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: alex, body: { kind: 'mod', code: 'x'.repeat(120001) } });
             assert.strictEqual(big.status, 422);
-            assert.match(big.text, /a custom element is at most 40000 characters/);
+            assert.match(big.text, /a custom element is at most 120000 characters/);
             const changed = await t.call('PATCH', `/api/v1/robots/${robot.id}/stage/elements/${mod.id}`, { user: alex, body: { code: CODE.replace('40px', '48px') } });
             assert.strictEqual(changed.json.element.revision, 2, 'new code, a new revision: viewers load it again');
             mod = changed.json.element;

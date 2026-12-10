@@ -1313,7 +1313,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
         if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner may add people');
         const role = String((req.body && req.body.role) || '');
-        if (!['operator', 'viewer'].includes(role)) throw new BotError(422, 'bot.invalid_input', 'role must be operator or viewer');
+        // Mod (12-10, Maticus): a Game Master, the game's tools without its settings.
+        if (!['operator', 'mod', 'viewer'].includes(role)) throw new BotError(422, 'bot.invalid_input', 'role must be operator, mod or viewer');
         const username = String((req.body && req.body.username) || '').trim().replace(/^@/, '');
         if (!username) throw new BotError(422, 'bot.invalid_input', 'a username is required');
         if (!identity) throw new BotError(503, 'bot.network_unavailable', 'Network is not reachable to resolve that name');
@@ -1598,7 +1599,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             return next();
         };
         require('../stage/api').stageRoutes(r, { domain, owner: stageOwner, manage, wrap: stageJson, me: (req) => requireUser(req).subject, stageGames, stageGallery,
-            prefix: '/panel/:id/stage/api', guard: [fromHere, express.json({ limit: '64kb' })] });
+            prefix: '/panel/:id/stage/api', guard: [fromHere, express.json({ limit: '512kb' })] });   // a game's code, up to 120,000 characters
     }
 
     // The embed's Drive (server/control-tickets.js): the popup page, first-party, signs in if it must and then mints a

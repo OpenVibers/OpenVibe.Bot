@@ -275,7 +275,8 @@ function cleanEffects(fx) {
  */
 function cleanTools(list) {
     const out = [];
-    for (const t of Array.isArray(list) ? list.slice(0, 8) : []) {
+    // 16 (12-10, Maticus: Shrimp Quest's Game Masters needed more than 8).
+    for (const t of Array.isArray(list) ? list.slice(0, 16) : []) {
         if (!t || typeof t !== 'object' || !NAME.test(String(t.name || '')) || ['settings', 'reset'].includes(t.name)) continue;
         let args = t.args && typeof t.args === 'object' && !Array.isArray(t.args) ? t.args : {};
         if (JSON.stringify(args).length > 300) args = {};
@@ -304,7 +305,7 @@ function cleanKindProps(kind, p) {
         // The game's own options (its meta.options says what they are): kept as set, checked against the schema when the
         // game runs (resolveOptions), so a game that adds or drops an option never makes an element unreadable.
         let options = p.options && typeof p.options === 'object' && !Array.isArray(p.options) ? p.options : {};
-        if (JSON.stringify(options).length > 8192) throw bad('a game\'s options are at most 8 KB');
+        if (JSON.stringify(options).length > 24576) throw bad('a game\'s options are at most 24 KB');
         options = JSON.parse(JSON.stringify(options));
         // Its sounds: one of its events (meta.events: eat, food …) → an uploaded sound and how loud.
         const sounds = {};
@@ -511,6 +512,15 @@ function cleanView(view) {
             x: round(Math.min(1.2, Math.max(-0.2, x))), y: round(Math.min(1.2, Math.max(-0.2, y))), size: round(num(s.size, 0.05, 10, 1)),
             flip: s.flip === true, angle: round(num(s.angle, -360, 360, 0)), label: typeof s.label === 'string' ? storable(s.label).slice(0, LIMITS.label) : '',
             ...(COLOR.test(String(s.glow || '')) ? { glow: String(s.glow) } : {}), ...(COLOR.test(String(s.tint || '')) ? { tint: String(s.tint) } : {}),
+            // The glow is the game's (12-10, Maticus: a shield that deflects spears): steady or pulsing, how strong, how
+            // wide. Without these a glow pulses as it always did.
+            ...(COLOR.test(String(s.glow || '')) && ['steady', 'pulse'].includes(s.glowMode) ? { glowMode: s.glowMode } : {}),
+            ...(COLOR.test(String(s.glow || '')) && s.glowStrength !== undefined && Number.isFinite(Number(s.glowStrength)) ? { glowStrength: round(num(s.glowStrength, 0.05, 1, 0.55)) } : {}),
+            ...(COLOR.test(String(s.glow || '')) && s.glowSize !== undefined && Number.isFinite(Number(s.glowSize)) ? { glowSize: round(num(s.glowSize, 0.4, 3, 1)) } : {}),
+            // Small bars over it (health, air, poop…): up to four, each a share 0..1 and a colour; the game shows or
+            // hides them by sending them or not.
+            ...(Array.isArray(s.bars) && s.bars.length ? { bars: s.bars.slice(0, 4).filter((b) => b && typeof b === 'object' && Number.isFinite(Number(b.v)))
+                .map((b) => ({ v: round(Math.min(1, Math.max(0, Number(b.v)))), ...(COLOR.test(String(b.color || '')) ? { color: String(b.color) } : {}) })) } : {}),
             ...(s.mine === true ? { mine: true } : {}), ...(typeof s.player === 'string' ? { player: s.player.slice(0, 64) } : {}),
             ...(s.ring === false ? { ring: false } : {}),   // no ring under its viewer's own (it is still theirs)
             // Words in a bubble over it, how see-through it is, and which sprites it is drawn over (higher z on top).
@@ -617,7 +627,8 @@ function cleanOptionField(o, inList) {
 function cleanOptionSchema(list) {
     const seen = new Set();
     const out = [];
-    for (const o of Array.isArray(list) ? list.slice(0, 40) : []) {
+    // 100 settings (12-10, Maticus: the editor showed only the first 40).
+    for (const o of Array.isArray(list) ? list.slice(0, 100) : []) {
         const f = cleanOptionField(o, false);
         if (!f || seen.has(f.key)) continue;
         seen.add(f.key);
