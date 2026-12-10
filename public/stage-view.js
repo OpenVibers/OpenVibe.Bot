@@ -1230,6 +1230,41 @@
         });
         return f;
     }
+    // A player's own meters (players[id].meters: air, poop, level…): a bar each. The card and chip keep theirs between
+    // frames, so the bars glide instead of jumping ten times a second.
+    function syncMeters(host, meters, opts = {}) {
+        const list = Array.isArray(meters) ? meters : [];
+        let box = [...host.children].find((c) => c.classList.contains('stage-pms'));
+        if (!list.length) { if (box) box.remove(); return; }
+        if (!box) {
+            box = el('span', 'stage-pms', opts.quiet ? { 'aria-hidden': 'true' } : {});
+            if (opts.before) host.insertBefore(box, opts.before); else host.append(box);
+        }
+        const keep = new Set(list.map((m) => m.key));
+        for (const c of [...box.children]) if (!keep.has(c.dataset.key)) c.remove();
+        list.forEach((m, i) => {
+            let row = [...box.children].find((c) => c.dataset.key === m.key);
+            if (!row) {
+                row = el('span', 'stage-pm', opts.quiet ? {} : { role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100' });
+                row.dataset.key = m.key;
+                if (!opts.bare) row.append(el('span', 'stage-pm-label'));
+                const track = el('span', 'stage-pm-track');
+                track.append(el('span', 'stage-pm-fill'));
+                row.append(track);
+                if (opts.percent) row.append(el('span', 'stage-pm-pct'));
+            }
+            if (box.children[i] !== row) box.insertBefore(row, box.children[i] || null);
+            const pct = Math.round(m.v * 100);
+            const label = row.querySelector('.stage-pm-label');
+            if (label && label.textContent !== m.label) label.textContent = m.label;
+            const p = row.querySelector('.stage-pm-pct');
+            if (p) p.textContent = `${pct}%`;
+            if (!opts.quiet) { row.setAttribute('aria-label', m.label); row.setAttribute('aria-valuenow', String(pct)); row.title = `${m.label} ${pct}%`; }
+            row.style.setProperty('--v', String(m.v));
+            if (m.color) row.style.setProperty('--mc', m.color); else row.style.removeProperty('--mc');
+            row.classList.toggle('is-alert', !!m.alert);
+        });
+    }
     // ── This viewer's own line: their numbers, and the moves the game offers them (Shrimp Quest's upgrades) ──────────
     function renderYou() {
         if (!chrome) return;
@@ -1239,28 +1274,38 @@
         if (game && playing && isNarrow()) {
             // A phone: one small chip, your first number on it; the rest in its sheet.
             if (card) card.remove();
-            if (!me) { me = el('button', 'stage-chip stage-me', { type: 'button', 'data-bot-hit': '', 'aria-haspopup': 'dialog' }); me.addEventListener('click', openYou); chrome.append(me); }
+            if (!me) {
+                me = el('button', 'stage-chip stage-me', { type: 'button', 'data-bot-hit': '', 'aria-haspopup': 'dialog' });
+                me.append(el('span', 'stage-me-text'));
+                me.addEventListener('click', openYou);
+                chrome.append(me);
+            }
             const labels = game.you_labels || {};
             const k = Object.keys(labels).find((x) => you && you.hud && you.hud[x] !== undefined);
-            me.textContent = k ? `You · ${labels[k]} ${you.hud[k]}` : 'You';
+            me.querySelector('.stage-me-text').textContent = k ? `You · ${labels[k]} ${you.hud[k]}` : 'You';
+            // The meters along the chip's foot, thin and unlabelled (the sheet names them).
+            syncMeters(me, you && you.meters, { quiet: true, bare: true });
+            me.classList.toggle('has-meters', !!(you && you.meters && you.meters.length));
             if (controls().you) placeAt(me, controls().you);
             if (sheet && sheet.dataset.you) openYou();
             return;
         }
         if (me) me.remove();
-        if (!game || !playing || !you || (!Object.keys(you.hud || {}).length && !(you.actions || []).length)) { if (card) card.remove(); return; }
+        if (!game || !playing || !you || (!Object.keys(you.hud || {}).length && !(you.actions || []).length && !(you.meters || []).length)) { if (card) card.remove(); return; }
         if (!card) { card = el('div', 'stage-you', { 'data-bot-hit': '' }); chrome.append(card); }
-        card.textContent = '';
+        // Kept between frames (the meters glide); each part made once and updated.
         const labels = game.you_labels || {};
         const keys = Object.keys(labels).length ? Object.keys(labels) : Object.keys(you.hud || {}).slice(0, 4);
-        const stats = el('span', 'stage-you-stats');
+        let stats = card.querySelector('.stage-you-stats');
+        if (!stats) { stats = el('span', 'stage-you-stats'); card.prepend(stats); }
         stats.textContent = keys.filter((k) => you.hud && you.hud[k] !== undefined).map((k) => `${labels[k] || k} ${you.hud[k]}`).join(' · ');
-        card.append(stats);
+        stats.hidden = !stats.textContent;
+        let moves = card.querySelector('.stage-you-moves');
+        syncMeters(card, you.meters, { before: moves });
         if ((you.actions || []).length) {
-            const b = el('button', 'stage-chip is-primary', { type: 'button', text: game.actions_label || 'Your moves' });
-            b.addEventListener('click', openMoves);
-            card.append(b);
-        }
+            if (!moves) { moves = el('button', 'stage-chip is-primary stage-you-moves', { type: 'button' }); moves.addEventListener('click', openMoves); card.append(moves); }
+            moves.textContent = game.actions_label || 'Your moves';
+        } else if (moves) moves.remove();
         if (controls().you) placeAt(card, controls().you);
         if (sheet && sheet.dataset.moves) openMoves();
     }
@@ -1288,6 +1333,7 @@
             }
             sheet.append(tiles);
         }
+        if (you && you.meters && you.meters.length) syncMeters(sheet, you.meters, { percent: true });
         const acts = (you && you.actions) || [];
         if (acts.length) {
             sheet.append(el('p', 'stage-sheet-sub', { text: game.actions_label || 'Your moves' }));

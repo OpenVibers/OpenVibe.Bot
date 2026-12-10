@@ -1820,3 +1820,25 @@ html[data-bot-view="panel-tabbed"] .pbp { display: none !important; }
 @keyframes pbp-in { from { opacity: 0; transform: translateY(calc(-8px * var(--ov-move, 1))) scale(0.985); } to { opacity: 1; transform: none; } }
 .pbp-row { animation: pbp-in .32s cubic-bezier(.2, .8, .2, 1); transition: background-color .9s ease; }
 html[data-ov-motion="off"] .pbp-row { animation: none; }
+
+/* A player's own meters (players[id].meters, 12-10: Maticus's air and poop). A bar each on the card; thin bars along the
+   phone chip's foot; labelled rows in its sheet. They glide between frames; a game's alert pulses one. */
+.stage-pms { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.stage-pm { --v: 0; --mc: #5fd38a; display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.stage-pm-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; opacity: 0.85; }
+.stage-pm-track { position: relative; flex: none; width: 64px; height: 6px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.16); }
+.stage-pm-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--mc); transform-origin: left center; transform: scaleX(var(--v)); transition: transform 0.12s linear; }
+.stage-pm-pct { font-variant-numeric: tabular-nums; opacity: 0.8; }
+.stage-pm.is-alert .stage-pm-label { font-weight: 700; opacity: 1; }
+.stage-pm.is-alert .stage-pm-fill { animation: stage-pm-alert 0.9s ease-in-out infinite; }
+@keyframes stage-pm-alert { 50% { opacity: 0.35; } }
+html[data-ov-motion="off"] .stage-pm-fill { transition: none; animation: none; }
+.stage-me.has-meters { padding-bottom: 12px; }
+.stage-me .stage-pms { position: absolute; left: 12px; right: 12px; bottom: 5px; flex-wrap: nowrap; gap: 3px; }
+.stage-me .stage-pm { flex: 1 1 0; }
+.stage-me .stage-pm-track { flex: 1 1 auto; width: auto; height: 3px; }
+.stage-sheet .stage-pms { flex-direction: column; align-items: stretch; gap: 10px; margin: 0 0 12px; }
+.stage-sheet .stage-pm { display: grid; grid-template-columns: minmax(0, 8em) minmax(0, 1fr) 3.2em; gap: 10px; font-size: 13px; }
+.stage-sheet .stage-pm-label { max-width: none; }
+.stage-sheet .stage-pm-track { width: auto; height: 8px; }
+.stage-sheet .stage-pm-pct { text-align: right; }
