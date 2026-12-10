@@ -206,6 +206,11 @@ and lights while on: say which are on in the player's own line, `players[id].on:
 follows their last press. A button that is not a toggle is held: `down` true, then false. A button resting after use
 shows it: `players[id].cooldowns: { shoot: 0.4 }` (seconds left) draws a sweep on it that empties as it comes back.
 
+**A player's own meters.** `players[id].meters: [{ key: 'air', label: 'Air', v: 0.62, color: '#5fb8e0', alert: false }]`,
+up to four, each a share 0 to 1: bars in that player's corner (on a phone, thin bars along their You chip and labelled
+rows in its sheet). Only they see them. Set `alert: true` when one needs their attention (air running out) and it pulses.
+Send a meter to show it, leave it out to hide it.
+
 **Where the buttons sit.** Over the video, a game shows a bar (Play, Leave, the owner's tools) and each player's own
 card (their numbers and the `actions` button). `controls` says where:
 - `bar`: `'top'` (the default), `'bottom'`, or `{ x, y }`, the bar's centre as a share of the video.

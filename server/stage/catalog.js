@@ -589,7 +589,11 @@ function cleanView(view) {
             const n = Number(v);
             if (BUTTON_KEY.test(k) && Number.isFinite(n) && n >= 0.05) cool[k] = Math.min(60, Math.round(n * 100) / 100);
         }
-        players[id] = { hud: hudOf(pl.hud), actions, ...(on ? { on } : {}), ...(Object.keys(cool).length ? { cooldowns: cool } : {}) };
+        // The player's own meters (12-10, Maticus's air and poop): up to four bars in their corner, each a share 0..1,
+        // a label and a colour; alert (the game decides: air running out) makes it pulse.
+        const meters = meterList(pl.meters);
+        players[id] = { hud: hudOf(pl.hud), actions, ...(on ? { on } : {}), ...(Object.keys(cool).length ? { cooldowns: cool } : {}),
+            ...(meters.length ? { meters } : {}) };
     }
     // Rankings (a leaderboard element reads one by name): up to 4 boards, 20 rows each.
     const boards = {};
@@ -601,6 +605,21 @@ function cleanView(view) {
         }));
     }
     return { sprites, dots, shapes, hud, events, players, boards };
+}
+
+function meterList(list) {
+    const out = [];
+    const seen = new Set();
+    for (const m of Array.isArray(list) ? list.slice(0, 8) : []) {
+        if (out.length >= 4 || !m || typeof m !== 'object') continue;
+        const key = String(m.key || '');
+        const v = Number(m.v);
+        if (!/^[A-Za-z0-9_]{1,32}$/.test(key) || seen.has(key) || !Number.isFinite(v)) continue;
+        seen.add(key);
+        out.push({ key, label: storable(String(m.label == null ? key : m.label)).slice(0, 24) || key, v: round(Math.min(1, Math.max(0, v))),
+            ...(COLOR.test(String(m.color || '')) ? { color: String(m.color) } : {}), ...(m.alert === true ? { alert: true } : {}) });
+    }
+    return out;
 }
 
 function hudOf(h) {
