@@ -308,7 +308,7 @@ function cleanInput(i) {
     const o = i && typeof i === 'object' ? i : {};
     const keys = o.keys === true ? KEYS.slice() : (Array.isArray(o.keys) ? KEYS.filter((k) => o.keys.includes(k)) : []);
     const buttons = cleanButtons(o.buttons);
-    return { tap: o.tap !== false, aim: o.aim === true, keys, ...(buttons.length ? { buttons } : {}), ...(typeof o.a === 'string' ? { a: storable(o.a).slice(0, 12) } : {}), ...(typeof o.b === 'string' ? { b: storable(o.b).slice(0, 12) } : {}) };
+    return { tap: o.tap !== false, aim: o.aim === true, keys, ...(buttons.length ? { buttons } : {}), ...(o.chat === false ? { chat: false } : {}), ...(typeof o.a === 'string' ? { a: storable(o.a).slice(0, 12) } : {}), ...(typeof o.b === 'string' ? { b: storable(o.b).slice(0, 12) } : {}) };
 }
 
 function cleanKindProps(kind, p) {

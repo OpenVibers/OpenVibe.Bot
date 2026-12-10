@@ -491,7 +491,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return { handled: true, ok: r.ok, message: r.ok ? `You voted ${choices[i]}.` : r.error };
         }
         const button = list.find((e) => e.kind === 'button' && e.props.chat && e.props.chat === w);
-        if (!button) return { handled: false };
+        if (!button) return gameWord(viewer, w);
         const p = button.props;
         const answer = await new Promise((resolve) => {
             const timer = setTimeout(() => resolve({ ok: true }), 1500);
@@ -502,6 +502,65 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (!r.ok || !r.pending) { clearTimeout(timer); resolve(r); }
         });
         return { handled: true, ok: answer.ok !== false, message: answer.ok === false ? (answer.error || 'That did not work.') : `${p.label}: done.` };
+    }
+
+    // A game played from chat (12-10, Maticus's write-up: "chat commands as inputs", so a stream's viewers play without
+    // opening the panel). !play (or !join where the robot takes no turns) joins, !leave leaves, one of the game's buttons
+    // presses it (!shield flips a toggle, !shoot taps a hold) and one of its keys takes one step (!left). A move from
+    // someone not playing yet joins them first. Quiet when the move was played (chat is not flooded); its words when not.
+    // A game that wants none of it says meta.input.chat: false.
+    const CHAT_STEP_MS = 300;
+    const chatOn = new Map();
+    async function gameWord(viewer, w) {
+        const g = games.get(viewer.robotId);
+        if (!g || !g.timer) return { handled: false };
+        const how = (g.meta && g.meta.input) || {};
+        if (how.chat === false) return { handled: false };
+        const button = (how.buttons || []).find((b) => b.key === w);
+        const key = (how.keys || []).includes(w) ? w : null;
+        const joinWord = w === 'play' || w === 'join';
+        if (!button && !key && !joinWord && w !== 'leave') return { handled: false };
+        const ask = (msg) => new Promise((resolve) => {
+            const timer = setTimeout(() => resolve({ ok: true }), 1500);
+            const r = input(viewer, msg, (x) => { clearTimeout(timer); resolve(x || { ok: true }); });
+            if (!r.ok || !r.pending) { clearTimeout(timer); resolve(r); }
+        });
+        const release = (msg) => { const t = setTimeout(() => input(viewer, msg, () => {}), CHAT_STEP_MS); if (t.unref) t.unref(); };
+        const name = (g.meta && g.meta.name) || 'the game';
+        const playing = g.players.has(viewer.playerId) || hasCharacter(g, viewer.playerId);
+        if (w === 'leave') {
+            if (!playing) return { handled: true, ok: true, message: `You are not playing ${name}.` };
+            const r = await ask({ input: { type: 'leave' } });
+            return { handled: true, ok: r.ok !== false, message: r.ok === false ? r.error : `You left ${name}.` };
+        }
+        if (joinWord && playing) return { handled: true, ok: true, message: `You are playing ${name}. ${chatHint(how)}`.trim() };
+        if (!playing) {
+            const j = await ask({ input: { type: 'join' } });
+            if (j.ok === false) return { handled: true, ok: false, message: j.error || `You could not join ${name}.` };
+            if (joinWord) return { handled: true, ok: true, message: `You joined ${name}. ${chatHint(how)}`.trim() };
+        }
+        let r;
+        if (button && button.toggle) {
+            // Its state: the game's own word for it when it says (players[id].on), else what chat last asked.
+            const mine = (g.players0 || {})[viewer.playerId];
+            const k = `${viewer.robotId}:${viewer.playerId}:${button.key}`;
+            const wasOn = mine && Array.isArray(mine.on) ? mine.on.includes(button.key) : chatOn.get(k) === true;
+            r = await ask({ input: { type: 'button', key: button.key, down: true, on: !wasOn } });
+            if (r.ok !== false) { chatOn.set(k, !wasOn); if (chatOn.size > 5000) chatOn.delete(chatOn.keys().next().value); }
+        } else if (button) {
+            r = await ask({ input: { type: 'button', key: button.key, down: true } });
+            release({ input: { type: 'button', key: button.key, down: false } });
+        } else {
+            r = await ask({ input: { type: 'key', key, down: true } });
+            release({ input: { type: 'key', key, down: false } });
+        }
+        if (r.ok === false && r.error !== 'slow') return { handled: true, ok: false, message: r.error };
+        return { handled: true, ok: true };
+    }
+    /** The words a game takes from chat, for the line that welcomes a player. */
+    function chatHint(how) {
+        const words = [...(how.keys || []), ...((how.buttons || []).map((b) => b.key))].slice(0, 8);
+        return words.length ? `Play with ${words.map((x) => `!${x}`).join(', ')}.` : '';
     }
 
     async function close() {

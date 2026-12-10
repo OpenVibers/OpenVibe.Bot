@@ -206,6 +206,11 @@ and lights while on: say which are on in the player's own line, `players[id].on:
 follows their last press. A button that is not a toggle is held: `down` true, then false. A button resting after use
 shows it: `players[id].cooldowns: { shoot: 0.4 }` (seconds left) draws a sweep on it that empties as it comes back.
 
+**Playing from chat.** A stream's viewers play from its chat too: `!play` joins (`!join` as well, where the robot takes
+no turns), `!leave` leaves, one of the game's buttons presses it (`!shield` flips a toggle, `!shoot` taps a hold) and
+one of its keys takes one step (`!left`). A move from someone not playing yet joins them first. The game sees the same
+inputs as from the controls. A game that wants none of it says `input: { chat: false }`.
+
 **A player's own meters.** `players[id].meters: [{ key: 'air', label: 'Air', v: 0.62, color: '#5fb8e0', alert: false }]`,
 up to four, each a share 0 to 1: bars in that player's corner (on a phone, thin bars along their You chip and labelled
 rows in its sheet). Only they see them. Set `alert: true` when one needs their attention (air running out) and it pulses.
