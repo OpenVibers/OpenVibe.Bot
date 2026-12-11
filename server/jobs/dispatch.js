@@ -26,6 +26,22 @@ const metering = require('./metering');
 const { fail, json } = require('../util');
 
 const JOB = 'platform.job@1';
+
+/**
+ * A value with every NUL character replaced (U+FFFD), at any depth. PostgreSQL text and jsonb cannot hold U+0000:
+ * one in a job's result made job_exit fail with 22P05, the job was never settled, and its Codes task showed
+ * "Starting…" until the job's 45-minute limit (12-11, job_01M9HWZKXR122SW13CKD16N0ST: a DeepSeek run's output).
+ */
+function noNul(value) {
+    if (typeof value === 'string') return value.includes('\u0000') ? value.replace(/\u0000/g, '\ufffd') : value;
+    if (Array.isArray(value)) return value.map(noNul);
+    if (value && typeof value === 'object') {
+        const out = {};
+        for (const [k, v] of Object.entries(value)) out[noNul(k)] = noNul(v);
+        return out;
+    }
+    return value;
+}
 const FRAME = 'platform.job-frame@1';
 const READING = 'platform.usage-sample@1';
 const STDOUT_RING_BYTES = 1024 * 1024;   // the last 1 MiB of each job's stdout
@@ -284,8 +300,8 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
                 await store.advanceUsage(t, row.id, Math.ceil(wallMs / 1000), now());
             }
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
-            const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? msg.detail.trim().slice(0, 500) : null;
-            await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: msg.result, wallMs, startedMs, detail, at: now() });
+            const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
+            await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
             return true;
         });
         if (!known) return unknown(link, msg.id);
@@ -308,4 +324,4 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
     return { onAck, onConnect, onFrame, stdout };
 }
 
-module.exports = { dispatch, cancel, stdin, sandboxOf, createJobFrames, advertisedClasses, linkCarriesGuarantee, versionOf, MIN_SKILL_LINK, SKILL_RUNNER_ARTIFACT, UPDATE_LINK };
+module.exports = { noNul, dispatch, cancel, stdin, sandboxOf, createJobFrames, advertisedClasses, linkCarriesGuarantee, versionOf, MIN_SKILL_LINK, SKILL_RUNNER_ARTIFACT, UPDATE_LINK };

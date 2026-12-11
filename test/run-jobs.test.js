@@ -143,6 +143,16 @@ const PROJECT = `prj_${ids.ulid()}`;
         assert.ok(validate('platform.job-frame@1', ack).valid);
     });
 
+    await check('a result with a NUL character still settles the job (it was refused 22P05 and the job hung)', async () => {
+        const n = await node();
+        const S = 1790935250000;
+        const job = await n.running(S);
+        await n.exit(job.id, { reason: 'exited', code: 0, result: { text: 'out\u0000put', lines: ['a\u0000'], 'k\u0000': 1 }, usage: { started_ms: S, wall_ms: 1000 } });
+        const j = await row(job.id);
+        assert.strictEqual(j.state, 'succeeded');
+        assert.deepStrictEqual(j.result, { text: 'out\ufffdput', lines: ['a\ufffd'], 'k\ufffd': 1 });
+    });
+
     await check('a lost job_usage is backfilled from job_exit.usage', async () => {
         const n = await node();
         const S = 1790935300000;
