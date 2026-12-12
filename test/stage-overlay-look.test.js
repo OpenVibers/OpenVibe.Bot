@@ -44,8 +44,8 @@ assert.strictEqual(ctx.read(), 'faint', 'storage refused on a phone: the owner\'
 // Off hands presses back to the video; the chip cycles and keeps the choice; the bar and a phone's sheet carry it.
 assert.match(src, /const want = !\(overlayMode && look === 'off'\) && !!\(frame && frame\.game/);
 assert.match(src, /look = OVERLAY_LOOKS\[\(i \+ 1\) % OVERLAY_LOOKS\.length\]\[0\];\n\s+try \{ win\.localStorage\.setItem\(lookKey\(\), look\); \}/);
-assert.match(src, /if \(overlayMode && !\(playing && narrowNow\)\) bar\.append\(lookChip\(\)\);/);
-assert.match(src, /if \(overlayMode\) foot\.append\(lookChip\(\)\);/);
+assert.match(src, /if \(overlayMode && !backdropOn && !\(playing && narrowNow\)\) bar\.append\(lookChip\(\)\);/);
+assert.match(src, /if \(overlayMode && !backdropOn\) foot\.append\(lookChip\(\)\);/);
 assert.match(src, /if \(overlayMode\) \{ readLook\(\); layer\.dataset\.look = look; \}/);
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
 assert.match(css, /\.stage-layer\.is-overlay\[data-look="faint"\] \.stage-canvas, \.stage-layer\.is-overlay\[data-look="faint"\] \.stage-elements \{ opacity: \.4; \}/);

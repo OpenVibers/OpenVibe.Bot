@@ -279,6 +279,17 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             return res.type('html').send(require('../stage/page').renderObsOverlay({ robot: req.params.robot }));
         } catch (e) { return next(e); }
     });
+    // A public stage's game as its own page, stream or not (12-12, Maticus: "confirm the Games page can run Shrimp Quest on
+    // its own without a stream … add the tank background and it's playable"): the stage, drawn on the game's backdrop at
+    // the stream's shape, playable by anyone the game lets play. ?fill=1 for the whole window.
+    r.get('/stage/play/:robot', async (req, res, next) => {
+        try {
+            const robot = await tapeRobot(req.params.robot);
+            if (!robot) return res.status(404).type('text/plain').send('This stage is not public. Its owner turns on "Show on your stream" on OpenVibe Bot.');
+            const fit = req.query && req.query.fill === '1' ? 'fill=1' : 'aspect=16:9';
+            return res.redirect(302, `/panel/${encodeURIComponent(robot.id)}/embed?mode=overlay&video=0&backdrop=1&${fit}`);
+        } catch (e) { return next(e); }
+    });
     r.get('/stage/tape/:robot', async (req, res, next) => {
         try {
             if (!await tapeRobot(req.params.robot)) return res.status(404).type('text/plain').send('no such stage');
