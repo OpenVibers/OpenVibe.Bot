@@ -75,7 +75,7 @@ assert.match(src, /if \(next !== pageAspect \|\| moved\) \{ pageAspect = next; p
 // OBS and other pages: ?fill=1 is the whole source, ?aspect=W:H a fitted shape (12-12).
 assert.match(src, /const fillAll = askedQ\.get\('fill'\) === '1';/);
 assert.match(src, /const aspect = askedAspect \|\| pageAspect \|\|/);
-assert.match(src, /if \(fillAll\) box = \{ x: 0, y: 0, w: r\.width, h: r\.height \};/);
+assert.match(src, /if \(fillAll \|\| gameFills\) box = \{ x: 0, y: 0, w: r\.width, h: r\.height \};/);
 {
     const m = /const askedAspect = \(\(\) => \{([\s\S]*?)\n    \}\)\(\);/.exec(src);
     const parse = (v) => new Function('askedQ', `${m[1]}`)({ get: () => v });

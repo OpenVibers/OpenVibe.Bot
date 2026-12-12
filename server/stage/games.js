@@ -308,6 +308,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
             picker: (g.meta && g.meta.picker) || 'sprite',
             backdrop: backdropOf(g),
+            ...(g.meta && g.meta.area ? { area: g.meta.area } : {}), ...(g.meta && g.meta.bleed ? { bleed: g.meta.bleed } : {}),
             controls: cleanControls((g.element.props && g.element.props.controls) || (g.meta && g.meta.controls) || {}),
             // The game's own: its characters' drawn art, what its events look like, how viewers play, and (for the
             // owner and Mods) its tools.
@@ -599,7 +600,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         return {
             game: {
                 element: g.element.id, name: m.name || g.element.name, styles: stylesOf(g), join: m.join || 'Join', tap: '', tick_hz: m.tick_hz || 10,
-                picker: m.picker || 'sprite', backdrop: backdropOf(g), art: m.art || {}, effects: m.effects || {}, input: cleanInput({}), settings: g.settings,
+                picker: m.picker || 'sprite', backdrop: backdropOf(g), ...(m.area ? { area: m.area } : {}), ...(m.bleed ? { bleed: m.bleed } : {}), art: m.art || {}, effects: m.effects || {}, input: cleanInput({}), settings: g.settings,
                 can_play: false, playing: false, actions_label: m.actions || 'Your moves', you_labels: m.you || {},
             },
             styles: (g.element.props && g.element.props.styles) || {},
@@ -804,6 +805,10 @@ function metaOf(meta, fallbackName) {
         ...(typeof m.description === 'string' ? { description: m.description.slice(0, 280) } : {}),
         // What it is drawn on with no stream under it (the play page): one of catalog's BACKDROPS.
         ...(require('./catalog').BACKDROPS.includes(m.backdrop) ? { backdrop: m.backdrop } : {}),
+        // Its play area (12-12, Maticus's cockpit): 'picture' (the default, the picture as drawn) or 'fill' (the whole
+        // player, bars and all); bleed 0 to 0.1 lets art run that share past the area's edges (a cockpit's frame).
+        ...(m.area === 'fill' ? { area: 'fill' } : {}),
+        ...(Number(m.bleed) > 0 ? { bleed: Math.round(Math.min(0.1, Number(m.bleed)) * 1000) / 1000 } : {}),
         art: cleanArt(m.art),
         tools: Array.isArray(m.tools) ? cleanTools(m.tools) : (m.events && typeof m.events === 'object' && m.events.food ? cleanTools(LEGACY_TOOLS) : []),
         effects: cleanEffects(m.effects),
