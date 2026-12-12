@@ -1874,3 +1874,10 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
    the bar in the middle of the picture, as loud as Play). Play stays the bar's one strong chip. */
 .stage-layer.is-overlay.is-narrow .stage-chip.stage-look { min-height: 30px; padding: 0 10px; font-size: .75rem; font-weight: 600; background: rgba(10, 12, 16, .55); border-color: rgba(255, 255, 255, .18); }
 @media (pointer: coarse) { .stage-layer.is-overlay.is-narrow .stage-chip.stage-look { position: relative; } .stage-layer.is-overlay.is-narrow .stage-chip.stage-look::after { content: ""; position: absolute; inset: -7px -2px; } }
+
+/* The Look tab's counter and each look's Rename and Delete (12-12). */
+.se-look-count { margin: 4px 0 10px; font-weight: 700; font-size: 13px; color: var(--se-muted, #9aa4b5); }
+.se-look-count.is-full { color: var(--warning, #f5a524); }
+.se-look-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.se-look-tools .se-input { flex: 1 1 120px; min-width: 0; }
+.se-look-del[data-sure] { color: var(--danger, #ef4444); border-color: currentColor; }
