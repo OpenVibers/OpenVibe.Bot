@@ -1463,7 +1463,14 @@
                 paintDeck();
                 return;
             }
-            if (d.type === 'ov-bot-activity') wake();   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
+            if (d.type === 'ov-bot-activity') wake();
+            // How much of the picture's foot the page's own controls cover (12-12, Maticus: the cockpit's "Climb into the
+            // cockpit" Join sat under Live's scrub bar and could not be pressed): sheets, chips and the pad stay above it.
+            if (d.type === 'ov-bot-safe') {
+                const px = Math.max(0, Math.min(240, Math.round(Number(d.bottom) || 0)));
+                if (layer) layer.style.setProperty('--stage-safe-b', `${px}px`);
+                return;
+            }   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
             if (d.type !== 'ov-bot-video') return;
             const w = Number(d.width); const h = Number(d.height);
             const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;

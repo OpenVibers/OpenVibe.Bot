@@ -59,4 +59,10 @@ assert.strictEqual(JSON.stringify(cleanControls({ phone: '<b>' })), JSON.stringi
 const editor = fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-editor.js'), 'utf8');
 assert.match(editor, /el\('span', 'se-label', \{ text: 'On a phone' \}\),\n\s+chips\(\[\['full', 'Full'\], \['faint', 'Faint'\], \['off', 'Hidden'\]\], phone, pickPhone, 'How the game shows on a phone'\)/);
 assert.match(editor, /if \(k !== 'own'\) \{ p\.controls = withPhone\(\{ bar: k \}\); return; \}/, 'changing where the buttons sit keeps the phone choice');
+// Above the page's own controls (12-12, Maticus: the cockpit's Join sat under Live's scrub bar): the page's safe area
+// (ov-bot-safe) keeps the sheets, the bottom bar, your card, the phone's chip and the pad above it.
+assert.match(src, /if \(d\.type === 'ov-bot-safe'\) \{\n\s+const px = Math\.max\(0, Math\.min\(240, Math\.round\(Number\(d\.bottom\) \|\| 0\)\)\);\n\s+if \(layer\) layer\.style\.setProperty\('--stage-safe-b', `\$\{px\}px`\);/);
+const pcss = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
+assert.match(pcss, /\.stage-layer\.is-overlay \.stage-sheet \{ bottom: calc\(var\(--stage-safe-b, 0px\) \+ 10px\); max-height: calc\(100% - var\(--stage-safe-b, 0px\) - 20px\); \}/);
+assert.match(pcss, /\.stage-layer\.is-overlay \.stage-me, \.stage-layer\.is-overlay \.stage-pad \{ bottom: max\(calc\(14% \+ 6px\), calc\(var\(--stage-safe-b, 0px\) \+ 6px\)\); \}/);
 console.log('stage overlay look: all checks passed');

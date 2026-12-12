@@ -1860,3 +1860,12 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-chrome { transition: n
 .stage-layer.is-overlay[data-look="faint"] .stage-canvas, .stage-layer.is-overlay[data-look="faint"] .stage-elements { opacity: .4; }
 .stage-layer.is-overlay[data-look="off"] .stage-canvas, .stage-layer.is-overlay[data-look="off"] .stage-elements { opacity: 0; visibility: hidden; }
 html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-motion="off"] .stage-layer.is-overlay .stage-elements { transition: none; }
+
+/* Above the page's own controls (12-12, Maticus: on a computer the cockpit's join card sat under Live's scrub bar, its Join
+   out of reach): the page says how much of the picture's foot its controls cover (ov-bot-safe, --stage-safe-b); a sheet,
+   the bottom bar, your card, the phone's chip and the pad keep above it. */
+.stage-layer.is-overlay .stage-sheet { bottom: calc(var(--stage-safe-b, 0px) + 10px); max-height: calc(100% - var(--stage-safe-b, 0px) - 20px); }
+.stage-layer.is-overlay .stage-you { bottom: max(16%, calc(var(--stage-safe-b, 0px) + 8px)); }
+.stage-layer.is-overlay .stage-me, .stage-layer.is-overlay .stage-pad { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
+.stage-layer.is-overlay.bar-bottom .stage-bar { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
+.stage-layer.is-overlay.bar-bottom .stage-you, .stage-layer.is-overlay.bar-bottom .stage-me { bottom: max(calc(14% + 58px), calc(var(--stage-safe-b, 0px) + 58px)); }
