@@ -55,6 +55,16 @@
     let robotState = null;
     let you = null;              // this viewer's own line of the view: { hud, actions }
     let pageAspect = null;       // the stream's own shape, from the page around the overlay (Live's player)
+    let pageRect = null;         // where the page draws the picture in this frame ({ x, y, w, h }), when it says (12-12)
+    // An OBS browser source or any page can ask for the play area (12-12, Maticus's cockpit for OBS): ?fill=1 is the whole
+    // source; ?aspect=16:9 (or 9:16, 4:3, 1.6) is that shape, fitted. Without either, the stream's own shape as before.
+    const askedQ = (() => { try { return new URLSearchParams(win.location.search || ''); } catch { return new URLSearchParams(''); } })();
+    const fillAll = askedQ.get('fill') === '1';
+    const askedAspect = (() => {
+        const m = /^(\d+(?:\.\d+)?)(?:[:x/](\d+(?:\.\d+)?))?$/.exec(String(askedQ.get('aspect') || '').trim());
+        const v = m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : NaN;
+        return Number.isFinite(v) && v > 0 ? Math.min(4, Math.max(0.25, v)) : null;
+    })();
     let polls = {};              // poll element id → { counts, total, closed, mine, can_vote }
     let skew = 0;                // Bot's clock minus this one (timers count to Bot's moment)
     let clockTimer = 0;
@@ -124,10 +134,17 @@
         if (!layer) return;
         const r = layer.getBoundingClientRect();
         const video = overlayMode ? null : layer.parentElement && layer.parentElement.querySelector('video');
-        const aspect = pageAspect || (video && video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9);
+        const aspect = askedAspect || pageAspect || (video && video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9);
         let w = r.width; let h = w / aspect;
         if (h > r.height) { h = r.height; w = h * aspect; }
         box = { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h };
+        // The page's own measure of the drawn picture wins over the guess (12-12, Maticus: on a PC the cockpit stopped short
+        // of the sides and the foot): the play area is exactly the picture, whatever its fit, letterbox or crop.
+        if (fillAll) box = { x: 0, y: 0, w: r.width, h: r.height };
+        else if (overlayMode && pageRect && !askedAspect) {
+            const x = Math.max(0, Math.min(r.width - 8, pageRect.x)), y = Math.max(0, Math.min(r.height - 8, pageRect.y));
+            box = { x, y, w: Math.max(8, Math.min(r.width - x, pageRect.w)), h: Math.max(8, Math.min(r.height - y, pageRect.h)) };
+        }
         dpr = Math.min(2, win.devicePixelRatio || 1);
         canvas.width = Math.max(1, Math.round(r.width * dpr));
         canvas.height = Math.max(1, Math.round(r.height * dpr));
@@ -1477,7 +1494,10 @@
             if (d.type !== 'ov-bot-video') return;
             const w = Number(d.width); const h = Number(d.height);
             const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;
-            if (next !== pageAspect) { pageAspect = next; size(); }
+            const q = d.rect && typeof d.rect === 'object' ? { x: Number(d.rect.x), y: Number(d.rect.y), w: Number(d.rect.w), h: Number(d.rect.h) } : null;
+            const rect = q && [q.x, q.y, q.w, q.h].every(Number.isFinite) && q.w >= 8 && q.h >= 8 ? q : null;
+            const moved = JSON.stringify(rect) !== JSON.stringify(pageRect);
+            if (next !== pageAspect || moved) { pageAspect = next; pageRect = rect; size(); }
         });
     }
     let toastTimer = 0;

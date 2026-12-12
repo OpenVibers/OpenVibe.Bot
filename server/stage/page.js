@@ -20,7 +20,8 @@ ${isPublic ? '' : `<form class="se-warn" method="post" action="/robots/${id}/on-
 <div class="se-screen"><iframe title="Your stage, live" src="/panel/${id}/embed?mode=overlay&amp;video=0" loading="lazy"></iframe></div>
 <p class="se-hint">Live: this is your stage as viewers get it. Play it here, drop food, try your buttons.${liveUrl ? ` <a href="${esc(liveUrl)}" rel="noopener">Open your channel</a>` : ''}</p>
 ${isPublic ? `<div class="se-obs"><label for="se-obs-url">In OBS or any restream: add a Browser source with this link over your camera (1920 × 1080). The game draws live on a clear background.</label>
-<div class="se-obs-row"><input id="se-obs-url" class="se-obs-url" type="text" readonly value="${esc(`${baseUrl}/stage/overlay/${robot.id}`)}" data-se-obs><button class="se-btn" type="button" data-se-obs-copy>Copy</button></div></div>` : ''}
+<div class="se-obs-row"><input id="se-obs-url" class="se-obs-url" type="text" readonly value="${esc(`${baseUrl}/stage/overlay/${robot.id}?fill=1`)}" data-se-obs><button class="se-btn" type="button" data-se-obs-copy>Copy</button></div>
+<p class="se-hint">The game fills the whole source (fill=1). For a shape of its own instead, end the link with ?aspect=16:9, ?aspect=9:16 for a phone stream, or ?aspect=4:3.</p></div>` : ''}
 </section>
 <section class="se-block" aria-labelledby="se-on"><h2 id="se-on">On your stage</h2><div class="se-list" data-se-list><p class="se-empty">Loading…</p></div></section>
 <section class="se-block" aria-labelledby="se-add"><h2 id="se-add">Add</h2><div class="se-add" data-se-add></div></section>
