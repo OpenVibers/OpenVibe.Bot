@@ -1854,3 +1854,9 @@ html[data-ov-motion="off"] .stage-pm-fill { transition: none; animation: none; }
     .stage-layer.is-overlay .stage-chrome { transition: none; }
 }
 html[data-ov-motion="off"] .stage-layer.is-overlay .stage-chrome { transition: none; }
+
+/* How strongly the stage draws over the stream (12-12, plan 10j): a viewer's own choice per robot. */
+.stage-layer.is-overlay .stage-canvas, .stage-layer.is-overlay .stage-elements { transition: opacity .3s ease; }
+.stage-layer.is-overlay[data-look="faint"] .stage-canvas, .stage-layer.is-overlay[data-look="faint"] .stage-elements { opacity: .4; }
+.stage-layer.is-overlay[data-look="off"] .stage-canvas, .stage-layer.is-overlay[data-look="off"] .stage-elements { opacity: 0; visibility: hidden; }
+html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-motion="off"] .stage-layer.is-overlay .stage-elements { transition: none; }
