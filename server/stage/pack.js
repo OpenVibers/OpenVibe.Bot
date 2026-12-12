@@ -122,7 +122,9 @@ function parsePack(files) {
         return f;
     };
     const seen = new Set();
-    const characters = (Array.isArray(m.characters) ? m.characters : []).slice(0, 8).map((c, i) => {
+    const { MAX_LOOKS } = require('./catalog');
+    if (Array.isArray(m.characters) && m.characters.length > MAX_LOOKS) throw bad(`a pack holds at most ${MAX_LOOKS} characters (this has ${m.characters.length})`);
+    const characters = (Array.isArray(m.characters) ? m.characters : []).map((c, i) => {
         const key = str(c && c.key, 32).toLowerCase();
         if (!KEY.test(key)) throw bad(`character ${i + 1}: key is a short id (letters, digits, - or _)`);
         if (seen.has(key)) throw bad(`two characters have the key ${key}`);
@@ -180,6 +182,17 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
         const c = await stageGames.check(pack.code);
         if (!c.ok) throw bad(`the pack's game does not run: ${c.error}`);
     }
+    // Room for its looks, before anything is uploaded (12-12, Maticus: an import over the game's limit answered 201 and its looks
+    // were dropped): a pack that would not fit is refused and nothing changes.
+    if (pack.characters.length) {
+        const { MAX_LOOKS } = require('./catalog');
+        const g0 = (await store.list(robotId)).find((e) => e.kind === 'game');
+        const have = Object.keys((g0 && g0.props && g0.props.styles) || {});
+        const adds = [...new Set(pack.characters.map((c) => c.key))].filter((k) => !have.includes(k));
+        if (have.length + adds.length > MAX_LOOKS) {
+            throw bad(`this pack adds ${adds.length} look${adds.length === 1 ? '' : 's'} (${adds.slice(0, 6).join(', ')}${adds.length > 6 ? ', …' : ''}) to the ${have.length} the game has: ${have.length + adds.length} is over ${MAX_LOOKS}. Delete ${have.length + adds.length - MAX_LOOKS} in the Look tab first; nothing was changed.`);
+        }
+    }
     const uploaded = new Map();
     const put = async (f, label) => {
         if (uploaded.has(f.name)) return uploaded.get(f.name);
@@ -217,7 +230,7 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
             const rows = pack.characters.map((c) => ({ key: c.key, label: c.label, ...(c.color ? { color: c.color } : {}) }));
             if (listKey) {
                 const had = Array.isArray(props.options[listKey]) ? props.options[listKey] : [];
-                props.options[listKey] = mode === 'merge' ? [...had.filter((h) => !rows.some((r) => r.key === h.key)), ...rows].slice(0, 8) : rows;
+                props.options[listKey] = mode === 'merge' ? [...had.filter((h) => !rows.some((r) => r.key === h.key)), ...rows].slice(0, 32) : rows;
             }
             pack.characters.forEach((c, i) => {
                 const a = charAssets[i];

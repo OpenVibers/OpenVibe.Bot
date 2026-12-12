@@ -1061,11 +1061,55 @@
         if (meta && meta.options && meta.options.length) panes.rules.append(optionsEditor(meta.options, p.options, () => { lookRefresh(); }));
         // Look: a sprite sheet for each style the game names.
         panes.look.append(el('p', 'se-sub', { text: 'Each character is drawn for you (as the game draws it, a shrimp, a shape, an emoji or your own drawing) in a look you pick, or plays a sprite sheet: one row per moment (idle, swim, settle), frames left to right, all one size. One picture works too: it swims. A pack loads them all at once (Add, A pack).' }));
+        // 12-12 (Maticus): how many of the game's looks are used, every look it keeps (a pack's too, even when the game's list
+        // does not name it), and a way to rename or delete each.
+        const MAX_LOOKS = 48;
+        const lookCount = el('p', 'se-look-count', { 'aria-live': 'polite' });
         const lookList = el('div', 'se-looks');
-        panes.look.append(lookList);
+        panes.look.append(lookCount, lookList);
+        const listField = () => ((state.game_meta || {}).options || []).find((x) => x.type === 'list' && x.styles) || null;
+        const listRows = () => { const f = listField(); if (!f) return null; return Array.isArray(p.options[f.key]) ? p.options[f.key] : (f.default || []); };
+        const setRows = (rows) => { const f = listField(); if (f) p.options[f.key] = rows; };
+        function lookTools(key) {
+            const row = el('div', 'se-look-tools');
+            const ren = el('button', 'se-btn is-quiet', { type: 'button', text: 'Rename' });
+            const del = el('button', 'se-btn is-quiet se-look-del', { type: 'button', text: 'Delete' });
+            ren.addEventListener('click', () => {
+                const input = textInput(key, { maxlength: '24', 'aria-label': `A new name for ${key}`, spellcheck: 'false' });
+                const ok = el('button', 'se-btn', { type: 'button', text: 'Rename' });
+                const note = el('small', 'se-hint');
+                row.textContent = ''; row.append(input, ok, note);
+                input.focus();
+                const go = () => {
+                    const to = String(input.value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+                    if (!to || to === key) { lookRefresh(); return; }
+                    if (p.styles[to]) { note.textContent = 'That name is taken.'; return; }
+                    p.styles[to] = p.styles[key]; delete p.styles[key];
+                    const rows = listRows(); if (rows) setRows(rows.map((r) => (r && r.key === key ? { ...r, key: to } : r)));
+                    lookRefresh();
+                };
+                ok.addEventListener('click', go);
+                input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } if (ev.key === 'Escape') lookRefresh(); });
+            });
+            del.addEventListener('click', () => {
+                if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = 'Delete it: tap again'; return; }
+                delete p.styles[key];
+                const rows = listRows(); if (rows) setRows(rows.filter((r) => !(r && r.key === key)));
+                lookRefresh();
+            });
+            row.append(ren, del);
+            return row;
+        }
         function lookRefresh() {
             lookList.textContent = '';
-            for (const st of stylesOf(p)) lookList.append(styleCard(st.key, p, st));
+            p.styles = p.styles || {};
+            const shown = stylesOf(p);
+            const keys = new Set(shown.map((s) => s.key));
+            const all = [...shown, ...Object.keys(p.styles).filter((k) => !keys.has(k)).map((k) => ({ key: k, label: k }))];
+            for (const st of all) { const card = styleCard(st.key, p, st); card.append(lookTools(st.key)); lookList.append(card); }
+            const n = Object.keys(p.styles).length;
+            lookCount.textContent = `${n} / ${MAX_LOOKS} looks`;
+            lookCount.classList.toggle('is-full', n >= MAX_LOOKS);
         }
         lookRefresh();
         // Sound: each event the game says it sends (meta.events), a sound and how loud.

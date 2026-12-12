@@ -209,7 +209,9 @@ function cleanCharacter(s, { art = false, name = '' } = {}) {
     if (!art) {
         if (s.asset != null && !ASSET.test(String(s.asset))) throw bad(`${at}asset must be an uploaded asset's id`);
         const anims = {};
-        for (const [a, v] of Object.entries(s.anims && typeof s.anims === 'object' ? s.anims : {}).slice(0, 8)) {
+        const animList = Object.entries(s.anims && typeof s.anims === 'object' ? s.anims : {});
+        if (animList.length > MAX_ANIMS) throw bad(`${at}a look keeps at most ${MAX_ANIMS} animations (this has ${animList.length})`);
+        for (const [a, v] of animList) {
             if (!NAME.test(a)) throw bad(`${at}an animation is a short name`);
             anims[a] = { row: Math.round(num(v && v.row, 0, 63, 0)), frames: Math.round(num(v && v.frames, 1, 64, 1)), fps: num(v && v.fps, 0, 60, 8) };
         }
@@ -314,7 +316,9 @@ function cleanInput(i) {
 function cleanKindProps(kind, p) {
     if (kind === 'game') {
         const styles = {};
-        for (const [name, s] of Object.entries(p.styles && typeof p.styles === 'object' ? p.styles : {}).slice(0, 12)) {
+        const styleList = Object.entries(p.styles && typeof p.styles === 'object' ? p.styles : {});
+        if (styleList.length > MAX_LOOKS) throw bad(`a game keeps at most ${MAX_LOOKS} looks (this has ${styleList.length}): delete some in the Look tab`);
+        for (const [name, s] of styleList) {
             if (!NAME.test(name) || !s || typeof s !== 'object') throw bad('a style is a short name with a sprite sheet or a drawn look');
             styles[name] = cleanCharacter(s, { name });
         }
@@ -466,6 +470,10 @@ function cleanElement(body = {}, partial = false, had = null) {
 
 // ── The view a game answers (stage.view@1): clamped and cut to size; anything else is dropped ─────────────────────────
 const LIMITS = Object.freeze({ sprites: 300, dots: 600, shapes: 200, events: 40, hud: 24, label: 32 });
+// A game's looks and a look's animations (12-12, Maticus: Shrimp Quest's 12 were full and a pack's LOOI mech was dropped without a
+// word): room for several playable characters with bosses and effects; over it is an error that says so, never a silent cut.
+const MAX_LOOKS = 48;
+const MAX_ANIMS = 16;
 // A shape in the world, under the sprites (z below 0) or over them: a box, a circle, a ring, a line, a polygon, a star or
 // words. Sizes are shares of the play area's height (w and x2 of its width).
 const SHAPE_KINDS = ['rect', 'circle', 'ring', 'line', 'poly', 'star', 'text'];
@@ -728,4 +736,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { MAX_LOOKS, MAX_ANIMS, LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
