@@ -65,4 +65,7 @@ assert.match(src, /if \(d\.type === 'ov-bot-safe'\) \{\n\s+const px = Math\.max\
 const pcss = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
 assert.match(pcss, /\.stage-layer\.is-overlay \.stage-sheet \{ bottom: calc\(var\(--stage-safe-b, 0px\) \+ 10px\); max-height: calc\(100% - var\(--stage-safe-b, 0px\) - 20px\); \}/);
 assert.match(pcss, /\.stage-layer\.is-overlay \.stage-me, \.stage-layer\.is-overlay \.stage-pad \{ bottom: max\(calc\(14% \+ 6px\), calc\(var\(--stage-safe-b, 0px\) \+ 6px\)\); \}/);
+// A piece the owner placed keeps above the page's controls too: the floor is the page's own measure when it gave one.
+assert.match(src, /const floor = overlayMode \? \(safeB > 0 \? L\.height - safeB : L\.height \* 0\.86\) : L\.height;/);
+assert.match(src, /if \(px !== safeB\) \{ safeB = px; placeChrome\(\); \}/);
 console.log('stage overlay look: all checks passed');

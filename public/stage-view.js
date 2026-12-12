@@ -1054,6 +1054,7 @@
         }
     }
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
+    let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px
     function placeAt(node, pt) {
         node.classList.add('is-placed');
         const L = layer.getBoundingClientRect();
@@ -1061,7 +1062,8 @@
         Object.assign(node.style, { left: '0px', top: '0px', right: 'auto', bottom: 'auto', transform: 'none', width: '', maxWidth: '' });
         const r = node.getBoundingClientRect();
         // Over a stream the bottom strip is the player's bar (Live keeps it above this layer): stop short of it.
-        const floor = overlayMode ? L.height * 0.86 : L.height;
+        // With the page's own measure (ov-bot-safe, 12-12) the floor is exactly above its controls.
+        const floor = overlayMode ? (safeB > 0 ? L.height - safeB : L.height * 0.86) : L.height;
         const left = Math.max(6, Math.min(L.width - r.width - 6, pt.x * L.width - r.width / 2));
         const top = Math.max(6, Math.min(floor - r.height - 6, pt.y * L.height - r.height / 2));
         Object.assign(node.style, { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` });
@@ -1469,6 +1471,7 @@
             if (d.type === 'ov-bot-safe') {
                 const px = Math.max(0, Math.min(240, Math.round(Number(d.bottom) || 0)));
                 if (layer) layer.style.setProperty('--stage-safe-b', `${px}px`);
+                if (px !== safeB) { safeB = px; placeChrome(); }   // placed pieces keep above it too
                 return;
             }   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
             if (d.type !== 'ov-bot-video') return;
