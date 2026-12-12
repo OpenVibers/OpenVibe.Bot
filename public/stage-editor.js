@@ -1095,7 +1095,19 @@
                 input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } if (ev.key === 'Escape') lookRefresh(); });
             });
             del.addEventListener('click', () => {
-                if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = 'Delete it: tap again'; return; }
+                // A look the game itself uses says so before it goes (12-12, plan 10m C): its code names it, its list of
+                // characters has it, or it has its own art.
+                if (!del.dataset.sure) {
+                    const where = [];
+                    const src = String((typeof code !== 'undefined' && code && code.value) || e.code || '');
+                    if (src && new RegExp(`['"\`]${key}['"\`]`).test(src)) where.push('its code names it');
+                    const gm = state.game_meta || {};
+                    if (Array.isArray(gm.styles) && gm.styles.includes(key)) where.push('it is in its list');
+                    if (gm.art && gm.art[key]) where.push('it has its own art');
+                    del.dataset.sure = '1';
+                    del.textContent = where.length ? `The game uses it (${where.join(', ')}): delete anyway?` : 'Delete it: tap again';
+                    return;
+                }
                 delete p.styles[key];
                 const rows = listRows(); if (rows) setRows(rows.filter((r) => !(r && r.key === key)));
                 lookRefresh();
