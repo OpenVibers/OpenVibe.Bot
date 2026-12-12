@@ -107,7 +107,9 @@
         let assigning = null;      // { action, baseline } while waiting for an input
         let raf = 0;
         host.replaceChildren();
-        const intro = el('p', 'ctl-intro', 'Plug in a gamepad, a flight stick or any other controller and press one of its buttons. Each controller keeps its own setup in this browser, for every robot.');
+        // 12-12 (Maticus: 'shows it's getting inputs but doesn't actually work for controlling the robot'): this page sets a
+        // controller up; the controls on the video drive. Say so.
+        const intro = el('p', 'ctl-intro', 'Plug in a gamepad, a flight stick or any other controller and press one of its buttons. Each controller keeps its own setup in this browser, for every robot. You drive with the controls on the video (or the panel): what you set here applies there at once.');
         const list = el('div', 'ctl-devices'); list.setAttribute('role', 'tablist'); list.setAttribute('aria-label', 'Controllers');
         const empty = el('div', 'ctl-empty');
         empty.append(el('strong', '', 'No controller yet'), el('span', '', 'Connect one and press any button: browsers show a controller only after it is used.'));
