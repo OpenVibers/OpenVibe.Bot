@@ -166,6 +166,7 @@
         if (!layer) return;
         layer.hidden = false;
         layer.classList.toggle('has-game', !!m.game);
+        if (overlayMode && m.game) { readLook(); layer.dataset.look = look; }   // the owner's phone default may have changed
         // The page hears of the game in either mode (12-12): only the panel told it, and on a phone the frame is the overlay
         // from the start, so Live kept the layer above its 83 px bar and the game's box was squeezed into the top of the
         // picture (Maticus's cockpit on a phone, a small box mid-video).
@@ -352,7 +353,12 @@
     let look = 'full';
     const lookKey = () => { const m = doc.querySelector('#panel'); return `ov-stage-look:${(m && m.dataset.robotId) || ''}`; };
     function readLook() {
-        try { const v = win.localStorage.getItem(lookKey()); look = v === 'faint' || v === 'off' ? v : 'full'; } catch { look = 'full'; }
+        let v = null;
+        try { v = win.localStorage.getItem(lookKey()); } catch { /* storage refused: the default */ }
+        if (v === 'full' || v === 'faint' || v === 'off') { look = v; return; }
+        // Nothing chosen in this browser: on a phone, the stage owner's choice for phones (controls.phone, 12-12).
+        const phone = controls().phone;
+        look = isNarrow() && (phone === 'faint' || phone === 'off') ? phone : 'full';
     }
     function applyLook() { if (layer) layer.dataset.look = look; hitOn(); }
     function lookChip() {
@@ -1457,7 +1463,14 @@
                 paintDeck();
                 return;
             }
-            if (d.type === 'ov-bot-activity') wake();   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
+            if (d.type === 'ov-bot-activity') wake();
+            // How much of the picture's foot the page's own controls cover (12-12, Maticus: the cockpit's "Climb into the
+            // cockpit" Join sat under Live's scrub bar and could not be pressed): sheets, chips and the pad stay above it.
+            if (d.type === 'ov-bot-safe') {
+                const px = Math.max(0, Math.min(240, Math.round(Number(d.bottom) || 0)));
+                if (layer) layer.style.setProperty('--stage-safe-b', `${px}px`);
+                return;
+            }   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
             if (d.type !== 'ov-bot-video') return;
             const w = Number(d.width); const h = Number(d.height);
             const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;

@@ -13,7 +13,10 @@ const end = src.indexOf('    function applyLook()');
 assert.ok(start > 0 && end > start, 'the setting sits before applyLook');
 
 const store = new Map();
+let narrow = false; let ownerPhone = null;
 const ctx = {
+    controls: () => (ownerPhone ? { bar: 'top', phone: ownerPhone } : { bar: 'top' }),
+    isNarrow: () => narrow,
     doc: { querySelector: () => ({ dataset: { robotId: 'rob_1' } }) },
     win: { localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) } },
 };
@@ -24,8 +27,19 @@ store.set('ov-stage-look:rob_1', 'faint');
 assert.strictEqual(ctx.read(), 'faint', 'kept per robot in this browser');
 store.set('ov-stage-look:rob_1', '<script>');
 assert.strictEqual(ctx.read(), 'full', 'anything else is full');
+// The stage owner's phone default (12-12): a phone viewer who has not chosen gets it; a computer, or a choice, wins.
+store.delete('ov-stage-look:rob_1');
+ownerPhone = 'off'; narrow = true;
+assert.strictEqual(ctx.read(), 'off', 'a phone takes the owner\'s choice for phones');
+narrow = false;
+assert.strictEqual(ctx.read(), 'full', 'a computer does not');
+narrow = true; store.set('ov-stage-look:rob_1', 'full');
+assert.strictEqual(ctx.read(), 'full', 'the viewer\'s own choice, even full, wins');
+store.delete('ov-stage-look:rob_1'); ownerPhone = 'nonsense';
+assert.strictEqual(ctx.read(), 'full', 'anything else is full');
 ctx.win.localStorage.getItem = () => { throw new Error('refused'); };
-assert.strictEqual(ctx.read(), 'full', 'storage refused: full');
+ownerPhone = 'faint';
+assert.strictEqual(ctx.read(), 'faint', 'storage refused on a phone: the owner\'s choice');
 
 // Off hands presses back to the video; the chip cycles and keeps the choice; the bar and a phone's sheet carry it.
 assert.match(src, /const want = !\(overlayMode && look === 'off'\) && !!\(frame && frame\.game/);
@@ -36,4 +50,19 @@ assert.match(src, /if \(overlayMode\) \{ readLook\(\); layer\.dataset\.look = lo
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
 assert.match(css, /\.stage-layer\.is-overlay\[data-look="faint"\] \.stage-canvas, \.stage-layer\.is-overlay\[data-look="faint"\] \.stage-elements \{ opacity: \.4; \}/);
 assert.match(css, /\.stage-layer\.is-overlay\[data-look="off"\] \.stage-canvas, \.stage-layer\.is-overlay\[data-look="off"\] \.stage-elements \{ opacity: 0; visibility: hidden; \}/);
+// The owner's choice is kept with the buttons' place (controls.phone): faint or off; full is left out; nothing else.
+const { cleanControls } = require('../server/stage/catalog');
+assert.strictEqual(JSON.stringify(cleanControls({ bar: 'bottom', phone: 'off' })), JSON.stringify({ bar: 'bottom', phone: 'off' }));
+assert.strictEqual(JSON.stringify(cleanControls({ phone: 'faint' })), JSON.stringify({ bar: 'top', phone: 'faint' }));
+assert.strictEqual(JSON.stringify(cleanControls({ phone: 'full' })), JSON.stringify({ bar: 'top' }));
+assert.strictEqual(JSON.stringify(cleanControls({ phone: '<b>' })), JSON.stringify({ bar: 'top' }));
+const editor = fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-editor.js'), 'utf8');
+assert.match(editor, /el\('span', 'se-label', \{ text: 'On a phone' \}\),\n\s+chips\(\[\['full', 'Full'\], \['faint', 'Faint'\], \['off', 'Hidden'\]\], phone, pickPhone, 'How the game shows on a phone'\)/);
+assert.match(editor, /if \(k !== 'own'\) \{ p\.controls = withPhone\(\{ bar: k \}\); return; \}/, 'changing where the buttons sit keeps the phone choice');
+// Above the page's own controls (12-12, Maticus: the cockpit's Join sat under Live's scrub bar): the page's safe area
+// (ov-bot-safe) keeps the sheets, the bottom bar, your card, the phone's chip and the pad above it.
+assert.match(src, /if \(d\.type === 'ov-bot-safe'\) \{\n\s+const px = Math\.max\(0, Math\.min\(240, Math\.round\(Number\(d\.bottom\) \|\| 0\)\)\);\n\s+if \(layer\) layer\.style\.setProperty\('--stage-safe-b', `\$\{px\}px`\);/);
+const pcss = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
+assert.match(pcss, /\.stage-layer\.is-overlay \.stage-sheet \{ bottom: calc\(var\(--stage-safe-b, 0px\) \+ 10px\); max-height: calc\(100% - var\(--stage-safe-b, 0px\) - 20px\); \}/);
+assert.match(pcss, /\.stage-layer\.is-overlay \.stage-me, \.stage-layer\.is-overlay \.stage-pad \{ bottom: max\(calc\(14% \+ 6px\), calc\(var\(--stage-safe-b, 0px\) \+ 6px\)\); \}/);
 console.log('stage overlay look: all checks passed');
