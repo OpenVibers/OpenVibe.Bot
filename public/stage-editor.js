@@ -942,15 +942,22 @@
         const meta = state.game_meta || {};
         const c = p.controls && typeof p.controls === 'object' ? p.controls : (meta.controls || {});
         const which = c.bar && typeof c.bar === 'object' ? 'own' : (c.bar === 'bottom' ? 'bottom' : 'top');
+        // How the game shows on a phone by default (12-12, plan 10j): kept with the buttons' place (controls.phone).
+        let phone = c.phone === 'faint' || c.phone === 'off' ? c.phone : 'full';
+        const withPhone = (o) => { const out = { ...o }; if (phone === 'full') delete out.phone; else out.phone = phone; return out; };
         const paint = (k) => {
             slot.textContent = '';
-            if (k !== 'own') { p.controls = { bar: k }; return; }
-            p.controls = c.bar && typeof c.bar === 'object' ? { ...c } : { bar: { x: 0.5, y: 0.8 }, you: { x: 0.14, y: 0.66 } };
+            if (k !== 'own') { p.controls = withPhone({ bar: k }); return; }
+            p.controls = withPhone(c.bar && typeof c.bar === 'object' ? { ...c } : { bar: { x: 0.5, y: 0.8 }, you: { x: 0.14, y: 0.66 } });
             slot.append(dragPieces(e, p.controls));
         };
+        const pickPhone = (v) => { phone = v; p.controls = withPhone(p.controls && typeof p.controls === 'object' ? p.controls : { ...c, bar: c.bar || 'top' }); };
         wrap.append(el('span', 'se-label', { text: 'The game\'s buttons' }),
             chips([['top', 'Along the top'], ['bottom', 'Along the bottom'], ['own', 'Where I put them']], which, paint, 'The game\'s buttons'),
-            el('small', 'se-hint', { text: 'Play, Leave, your tools and each viewer\'s own card. Keep them off where the action is.' }), slot);
+            el('small', 'se-hint', { text: 'Play, Leave, your tools and each viewer\'s own card. Keep them off where the action is.' }), slot,
+            el('span', 'se-label', { text: 'On a phone' }),
+            chips([['full', 'Full'], ['faint', 'Faint'], ['off', 'Hidden']], phone, pickPhone, 'How the game shows on a phone'),
+            el('small', 'se-hint', { text: 'A phone\'s picture is small: faint lets the stream show through, hidden leaves only the buttons. Each viewer can still change it.' }));
         if (which === 'own') paint('own');
         return wrap;
     }

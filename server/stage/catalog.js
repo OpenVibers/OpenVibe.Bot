@@ -511,7 +511,10 @@ function cleanControls(c) {
         ? { x: round(num(q.x, 0, 1, 0.5)), y: round(num(q.y, 0, 1, 0.5)) } : null);
     const bar = o.bar === 'bottom' ? 'bottom' : (point(o.bar) || 'top');
     const you = point(o.you);
-    return { bar, ...(you ? { you } : {}) };
+    // How the game shows on a phone by default (12-12, plan 10j; the owner on Maticus's cockpit): faint or off; a
+    // viewer's own Overlay choice wins. Full is the default and is left out.
+    const phone = o.phone === 'faint' || o.phone === 'off' ? o.phone : null;
+    return { bar, ...(you ? { you } : {}), ...(phone ? { phone } : {}) };
 }
 function cleanView(view) {
     if (!view || typeof view !== 'object') return { sprites: [], dots: [], shapes: [], hud: {}, events: [] };
