@@ -1,8 +1,7 @@
 'use strict';
 // Immersion over a stream (12-12, plan 10j; the owner on Maticus's MechaLOOI cockpit: "real immersion breaker"): while
-// you play and nothing moves, the game's chips and your card fade (and stop taking presses), the robot's controls dim,
-// and the page hears of it (ov-bot-idle) so its own chips can fade too; the next touch, move or key, or a touch on the
-// page's side (ov-stage-wake), brings them back. Never while a sheet is open, a tool is armed or for someone not playing.
+// you play and nothing moves, the game's chips and your card fade (and stop taking presses), and the page hears of it (ov-bot-idle) so its own chips can fade too; the next touch, move or key, or a touch on the
+// page's side (ov-bot-activity), brings them back. Never while a sheet is open, a tool is armed or for someone not playing.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -50,11 +49,11 @@ assert.ok(!ctx.idle(), 'never while a tool is armed');
 
 // The wiring: activity anywhere in the panel, the page's wake, a re-render while not playing, a toast; the CSS.
 assert.match(src, /for \(const ev of \['pointerdown', 'pointermove', 'wheel'\]\) doc\.addEventListener\(ev, wake, \{ passive: true, capture: true \}\);/);
-assert.match(src, /if \(d\.type === 'ov-stage-wake'\) \{ wake\(\); return; \}/);
+assert.match(src, /if \(d\.type === 'ov-bot-activity'\) wake\(\);/, 'the page\'s pointer wakes it, as it does the panel');
 assert.match(src, /function renderChrome\(\) \{\n {8}if \(!chrome\) return;\n {8}if \(!playing\) setIdle\(false\);/);
 assert.match(src, /function toast\(text\) \{\n {8}if \(!chrome\) return;\n {8}wake\(\);/);
 const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
 assert.match(css, /\.stage-layer\.is-overlay\.is-idle \.stage-chrome \{ opacity: 0; \}/);
 assert.match(css, /\.stage-layer\.is-overlay\.is-idle \.stage-chrome \* \{ pointer-events: none !important; \}/);
-assert.match(css, /html\.stage-idle \[data-bot-hit\]:not\(\.stage-layer, \.stage-layer \*\) \{ opacity: \.4;/, 'the robot\'s controls dim, still there');
+assert.doesNotMatch(css, /html\.stage-idle \[data-bot-hit\]/, 'the robot\'s controls keep their own dim (.bot-overlay.is-idle), not a second one');
 console.log('stage immersion: all checks passed');

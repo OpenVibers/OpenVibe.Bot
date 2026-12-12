@@ -1844,13 +1844,13 @@ html[data-ov-motion="off"] .stage-pm-fill { transition: none; animation: none; }
 .stage-sheet .stage-pm-pct { text-align: right; }
 
 /* Immersion (12-12, plan 10j): over a stream, while you play and nothing moves, the game's chips and your card fade out
-   (and stop taking presses, so a tap there is the game's) and the robot's own controls dim but keep answering. */
+   (and stop taking presses, so a tap there is the game's), and the pointer hides; the robot's own controls dim on their
+   own (.bot-overlay.is-idle). */
 .stage-layer.is-overlay .stage-chrome { transition: opacity .5s ease; }
 .stage-layer.is-overlay.is-idle .stage-chrome { opacity: 0; }
+.stage-layer.is-overlay.is-idle .stage-canvas { cursor: none; }
 .stage-layer.is-overlay.is-idle .stage-chrome, .stage-layer.is-overlay.is-idle .stage-chrome * { pointer-events: none !important; }
-html.stage-idle [data-bot-hit]:not(.stage-layer, .stage-layer *) { opacity: .4; transition: opacity .5s ease; }
-html:not(.stage-idle) [data-bot-hit]:not(.stage-layer, .stage-layer *) { transition: opacity .2s ease; }
 @media (prefers-reduced-motion: reduce) {
-    .stage-layer.is-overlay .stage-chrome, html [data-bot-hit] { transition: none; }
+    .stage-layer.is-overlay .stage-chrome { transition: none; }
 }
-html[data-ov-motion="off"] .stage-layer.is-overlay .stage-chrome, html[data-ov-motion="off"] [data-bot-hit] { transition: none; }
+html[data-ov-motion="off"] .stage-layer.is-overlay .stage-chrome { transition: none; }

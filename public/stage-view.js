@@ -183,11 +183,11 @@
         loop();
     }
     // Immersion (12-12, plan 10j; the owner on Maticus's cockpit over his stream: "real immersion breaker"): over a
-    // stream, while you play, the game's chips and your card fade after a few seconds with no touch, move or key, and
-    // the robot's own controls dim (they stay where they are and still answer). The next touch brings them back. The
-    // page is told (ov-bot-idle) so its own chips can fade with them, and tells the stage of a touch on its side
-    // (ov-stage-wake). Never while a sheet is open, a tool is armed or the keyboard is in the chips, nor for someone
-    // not playing (the Play chip stays).
+    // stream, while you play, the game's chips and your card fade after a few seconds with no touch, move or key (the
+    // robot's own controls already dim on their own, panel.js botWake). The next touch brings them back. The page is
+    // told (ov-bot-idle) so its own bar can fade with them, and its pointer wakes the stage (ov-bot-activity, as for the
+    // panel). Never while a sheet is open, a tool is armed or the keyboard is in the chips, nor for someone not playing
+    // (the Play chip stays).
     const IDLE_MS = 3500;
     let idleTimer = 0;
     let idleNow = false;
@@ -1432,7 +1432,7 @@
                 paintDeck();
                 return;
             }
-            if (d.type === 'ov-stage-wake') { wake(); return; }
+            if (d.type === 'ov-bot-activity') wake();   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
             if (d.type !== 'ov-bot-video') return;
             const w = Number(d.width); const h = Number(d.height);
             const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;
