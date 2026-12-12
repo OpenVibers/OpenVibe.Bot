@@ -1895,7 +1895,7 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
         linear-gradient(180deg, #2a93bd 0%, #146b93 48%, #0b4566 86%);
 }
 .stage-layer[data-backdrop="tank"]::before {
-    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .55;
+    content: ""; position: absolute; inset: 0 0 14% 0; pointer-events: none; opacity: .55;   /* the water only, not the sand */
     background-image: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .7) 0 2px, transparent 3px),
         radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .5) 0 1.5px, transparent 2.5px);
     background-size: 140px 220px, 90px 160px; background-position: 20px 0, 70px 40px;
