@@ -19,7 +19,7 @@ const parent = { postMessage: (m, o) => posted.push([m, o]) };
 const ctx = {
     layer: { classList: cls() },
     chrome: { contains: () => false },
-    doc: { documentElement: { classList: cls() }, activeElement: null, querySelector: () => ({ dataset: { parentOrigins: 'https://openvibe.live' } }) },
+    doc: { documentElement: { classList: cls() }, activeElement: null, querySelector: () => ({ dataset: { parentOrigins: 'https://openvibe.live', robotId: 'rob_1' } }) },
     win: { parent, setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; } },
     overlayMode: true, playing: true, sheet: null, armed: null,
 };
@@ -31,10 +31,10 @@ ctx.wake();
 assert.strictEqual(timers[timers.length - 1].ms, 3500, 'a few seconds');
 fire();
 assert.ok(ctx.idle() && ctx.layer.classList.contains('is-idle') && ctx.doc.documentElement.classList.contains('stage-idle'), 'quiet while playing: idle');
-assert.strictEqual(JSON.stringify(posted.pop()), JSON.stringify([{ type: 'ov-bot-idle', idle: true }, 'https://openvibe.live']), 'the page hears of it');
+assert.strictEqual(JSON.stringify(posted.pop()), JSON.stringify([{ type: 'ov-bot-idle', robot_id: 'rob_1', idle: true }, 'https://openvibe.live']), 'the page hears of it, with the robot (Live drops a message without it)');
 ctx.wake();
 assert.ok(!ctx.idle() && !ctx.layer.classList.contains('is-idle'), 'a touch brings them back');
-assert.strictEqual(JSON.stringify(posted.pop()[0]), JSON.stringify({ type: 'ov-bot-idle', idle: false }));
+assert.strictEqual(JSON.stringify(posted.pop()[0]), JSON.stringify({ type: 'ov-bot-idle', robot_id: 'rob_1', idle: false }));
 
 ctx.sheet = {};
 fire();

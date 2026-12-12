@@ -198,7 +198,8 @@
         doc.documentElement.classList.toggle('stage-idle', on);
         const main = doc.querySelector('#panel');
         const origins = (main && main.dataset.parentOrigins ? main.dataset.parentOrigins.split(' ') : []).filter(Boolean);
-        if (win.parent !== win) for (const origin of origins) { try { win.parent.postMessage({ type: 'ov-bot-idle', idle: on }, origin); } catch { /* not that origin */ } }
+        // With the robot's id: the page drops a message without it (Live's bot-embed.js).
+        if (win.parent !== win) for (const origin of origins) { try { win.parent.postMessage({ type: 'ov-bot-idle', robot_id: main && main.dataset.robotId, idle: on }, origin); } catch { /* not that origin */ } }
     }
     function idleCheck() {
         idleTimer = 0;
