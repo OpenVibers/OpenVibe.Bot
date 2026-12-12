@@ -33,4 +33,8 @@ assert.match(editor, /lookCount\.textContent = `\$\{n\} \/ \$\{MAX_LOOKS\} looks
 assert.match(editor, /Object\.keys\(p\.styles\)\.filter\(\(k\) => !keys\.has\(k\)\)/, 'every look kept, even one the game\'s list does not name');
 assert.match(editor, /text: 'Rename' \}\);[\s\S]*text: 'Delete' \}\);/, 'rename and delete on each look');
 assert.match(editor, /delete p\.styles\[key\];\n\s+const rows = listRows\(\); if \(rows\) setRows\(rows\.filter/, 'a deleted look leaves the game\'s list too');
+assert.match(editor, /const dup = el\('button', 'se-btn is-quiet', \{ type: 'button', text: 'Duplicate' \}\);/, 'duplicate a look');
+assert.match(editor, /while \(p\.styles\[`\$\{base\}\$\{n\}`\]\) n\+\+;/, 'under the next free name');
+assert.match(editor, /row\.append\(ren, dup, del\);/);
+assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8'), /position: absolute; inset: 0 0 14% 0;/, 'the tank\'s bubbles stay in the water');
 console.log('stage looks room: 48 looks, 16 animations, errors instead of silent cuts, a counter, rename and delete');

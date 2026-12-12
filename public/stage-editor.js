@@ -1100,7 +1100,26 @@
                 const rows = listRows(); if (rows) setRows(rows.filter((r) => !(r && r.key === key)));
                 lookRefresh();
             });
-            row.append(ren, del);
+            // A copy to tweak (12-12, Maticus: a colour variant in one tap): the same look under the next free name, its row
+            // in the game's list beside it.
+            const dup = el('button', 'se-btn is-quiet', { type: 'button', text: 'Duplicate' });
+            dup.disabled = Object.keys(p.styles).length >= MAX_LOOKS;
+            if (dup.disabled) dup.title = `A game keeps at most ${MAX_LOOKS} looks`;
+            dup.addEventListener('click', () => {
+                if (Object.keys(p.styles).length >= MAX_LOOKS) return;
+                const base = key.replace(/\d+$/, '').slice(0, 21) || 'look';
+                let n = 2;
+                while (p.styles[`${base}${n}`]) n++;
+                const to = `${base}${n}`;
+                p.styles[to] = JSON.parse(JSON.stringify(p.styles[key] || {}));
+                const rows = listRows();
+                if (rows) {
+                    const r = rows.find((x) => x && x.key === key) || {};
+                    setRows([...rows, { ...r, key: to, ...(r.label ? { label: `${String(r.label).replace(/\s+\d+$/, '')} ${n}`.slice(0, 40) } : {}) }]);
+                }
+                lookRefresh();
+            });
+            row.append(ren, dup, del);
             return row;
         }
         function lookRefresh() {
