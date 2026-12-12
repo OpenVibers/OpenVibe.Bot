@@ -22,6 +22,9 @@ const { cleanElement, BACKDROPS } = require('../server/stage/catalog');
         assert.strictEqual(cleanElement({ kind: 'game', props: { template: 'shrimp-quest', backdrop: 'space' } }).props.backdrop, 'space');
         assert.ok(!('backdrop' in cleanElement({ kind: 'game', props: { template: 'shrimp-quest', backdrop: 'lava' } }).props));
         assert.match(fs.readFileSync(path.join(__dirname, '..', 'server', 'stage', 'templates', 'shrimp-quest.js'), 'utf8'), /\n {2}backdrop: 'tank',\n/, 'Shrimp Quest swims in a tank');
+        const games = fs.readFileSync(path.join(__dirname, '..', 'server', 'stage', 'games.js'), 'utf8');
+        assert.match(games, /'shrimp-quest': \{ name: 'Shrimp Quest', backdrop: 'tank',/, 'and so does a game grown from its code');
+        assert.match(games, /return p\.backdrop \|\| \(g\.meta && g\.meta\.backdrop\) \|\| \(\(TEMPLATES\[p\.template\] \|\| \{\}\)\.backdrop\) \|\| null;/);
     });
 
     await check('the stage draws it only when asked, never over a stream; the whole area takes taps there', async () => {

@@ -52,7 +52,7 @@ function seeded(seed) {
 const compact = (v) => JSON.parse(JSON.stringify(v, (k, x) => (typeof x === 'number' && !Number.isInteger(x) ? Math.round(x * 1e4) / 1e4 : x)));
 
 const TEMPLATES = Object.freeze({
-    'shrimp-quest': { name: 'Shrimp Quest', file: path.join(__dirname, 'templates', 'shrimp-quest.js'), words: 'Viewers spawn a shrimp, tap where it swims, and grow by eating the food you drop.' },
+    'shrimp-quest': { name: 'Shrimp Quest', backdrop: 'tank', file: path.join(__dirname, 'templates', 'shrimp-quest.js'), words: 'Viewers spawn a shrimp, tap where it swims, and grow by eating the food you drop.' },
     'shrimp-race': { name: 'Shrimp Race', file: path.join(__dirname, 'templates', 'shrimp-race.js'), words: 'Viewers pick a racer and tap to swim it across; the first over the line wins the round. Wins are kept.' },
     'pixel-board': { name: 'Pixel Board', file: path.join(__dirname, 'templates', 'pixel-board.js'), words: 'Everyone paints a board of lights over the stream together, one dot at a time.' },
     'star-catch': { name: 'Star Catch', file: path.join(__dirname, 'templates', 'star-catch.js'), words: 'Viewers pick a critter, steer it by tap or arrow keys, and catch the stars you drop. The kit\'s example: start your own game from it.' },
@@ -290,8 +290,12 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     }
 
     // ── What viewers see and send ───────────────────────────────────────────────────────────────────────────────
-    /** The owner's choice of backdrop (the Look tab), else the game's own (meta.backdrop), else none. */
-    const backdropOf = (g) => (g.element.props && g.element.props.backdrop) || (g.meta && g.meta.backdrop) || null;
+    /** The owner's choice of backdrop (the Look tab), else the game's own (meta.backdrop), else its template's (a game grown
+     *  from Shrimp Quest's code keeps the tank: Maticus's own Shrimp Quest names none), else none. */
+    const backdropOf = (g) => {
+        const p = g.element.props || {};
+        return p.backdrop || (g.meta && g.meta.backdrop) || ((TEMPLATES[p.template] || {}).backdrop) || null;
+    };
     const canSee = (el, viewer) => el.enabled && (el.visible === 'everyone' || (el.visible === 'signed_in' && viewer.signedIn) || (el.visible === 'owner' && ['owner', 'mod'].includes(viewer.role)));
     async function frameFor(robotId, viewer) {
         const list = await elementsOf(robotId);
