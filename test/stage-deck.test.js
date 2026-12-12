@@ -23,6 +23,9 @@ const catalog = require('../server/stage/catalog');
         assert.match(view, /if \(d\.type === 'ov-bot-deck'\) \{\s*if \(d\.robot_id != null && d\.robot_id !== main\.dataset\.robotId\) return;/);
         assert.match(view, /el\('button', 'stage-chip is-primary stage-deck-btn', \{ type: 'button', 'data-bot-hit': '' \}\)/);
         assert.match(view, /toParent\(\{ type: 'ov-bot-deck-press', id: String\(it\.id\) \}\)/);
+        // 12-12 (Maticus's cockpit on a phone): the page hears of a game in overlay mode too, so Live lays the layer to the
+        // picture's bottom edge; only the panel told it, and a phone's frame is the overlay from the start.
+        assert.match(view, /if \(m\.game && win\.parent !== win\) tellParent\(\);/, 'a game is announced in either mode');
         assert.ok(!/innerHTML/.test(view.slice(view.indexOf('function paintDeck'), view.indexOf('function paintDeck') + 2000)), 'no markup from the page');
     });
 

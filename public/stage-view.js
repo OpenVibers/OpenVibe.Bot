@@ -158,7 +158,10 @@
         if (!layer) return;
         layer.hidden = false;
         layer.classList.toggle('has-game', !!m.game);
-        if (m.game && !overlayMode && win.parent !== win) tellParent();
+        // The page hears of the game in either mode (12-12): only the panel told it, and on a phone the frame is the overlay
+        // from the start, so Live kept the layer above its 83 px bar and the game's box was squeezed into the top of the
+        // picture (Maticus's cockpit on a phone, a small box mid-video).
+        if (m.game && win.parent !== win) tellParent();
         if (m.game) {
             interval = 1000 / (m.game.tick_hz || 10);
             playing = !!m.game.playing;
