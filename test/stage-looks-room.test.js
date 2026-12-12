@@ -19,6 +19,10 @@ const burst = cleanElement({ kind: 'game', props: { template: 'shrimp-quest', st
 assert.strictEqual(Object.keys(burst.props.styles.mech.anims).length, 16, 'a burst of 8 frames plus idle and more fits');
 assert.throws(() => cleanElement({ kind: 'game', props: { template: 'shrimp-quest', styles: { mech: look(17) } } }), /at most 16 animations \(this has 17\)/);
 
+// The game's own list of looks (meta.styles) has the same room.
+const { metaOf } = require('../server/stage/games');
+assert.strictEqual(metaOf({ styles: Array.from({ length: 60 }, (_, i) => `s${i}`) }, 'x').styles.length, 48);
+
 const pack = fs.readFileSync(path.join(__dirname, '..', 'server', 'stage', 'pack.js'), 'utf8');
 assert.match(pack, /if \(have\.length \+ adds\.length > MAX_LOOKS\) \{\n\s+throw bad\(`this pack adds/, 'a pack that would not fit is refused');
 assert.ok(pack.indexOf('if (have.length + adds.length > MAX_LOOKS)') < pack.indexOf('const uploaded = new Map();'), 'before anything is uploaded');

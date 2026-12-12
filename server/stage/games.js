@@ -784,7 +784,7 @@ function metaOf(meta, fallbackName) {
     return {
         name: typeof m.name === 'string' ? m.name.slice(0, 60) : fallbackName,
         tick_hz: Math.min(20, Math.max(2, Number(m.tick_hz) || 10)),
-        styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, 12) : [],
+        styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, require('./catalog').MAX_LOOKS) : [],
         join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
         tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
         // How the join picker shows the styles: drawn as the game draws them, or as plain colours (a paint game).
