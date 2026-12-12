@@ -109,6 +109,7 @@
         canvas.addEventListener('pointercancel', endAim);
         if (typeof ResizeObserver === 'function') new ResizeObserver(size).observe(layer);
         win.addEventListener('resize', size);
+        if (overlayMode) { readLook(); layer.dataset.look = look; }
         if (overlayMode) {
             // Any touch, move or key anywhere in the panel (the robot's controls too) keeps the chips up.
             for (const ev of ['pointerdown', 'pointermove', 'wheel']) doc.addEventListener(ev, wake, { passive: true, capture: true });
@@ -343,6 +344,27 @@
             playingNow += 1; src.onended = () => { playingNow = Math.max(0, playingNow - 1); };
             src.start();
         });
+    }
+    // How strongly the stage draws over the stream, each viewer's own choice per robot (12-12, plan 10j; the owner on
+    // Maticus's cockpit: "configurability and customization"): full, faint (the stream shows through) or off (only the
+    // chips stay, to turn it back on, and presses go to the video). Kept in this browser; only over a stream.
+    const OVERLAY_LOOKS = [['full', 'Overlay: full'], ['faint', 'Overlay: faint'], ['off', 'Overlay: off']];
+    let look = 'full';
+    const lookKey = () => { const m = doc.querySelector('#panel'); return `ov-stage-look:${(m && m.dataset.robotId) || ''}`; };
+    function readLook() {
+        try { const v = win.localStorage.getItem(lookKey()); look = v === 'faint' || v === 'off' ? v : 'full'; } catch { look = 'full'; }
+    }
+    function applyLook() { if (layer) layer.dataset.look = look; hitOn(); }
+    function lookChip() {
+        const i = Math.max(0, OVERLAY_LOOKS.findIndex(([k]) => k === look));
+        const b = el('button', 'stage-chip stage-look' + (look !== 'full' ? ' is-on' : ''), { type: 'button', title: 'How strongly the game draws over the stream (tap to change)', text: OVERLAY_LOOKS[i][1] });
+        b.addEventListener('click', () => {
+            look = OVERLAY_LOOKS[(i + 1) % OVERLAY_LOOKS.length][0];
+            try { win.localStorage.setItem(lookKey(), look); } catch { /* not kept */ }
+            applyLook();
+            renderChrome();
+        });
+        return b;
     }
     function soundChip() {
         const b = el('button', 'stage-chip' + (soundOn ? ' is-on' : ''), { type: 'button', 'aria-pressed': String(soundOn), text: soundOn ? 'Sound on' : 'Sound off' });
@@ -998,7 +1020,7 @@
     win.addEventListener('blur', () => { for (const k of [...down]) key(k, false); for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false); });
     function hitOn() {
         if (!hit) return;
-        const want = !!(frame && frame.game && (frame.game.can_play || frame.tools));
+        const want = !(overlayMode && look === 'off') && !!(frame && frame.game && (frame.game.can_play || frame.tools));
         if (hit.hidden === want) hit.hidden = !want;
         canvas.style.pointerEvents = want ? 'auto' : 'none';
     }
@@ -1117,6 +1139,7 @@
         narrowNow = isNarrow();
         if (layer) layer.classList.toggle('is-narrow', narrowNow);
         if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
+        if (overlayMode && !(playing && narrowNow)) bar.append(lookChip());
         if (bar.childNodes.length) chrome.append(bar);
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
         placeChrome();
@@ -1390,6 +1413,7 @@
         }
         const foot = el('div', 'stage-sheet-foot');
         if (Object.keys(soundsOf()).length) foot.append(soundChip());
+        if (overlayMode) foot.append(lookChip());
         const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave the game' });
         leave.addEventListener('click', () => { closeSheet(); ask('stage_input', { input: { type: 'leave' } }, 'leave'); });
         foot.append(leave);
