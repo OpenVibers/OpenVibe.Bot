@@ -1869,3 +1869,8 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 .stage-layer.is-overlay .stage-me, .stage-layer.is-overlay .stage-pad { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay.bar-bottom .stage-bar { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay.bar-bottom .stage-you, .stage-layer.is-overlay.bar-bottom .stage-me { bottom: max(calc(14% + 58px), calc(var(--stage-safe-b, 0px) + 58px)); }
+
+/* The Overlay choice is a quiet, small pill on a phone (12-12, Maticus's cockpit at 390 px: "Overlay: full" took a second row of
+   the bar in the middle of the picture, as loud as Play). Play stays the bar's one strong chip. */
+.stage-layer.is-overlay.is-narrow .stage-chip.stage-look { min-height: 30px; padding: 0 10px; font-size: .75rem; font-weight: 600; background: rgba(10, 12, 16, .55); border-color: rgba(255, 255, 255, .18); }
+@media (pointer: coarse) { .stage-layer.is-overlay.is-narrow .stage-chip.stage-look { position: relative; } .stage-layer.is-overlay.is-narrow .stage-chip.stage-look::after { content: ""; position: absolute; inset: -7px -2px; } }
