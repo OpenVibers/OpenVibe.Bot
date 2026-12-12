@@ -109,6 +109,13 @@
         canvas.addEventListener('pointercancel', endAim);
         if (typeof ResizeObserver === 'function') new ResizeObserver(size).observe(layer);
         win.addEventListener('resize', size);
+        if (overlayMode) {
+            // Any touch, move or key anywhere in the panel (the robot's controls too) keeps the chips up.
+            for (const ev of ['pointerdown', 'pointermove', 'wheel']) doc.addEventListener(ev, wake, { passive: true, capture: true });
+            doc.addEventListener('keydown', wake, true);
+            doc.addEventListener('focusin', wake, true);
+            wake();
+        }
         size();
     }
     /** The video's rectangle in the layer: its own shape when a <video> shows it, else 16:9, fitted inside. */
@@ -174,6 +181,35 @@
         hitOn();
         size();
         loop();
+    }
+    // Immersion (12-12, plan 10j; the owner on Maticus's cockpit over his stream: "real immersion breaker"): over a
+    // stream, while you play, the game's chips and your card fade after a few seconds with no touch, move or key, and
+    // the robot's own controls dim (they stay where they are and still answer). The next touch brings them back. The
+    // page is told (ov-bot-idle) so its own chips can fade with them, and tells the stage of a touch on its side
+    // (ov-stage-wake). Never while a sheet is open, a tool is armed or the keyboard is in the chips, nor for someone
+    // not playing (the Play chip stays).
+    const IDLE_MS = 3500;
+    let idleTimer = 0;
+    let idleNow = false;
+    function setIdle(on) {
+        if (on === idleNow || !layer) return;
+        idleNow = on;
+        layer.classList.toggle('is-idle', on);
+        doc.documentElement.classList.toggle('stage-idle', on);
+        const main = doc.querySelector('#panel');
+        const origins = (main && main.dataset.parentOrigins ? main.dataset.parentOrigins.split(' ') : []).filter(Boolean);
+        if (win.parent !== win) for (const origin of origins) { try { win.parent.postMessage({ type: 'ov-bot-idle', idle: on }, origin); } catch { /* not that origin */ } }
+    }
+    function idleCheck() {
+        idleTimer = 0;
+        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
+        setIdle(true);
+    }
+    function wake() {
+        if (!overlayMode || !layer) return;
+        setIdle(false);
+        if (idleTimer) win.clearTimeout(idleTimer);
+        idleTimer = win.setTimeout(idleCheck, IDLE_MS);
     }
     let told = false;
     /** Once a page: a panel framed under a stream tells the page that its stage has a game (it plays over the video). */
@@ -1033,6 +1069,7 @@
     }
     function renderChrome() {
         if (!chrome) return;
+        if (!playing) setIdle(false);
         chrome.textContent = '';
         const game = frame && frame.game;
         if (!game) return;
@@ -1395,6 +1432,7 @@
                 paintDeck();
                 return;
             }
+            if (d.type === 'ov-stage-wake') { wake(); return; }
             if (d.type !== 'ov-bot-video') return;
             const w = Number(d.width); const h = Number(d.height);
             const next = w > 0 && h > 0 ? Math.min(4, Math.max(0.25, w / h)) : null;
@@ -1404,6 +1442,7 @@
     let toastTimer = 0;
     function toast(text) {
         if (!chrome) return;
+        wake();
         let t = chrome.querySelector('.stage-toast');
         if (!t) { t = el('p', 'stage-toast', { role: 'status' }); chrome.append(t); }
         t.textContent = text;
