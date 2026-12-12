@@ -199,8 +199,17 @@ meta: {
   actions: 'Upgrades',                // the button that opens a player's moves (view.players[id].actions)
   options: [ … ],                     // what the owner can change without code: see Options
   controls: { bar: 'bottom' },        // where the buttons sit unless the owner moves them (below)
+  backdrop: 'tank',                   // what it is drawn on with no stream under it: tank, sky, space, grass, night, plain
+  area: 'picture',                    // or 'fill': the play area is the whole player, bars and all (below)
+  bleed: 0.04,                        // 0 to 0.1: art may run that share past the play area's edges
 }
 ```
+
+**The play area.** Over a stream the play area is the picture exactly as the page draws it (letterboxed, cropped or
+filling), so `x` and `y` from 0 to 1 are its edges on every screen. `area: 'fill'` makes it the whole player instead, the
+bars too, for a game that is a frame around everything. `bleed` lets art drawn a little outside 0 to 1 (a cockpit's frame
+at `x: -0.03`) show past the edges instead of being cut there. In OBS, the overlay link takes `?fill=1` (the whole
+source) or `?aspect=16:9`; with no stream under it (the play page) the game sits on its `backdrop`.
 
 `input` defaults to `{ tap: true, aim: false, keys: [] }`. `a` and `b` name the A and B buttons on a phone's pad (the
 direction keys show on a phone only when the game takes no taps).

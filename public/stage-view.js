@@ -143,7 +143,9 @@
         box = { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h };
         // The page's own measure of the drawn picture wins over the guess (12-12, Maticus: on a PC the cockpit stopped short
         // of the sides and the foot): the play area is exactly the picture, whatever its fit, letterbox or crop.
-        if (fillAll) box = { x: 0, y: 0, w: r.width, h: r.height };
+        // The game's own choice (meta.area 'fill', 12-12): the whole player, bars and all.
+        const gameFills = !!(overlayMode && frame && frame.game && frame.game.area === 'fill');
+        if (fillAll || gameFills) box = { x: 0, y: 0, w: r.width, h: r.height };
         else if (overlayMode && pageRect && !askedAspect) {
             const x = Math.max(0, Math.min(r.width - 8, pageRect.x)), y = Math.max(0, Math.min(r.height - 8, pageRect.y));
             box = { x, y, w: Math.max(8, Math.min(r.width - x, pageRect.w)), h: Math.max(8, Math.min(r.height - y, pageRect.h)) };
@@ -186,6 +188,7 @@
         if (!layer) return;
         layer.hidden = false;
         layer.classList.toggle('has-game', !!m.game);
+        { const fills = !!(m.game && m.game.area === 'fill'); if (fills !== layer.__ovsFills) { layer.__ovsFills = fills; size(); } }
         if (backdropOn) layer.dataset.backdrop = (m.game && m.game.backdrop) || 'plain';
         if (overlayMode && m.game) { readLook(); layer.dataset.look = look; }   // the owner's phone default may have changed
         // The page hears of the game in either mode (12-12): only the panel told it, and on a phone the frame is the overlay
@@ -472,7 +475,9 @@
         if (!frame || !frame.game) return;
         const area = playArea();   // the game draws in its own area (the whole video unless its owner chose a part)
         g.save();
-        g.beginPath(); g.rect(area.x, area.y, area.w, area.h); g.clip();
+        // meta.bleed (0 to 0.1, 12-12): art may run that share past the area's edges, inside the layer.
+        const bl = Math.max(0, Math.min(0.1, Number(frame.game.bleed) || 0));
+        g.beginPath(); g.rect(area.x - bl * area.w, area.y - bl * area.h, area.w * (1 + 2 * bl), area.h * (1 + 2 * bl)); g.clip();
         // A shake (an effect) moves the whole world a little for a moment.
         const sh = shakeAt(t);
         const box = sh ? { ...area, x: area.x + sh.x * area.h, y: area.y + sh.y * area.h } : area;
