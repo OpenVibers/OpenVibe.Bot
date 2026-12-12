@@ -334,7 +334,7 @@ function cleanKindProps(kind, p) {
             sounds[ev] = { asset: String(v.asset), ext: ['mp3', 'ogg', 'wav'].includes(v.ext) ? v.ext : 'mp3', volume: num(v.volume, 0, 1, 0.8) };
         }
         const controls = p.controls == null ? null : cleanControls(p.controls);
-        return { template: p.template ? str(p.template, 'template', 40) : '', settings: cleanSettings(p.settings), styles, options, ...(Object.keys(sounds).length ? { sounds } : {}), ...(controls ? { controls } : {}) };
+        return { template: p.template ? str(p.template, 'template', 40) : '', settings: cleanSettings(p.settings), styles, options, ...(Object.keys(sounds).length ? { sounds } : {}), ...(controls ? { controls } : {}), ...(BACKDROPS.includes(p.backdrop) ? { backdrop: p.backdrop } : {}) };
     }
     if (kind === 'text') {
         const text = str(p.text, 'text', 280, { required: true });
@@ -473,6 +473,10 @@ const LIMITS = Object.freeze({ sprites: 300, dots: 600, shapes: 200, events: 40,
 // A game's looks and a look's animations (12-12, Maticus: Shrimp Quest's 12 were full and a pack's LOOI mech was dropped without a
 // word): room for several playable characters with bosses and effects; over it is an error that says so, never a silent cut.
 const MAX_LOOKS = 48;
+// What a game is drawn on when no stream is under it (12-12, Maticus: "confirm the Games page can run Shrimp Quest on its
+// own without a stream. If it can, we just add the tank background and it's playable"): the play page and the Stage
+// page's preview; never over a stream.
+const BACKDROPS = ['tank', 'sky', 'space', 'grass', 'night', 'plain'];
 const MAX_ANIMS = 16;
 // A shape in the world, under the sprites (z below 0) or over them: a box, a circle, a ring, a line, a polygon, a star or
 // words. Sizes are shares of the play area's height (w and x2 of its width).
@@ -736,4 +740,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { MAX_LOOKS, MAX_ANIMS, LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { MAX_LOOKS, MAX_ANIMS, BACKDROPS, LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };

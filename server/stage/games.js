@@ -290,6 +290,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     }
 
     // ── What viewers see and send ───────────────────────────────────────────────────────────────────────────────
+    /** The owner's choice of backdrop (the Look tab), else the game's own (meta.backdrop), else none. */
+    const backdropOf = (g) => (g.element.props && g.element.props.backdrop) || (g.meta && g.meta.backdrop) || null;
     const canSee = (el, viewer) => el.enabled && (el.visible === 'everyone' || (el.visible === 'signed_in' && viewer.signedIn) || (el.visible === 'owner' && ['owner', 'mod'].includes(viewer.role)));
     async function frameFor(robotId, viewer) {
         const list = await elementsOf(robotId);
@@ -301,6 +303,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             ...(viewer.playerId && g.players0 && g.players0[viewer.playerId] ? { you: g.players0[viewer.playerId] } : {}),
             join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
             picker: (g.meta && g.meta.picker) || 'sprite',
+            backdrop: backdropOf(g),
             controls: cleanControls((g.element.props && g.element.props.controls) || (g.meta && g.meta.controls) || {}),
             // The game's own: its characters' drawn art, what its events look like, how viewers play, and (for the
             // owner and Mods) its tools.
@@ -592,7 +595,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         return {
             game: {
                 element: g.element.id, name: m.name || g.element.name, styles: stylesOf(g), join: m.join || 'Join', tap: '', tick_hz: m.tick_hz || 10,
-                picker: m.picker || 'sprite', art: m.art || {}, effects: m.effects || {}, input: cleanInput({}), settings: g.settings,
+                picker: m.picker || 'sprite', backdrop: backdropOf(g), art: m.art || {}, effects: m.effects || {}, input: cleanInput({}), settings: g.settings,
                 can_play: false, playing: false, actions_label: m.actions || 'Your moves', you_labels: m.you || {},
             },
             styles: (g.element.props && g.element.props.styles) || {},
@@ -784,7 +787,7 @@ function metaOf(meta, fallbackName) {
     return {
         name: typeof m.name === 'string' ? m.name.slice(0, 60) : fallbackName,
         tick_hz: Math.min(20, Math.max(2, Number(m.tick_hz) || 10)),
-        styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, 12) : [],
+        styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, require('./catalog').MAX_LOOKS) : [],
         join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
         tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
         // How the join picker shows the styles: drawn as the game draws them, or as plain colours (a paint game).
@@ -795,6 +798,8 @@ function metaOf(meta, fallbackName) {
         // The events its view sends (for sounds on the Stage page): { eat: 'A shrimp eats a pellet' }.
         events: Object.fromEntries(Object.entries(m.events && typeof m.events === 'object' ? m.events : {}).filter(([k, v]) => /^[A-Za-z0-9_-]{1,32}$/.test(k) && typeof v === 'string').slice(0, 16).map(([k, v]) => [k, v.slice(0, 60)])),
         ...(typeof m.description === 'string' ? { description: m.description.slice(0, 280) } : {}),
+        // What it is drawn on with no stream under it (the play page): one of catalog's BACKDROPS.
+        ...(require('./catalog').BACKDROPS.includes(m.backdrop) ? { backdrop: m.backdrop } : {}),
         art: cleanArt(m.art),
         tools: Array.isArray(m.tools) ? cleanTools(m.tools) : (m.events && typeof m.events === 'object' && m.events.food ? cleanTools(LEGACY_TOOLS) : []),
         effects: cleanEffects(m.effects),

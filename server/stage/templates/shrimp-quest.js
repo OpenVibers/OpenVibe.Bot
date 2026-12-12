@@ -27,6 +27,7 @@ const META = {
   join: 'Pick your shrimp',
   tap: 'Tap to swim there',
   actions: 'Upgrades',
+  backdrop: 'tank',
   events: { eat: 'A shrimp eats a pellet', food: 'Food drops in', upgrade: 'A shrimp gets an upgrade' },
   // What each event looks like on every screen, and the owner's tools (the stage kit: any game declares its own).
   effects: {

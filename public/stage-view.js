@@ -60,6 +60,9 @@
     // source; ?aspect=16:9 (or 9:16, 4:3, 1.6) is that shape, fitted. Without either, the stream's own shape as before.
     const askedQ = (() => { try { return new URLSearchParams(win.location.search || ''); } catch { return new URLSearchParams(''); } })();
     const fillAll = askedQ.get('fill') === '1';
+    // ?backdrop=1: no stream under this stage (the play page, the Stage page's preview): the game's backdrop is drawn
+    // under it, the whole play area takes taps and the Overlay look (for a stream) is not offered (12-12).
+    const backdropOn = askedQ.get('backdrop') === '1';
     const askedAspect = (() => {
         const m = /^(\d+(?:\.\d+)?)(?:[:x/](\d+(?:\.\d+)?))?$/.exec(String(askedQ.get('aspect') || '').trim());
         const v = m ? Number(m[1]) / (m[2] ? Number(m[2]) : 1) : NaN;
@@ -156,7 +159,7 @@
         const A = playArea();
         // Live sends the video's shape and keeps its own bar above this layer (it takes its presses): the whole picture
         // is the game's. Any other page: the bottom strip stays the player's.
-        const bottom = overlayMode && !pageAspect ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
+        const bottom = overlayMode && !pageAspect && !backdropOn ? Math.min(A.y + A.h, box.y + box.h * 0.86) : A.y + A.h;
         Object.assign(hit.style, { left: `${A.x}px`, top: `${A.y}px`, width: `${A.w}px`, height: `${Math.max(0, bottom - A.y)}px` });
         placeElements();
         if (elsBox) for (const d of elsBox.querySelectorAll('.stage-deck')) d.classList.toggle('is-compact', box.w > 0 && box.w < 560);
@@ -183,6 +186,7 @@
         if (!layer) return;
         layer.hidden = false;
         layer.classList.toggle('has-game', !!m.game);
+        if (backdropOn) layer.dataset.backdrop = (m.game && m.game.backdrop) || 'plain';
         if (overlayMode && m.game) { readLook(); layer.dataset.look = look; }   // the owner's phone default may have changed
         // The page hears of the game in either mode (12-12): only the panel told it, and on a phone the frame is the overlay
         // from the start, so Live kept the layer above its 83 px bar and the game's box was squeezed into the top of the
@@ -1164,7 +1168,7 @@
         narrowNow = isNarrow();
         if (layer) layer.classList.toggle('is-narrow', narrowNow);
         if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
-        if (overlayMode && !(playing && narrowNow)) bar.append(lookChip());
+        if (overlayMode && !backdropOn && !(playing && narrowNow)) bar.append(lookChip());
         if (bar.childNodes.length) chrome.append(bar);
         renderYou();   // the chrome was rebuilt: this viewer's own card with it
         placeChrome();
@@ -1438,7 +1442,7 @@
         }
         const foot = el('div', 'stage-sheet-foot');
         if (Object.keys(soundsOf()).length) foot.append(soundChip());
-        if (overlayMode) foot.append(lookChip());
+        if (overlayMode && !backdropOn) foot.append(lookChip());
         const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave the game' });
         leave.addEventListener('click', () => { closeSheet(); ask('stage_input', { input: { type: 'leave' } }, 'leave'); });
         foot.append(leave);

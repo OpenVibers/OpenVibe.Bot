@@ -1064,6 +1064,9 @@
         // 12-12 (Maticus): how many of the game's looks are used, every look it keeps (a pack's too, even when the game's list
         // does not name it), and a way to rename or delete each.
         const MAX_LOOKS = 48;
+        // With no stream under it (the play page, the preview above): the game's own background or one picked here (12-12).
+        const BACKDROP_CHOICES = [['', 'The game\'s own'], ['tank', 'Tank'], ['sky', 'Sky'], ['space', 'Space'], ['grass', 'Grass'], ['night', 'Night'], ['plain', 'Plain']];
+        panes.look.append(field('Background with no stream under it', chips(BACKDROP_CHOICES, p.backdrop || '', (v) => { if (v) p.backdrop = v; else delete p.backdrop; }, 'Background')));
         const lookCount = el('p', 'se-look-count', { 'aria-live': 'polite' });
         const lookList = el('div', 'se-looks');
         panes.look.append(lookCount, lookList);
@@ -1590,7 +1593,9 @@
     document.addEventListener('click', (e) => {
         const btn = e.target && e.target.closest ? e.target.closest('[data-se-obs-copy]') : null;
         if (!btn) return;
-        const input = document.querySelector('[data-se-obs]');
+        // The link in the button's own row (the OBS link, the play page's link).
+        const row = btn.closest('.se-obs-row');
+        const input = (row && row.querySelector('[data-se-obs]')) || document.querySelector('[data-se-obs]');
         if (!input) return;
         const said = (word) => { btn.textContent = word; setTimeout(() => { btn.textContent = 'Copy'; }, 1600); };
         const select = () => { input.focus(); input.select(); said('Selected'); };

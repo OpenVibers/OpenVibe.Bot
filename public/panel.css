@@ -1881,3 +1881,36 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 .se-look-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .se-look-tools .se-input { flex: 1 1 120px; min-width: 0; }
 .se-look-del[data-sure] { color: var(--danger, #ef4444); border-color: currentColor; }
+
+/* A game with no stream under it (12-12, Maticus: "add the tank background and it's playable"): the play page and the
+   Stage page's preview ask for it (?backdrop=1); never over a stream. Art, like the game's own colours. */
+.stage-layer[data-backdrop] { --bd-a: #26364a; --bd-b: #121a26; background: linear-gradient(180deg, var(--bd-a), var(--bd-b)); }
+.stage-layer[data-backdrop="tank"] {
+    background:
+        radial-gradient(ellipse 60% 40% at 22% -6%, rgba(255, 255, 255, .22), transparent 70%),
+        repeating-linear-gradient(104deg, rgba(255, 255, 255, .045) 0 2.5%, transparent 2.5% 8%),
+        radial-gradient(ellipse 34% 3% at 26% 93%, rgba(120, 90, 40, .28), transparent 70%),
+        radial-gradient(ellipse 26% 2.5% at 74% 96%, rgba(120, 90, 40, .22), transparent 70%),
+        linear-gradient(180deg, transparent 86%, #d8bb7d 86%, #b08d55 100%),
+        linear-gradient(180deg, #2a93bd 0%, #146b93 48%, #0b4566 86%);
+}
+.stage-layer[data-backdrop="tank"]::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .55;
+    background-image: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .7) 0 2px, transparent 3px),
+        radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .5) 0 1.5px, transparent 2.5px);
+    background-size: 140px 220px, 90px 160px; background-position: 20px 0, 70px 40px;
+    animation: stage-bubbles 9s linear infinite;
+}
+@keyframes stage-bubbles { to { background-position: 20px -220px, 70px -120px; } }
+.stage-layer[data-backdrop="sky"] { background: linear-gradient(180deg, transparent 84%, #5aa04a 84%, #3f7d36 100%), linear-gradient(180deg, #6fb7ee 0%, #a9d6f5 60%, #dff0fb 84%); }
+.stage-layer[data-backdrop="space"] {
+    background: radial-gradient(circle at 20% 30%, rgba(255, 255, 255, .9) 0 1px, transparent 1.5px) 0 0 / 97px 89px,
+        radial-gradient(circle at 70% 60%, rgba(255, 255, 255, .7) 0 1px, transparent 1.5px) 0 0 / 131px 113px,
+        radial-gradient(ellipse 50% 40% at 80% 20%, rgba(120, 80, 200, .35), transparent 70%),
+        linear-gradient(180deg, #0b0d1f, #05060f);
+}
+.stage-layer[data-backdrop="grass"] { background: linear-gradient(180deg, #9fd27c 0%, #6fae4c 60%, #4c8a34 100%); }
+.stage-layer[data-backdrop="night"] { background: radial-gradient(circle at 82% 16%, #f4f1d6 0 2.2%, transparent 2.6%), linear-gradient(180deg, #1b2350 0%, #2b1f4a 70%, #120f25 100%); }
+.stage-layer[data-backdrop="plain"] { --bd-a: #2a3444; --bd-b: #161c26; }
+@media (prefers-reduced-motion: reduce) { .stage-layer[data-backdrop="tank"]::before { animation: none; } }
+html[data-ov-motion="off"] .stage-layer[data-backdrop="tank"]::before { animation: none; }
