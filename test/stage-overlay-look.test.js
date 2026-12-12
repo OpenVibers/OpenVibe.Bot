@@ -69,4 +69,17 @@ assert.match(pcss, /\.stage-layer\.is-overlay \.stage-me, \.stage-layer\.is-over
 assert.match(src, /const floor = overlayMode \? \(safeB > 0 \? L\.height - safeB : L\.height \* 0\.86\) : L\.height;/);
 assert.match(src, /if \(px !== safeB\) \{ safeB = px; placeChrome\(\); \}/);
 assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8'), /\.stage-layer\.is-overlay\.is-narrow \.stage-chip\.stage-look \{ min-height: 30px;/, 'a quiet pill on a phone; Play stays the strong one');
+// The page's measure of the drawn picture is the play area (12-12, Maticus: gaps at the sides and foot on a PC).
+assert.match(src, /else if \(overlayMode && pageRect && !askedAspect\) \{\n\s+const x = Math\.max\(0, Math\.min\(r\.width - 8, pageRect\.x\)\)/);
+assert.match(src, /if \(next !== pageAspect \|\| moved\) \{ pageAspect = next; pageRect = rect; size\(\); \}/);
+// OBS and other pages: ?fill=1 is the whole source, ?aspect=W:H a fitted shape (12-12).
+assert.match(src, /const fillAll = askedQ\.get\('fill'\) === '1';/);
+assert.match(src, /const aspect = askedAspect \|\| pageAspect \|\|/);
+assert.match(src, /if \(fillAll\) box = \{ x: 0, y: 0, w: r\.width, h: r\.height \};/);
+{
+    const m = /const askedAspect = \(\(\) => \{([\s\S]*?)\n    \}\)\(\);/.exec(src);
+    const parse = (v) => new Function('askedQ', `${m[1]}`)({ get: () => v });
+    assert.strictEqual(parse('16:9'), 16 / 9); assert.strictEqual(parse('9:16'), 9 / 16); assert.strictEqual(parse('1.6'), 1.6);
+    assert.strictEqual(parse('nonsense'), null); assert.strictEqual(parse('100:1'), 4, 'kept between 1:4 and 4:1');
+}
 console.log('stage overlay look: all checks passed');

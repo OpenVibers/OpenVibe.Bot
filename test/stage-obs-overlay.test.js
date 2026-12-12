@@ -62,9 +62,11 @@ const { boot, check, done } = require('./helpers/app');
 
         await check('the owner\'s Stage page gives the link, with Copy', async () => {
             const editor = await (await fetch(`${t.base}/panel/${robot.id}/stage`, { headers: cookie(alex) })).text();
-            assert.match(editor, new RegExp(`<input id="se-obs-url" class="se-obs-url" type="text" readonly value="[^"]*/stage/overlay/${robot.id}" data-se-obs><button class="se-btn" type="button" data-se-obs-copy>Copy</button>`));
+            assert.match(editor, new RegExp(`<input id="se-obs-url" class="se-obs-url" type="text" readonly value="[^"]*/stage/overlay/${robot.id}\\?fill=1" data-se-obs><button class="se-btn" type="button" data-se-obs-copy>Copy</button>`));
             assert.match(editor, /add a Browser source with this link over your camera/);
             assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-editor.js'), 'utf8'), /closest\('\[data-se-obs-copy\]'\)/);
+            // 12-12 (Maticus's cockpit for OBS): the link fills the source; another shape is one word away.
+            assert.match(editor, /end the link with \?aspect=16:9, \?aspect=9:16 for a phone stream/);
         });
     } finally {
         for (const s of socks) { try { s.close(); } catch { /* closed */ } }
