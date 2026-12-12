@@ -68,4 +68,5 @@ assert.match(pcss, /\.stage-layer\.is-overlay \.stage-me, \.stage-layer\.is-over
 // A piece the owner placed keeps above the page's controls too: the floor is the page's own measure when it gave one.
 assert.match(src, /const floor = overlayMode \? \(safeB > 0 \? L\.height - safeB : L\.height \* 0\.86\) : L\.height;/);
 assert.match(src, /if \(px !== safeB\) \{ safeB = px; placeChrome\(\); \}/);
+assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8'), /\.stage-layer\.is-overlay\.is-narrow \.stage-chip\.stage-look \{ min-height: 30px;/, 'a quiet pill on a phone; Play stays the strong one');
 console.log('stage overlay look: all checks passed');
