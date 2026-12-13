@@ -74,7 +74,10 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         const kinds = deskKinds(offered).filter((k) => KINDS.has(k));
         if (!kinds.length) return null;
         const owner = await domain.devices.ownerOf(device);
-        if (owner === subject && device.agent_computer) return { device, shared: false, trust: 'user-owned', offered, kinds };
+        // sandboxed (12-13): the owner's own machine may be a desk host for other people too; its Link then runs every desk
+        // in a sandbox whose browsing needs Network's egress plan, so Run must prepare one for the owner's sessions as well
+        // (the owner's computers on ov-node-01 never drew a frame: Network answered 404 for the desk's plan).
+        if (owner === subject && device.agent_computer) return { device, shared: false, trust: 'user-owned', offered, kinds, sandboxed: sandboxed(offered) };
         if (!sandboxed(offered)) return null;
         const lent = kinds.filter((k) => (k === 'desktop' ? device.shared_desktops : device.shared_desks));
         if (!lent.length) return null;
@@ -109,7 +112,7 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
             const specs = require('../machine-specs').summary(typeof d.specs === 'string' ? JSON.parse(d.specs) : d.specs);
             hosts.push({ machine_id: d.id, trust: u.trust, shared: u.shared, online, region: null, kinds: u.kinds, max_browser_desks: rm.max, used: rm.used, ...(specs ? { specs } : {}),
                 free: online ? Math.floor(rm.free / COST[want]) : 0,
-                ...(u.shared ? { limits: u.offered.desk.limits || null } : { name: d.name || null }) });
+                ...(u.shared ? { limits: u.offered.desk.limits || null } : { name: d.name || null }), ...(u.sandboxed ? { sandboxed: true } : {}) });
         }
         res.set('Cache-Control', 'no-store').json({ hosts });
     }));
