@@ -300,6 +300,9 @@ function loadConfig(env = process.env) {
             maxPerIp: Math.max(1, int(env.BOT_WATCH_MAX_PER_IP, 20)),
             maxPerRobot: Math.max(1, int(env.BOT_WATCH_MAX_PER_ROBOT, 500)),
         },
+        // A rented machine joins as OpenVibe's (plan S12, 12-13): only BOT_RENTAL_OWNER (Run's compute owner, a usr_… id)
+        // may have Run mint rental pairing codes, and only that owner's rental pairings bind. Unset: rentals never join.
+        rentals: { owner: /^usr_[0-9A-HJKMNP-TV-Z]{26}$/.test(trim(env.BOT_RENTAL_OWNER || '')) ? trim(env.BOT_RENTAL_OWNER) : null },
         installer: {
             scriptUrl: trim(env.BOT_INSTALLER_URL || 'https://openvibe.link/install'),
             sourceUrl: installerSource,
