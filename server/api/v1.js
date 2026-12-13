@@ -896,6 +896,44 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const { device, subject } = await screenOwner(req);
         res.json({ machine_id: device.id, ...(await machineScreen.input(device, subject, req.body || {})) });
     }));
+    // Official or community (12-13, the owner: "only owner rank should be able to mark a node official"). An official
+    // machine is OpenVibe's own: Run places everyone's work there by default; a community machine only takes the work of
+    // people who chose to use community machines.
+    r.put('/machines/:id/official', manage, wrap(async (req, res) => {
+        if (req.principal.kind !== 'user') fail(401, 'bot.sign_in', 'sign in to do that');
+        if (!req.principal.owner) fail(403, 'bot.owner_only', 'Only the owner marks a machine official.');
+        if (typeof (req.body && req.body.official) !== 'boolean') fail(422, 'bot.invalid_input', 'official is true or false');
+        const device = await domain.devices.get(String(req.params.id || '').slice(0, 64));
+        if (!device || device.revoked_at) fail(404, 'bot.not_found', 'no such machine');
+        const row = await domain.machines.setOfficial(device.id, req.body.official, req.principal.subject);
+        res.json({ machine_id: row.id, official: row.official, official_at: row.official_at, official_by: row.official_by });
+    }));
+    // The machines that serve other people, for anyone (how-it-works pages, Run, the hub): official ones by name, a
+    // community one never names its owner or its own name, only what it lends and how big it is. No address, no LAN.
+    r.get('/nodes', wrap(async (req, res) => {
+        const rows = await domain.machines.listSharedNodes();
+        const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+        const nodes = rows.map((d, i) => {
+            const s = json(d.specs, {}) || {};
+            const lends = [...(d.shared_desks ? ['browser desks'] : []), ...(d.shared_desktops ? ['desktops'] : []), ...(d.shared_jobs ? ['jobs'] : []),
+                ...(d.ai_models ? ['AI models'] : [])];
+            return {
+                id: d.official ? d.id : `community-${i + 1}`, name: d.official ? (d.name || 'OpenVibe machine') : 'Community machine',
+                official: !!d.official, official_since: d.official ? d.official_at : null, online: !!(hub && hub.isOnline && hub.isOnline(d.id)),
+                lends, roles: Array.isArray(json(d.roles, [])) ? json(d.roles, []) : [],
+                specs: {
+                    cpu: s.cpu && s.cpu.model ? String(s.cpu.model).replace(/\s+/g, ' ').slice(0, 80) : null, cores: n(s.cpu && s.cpu.cores), threads: n(s.cpu && s.cpu.threads),
+                    memory_gb: s.memory_mb ? Math.round(Number(s.memory_mb) / 102.4) / 10 : null, disk_gb: n(s.disk_total_gb),
+                    gpus: Array.isArray(s.gpus) ? s.gpus.map((g) => [g.vendor, g.model].filter(Boolean).join(' ').slice(0, 80)).slice(0, 4) : [],
+                    arch: s.arch || null, os: s.os_name || null, virtual: s.virtualization || null,
+                },
+            };
+        });
+        const count = (f) => nodes.filter(f).length;
+        res.set('Cache-Control', 'public, max-age=30');
+        res.json({ nodes, counts: { official: count((x) => x.official), community: count((x) => !x.official), online_official: count((x) => x.official && x.online),
+            online_community: count((x) => !x.official && x.online) }, as_of: new Date().toISOString() });
+    }));
     // The owner lets their watches probe from the machine, or stops them (never Watch itself). The network's hub
     // does the same for the person from their own session (plan L34), never for an app acting for them.
     r.post('/machines/:id/watch-probe', manage, wrap(async (req, res) => {

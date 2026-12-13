@@ -35,6 +35,8 @@ function userPrincipal(claims) {
     return {
         kind: 'user', subject, username: claims.username || null, name: claims.display_name || claims.username || null,
         avatar: claims.avatar_url || null, role: claims.role || 'user',
+        // The owner rank (12-13): only it marks a machine official.
+        owner: contracts.staff.atLeast(claims, 'owner'),
     };
 }
 
