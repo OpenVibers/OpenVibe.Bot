@@ -69,6 +69,13 @@ const { boot, check, done } = require('./helpers/app');
         assert.ok(!('name' in by[host.deviceId]), 'another person\'s machine name is not shown');
         const carols = (await t.call('GET', '/api/v1/desk-hosts', asRun(carol.subject))).json.hosts.map((h) => h.machine_id);
         assert.deepStrictEqual(carols, [host.deviceId], 'carol sees the shared host, not bob\'s own machine');
+        assert.ok(!('sandboxed' in by[own.deviceId]), 'a plain own machine: nothing to prepare for');
+        // 12-13: the owner of a sandboxed desk host sees it as their own machine, marked sandboxed, so Run prepares the desk's
+        // egress plan for them too (the owner's computers on ov-node-01 drew no frame: Network had no plan for the desk).
+        await t.domain.machines.setAgentComputer(host.deviceId, true);
+        const alexs = (await t.call('GET', '/api/v1/desk-hosts', asRun(alex.subject))).json.hosts.find((h) => h.machine_id === host.deviceId);
+        assert.deepStrictEqual([alexs.trust, alexs.shared, alexs.sandboxed], ['user-owned', false, true]);
+        await t.domain.machines.setAgentComputer(host.deviceId, false);
     });
 
     let lease;
