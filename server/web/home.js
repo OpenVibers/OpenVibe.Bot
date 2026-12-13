@@ -42,7 +42,7 @@ const HOME_CSP = [
     "media-src 'self' blob: https:",
     // The navbar asks the Network for the session, menus and notifications (events: realtime and release notices).
     // The navbar's Messages count asks Chat (openvibe-shared 4.130.0).
-    "connect-src 'self' https://openvibe.network https://openvibe.events https://cloudflareinsights.com https://openvibe.chat",
+    "connect-src 'self' https://openvibe.network https://openvibe.media https://openvibe.events https://cloudflareinsights.com https://openvibe.chat",
     "frame-src 'self' https://openvibe.network https://openvibe.chat",
     "frame-ancestors 'none'",
     "object-src 'none'",
