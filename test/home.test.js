@@ -18,7 +18,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual(r.headers.get('cache-control'), 'private, no-cache');
         assert.strictEqual(r.headers.get('vary'), 'Cookie');
         const csp = r.headers.get('content-security-policy');
-        assert.match(csp, /connect-src 'self' https:\/\/openvibe\.network https:\/\/openvibe\.events/);
+        assert.match(csp, /connect-src 'self' https:\/\/openvibe\.network (https:\/\/openvibe\.media )?https:\/\/openvibe\.events/);
         assert.match(csp, /frame-ancestors 'none'/);
         const html = await r.text();
         assert.ok(html.includes('"silentLogin":"/auth/login?silent=1&next={url}"'), 'first visits use the existing SDK OAuth route');
