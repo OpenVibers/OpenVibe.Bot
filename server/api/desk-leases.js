@@ -42,8 +42,8 @@ function refusalStatus(code) {
 function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) => next() }) {
     const r = express.Router();
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-    // The owners whose shared desk hosts are OpenVibe's own (first-party); every other shared host is community.
-    const firstParty = new Set((config.deskHosts && config.deskHosts.firstPartyOwners) || []);
+    // A shared desk host is first-party where the owner rank marked it official (12-13), community otherwise.
+    void config;
 
     /** Only Run, with bot.desk.session, acting for a person (X-OV-Subject). → that person's subject */
     function runFor(req) {
@@ -78,7 +78,7 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         if (!sandboxed(offered)) return null;
         const lent = kinds.filter((k) => (k === 'desktop' ? device.shared_desktops : device.shared_desks));
         if (!lent.length) return null;
-        return { device, shared: true, trust: firstParty.has(owner) ? 'first-party' : 'community', offered, kinds: lent };
+        return { device, shared: true, trust: device.official ? 'first-party' : 'community', offered, kinds: lent };
     }
     /** The room on a machine in half desks (the plugin's own count: a browser desk 1, a whole desktop 2, max_desks × 2). */
     async function room(device, offered) {

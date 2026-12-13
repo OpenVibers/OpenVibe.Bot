@@ -43,7 +43,7 @@ function aiOfferOf(capabilities) {
 }
 
 function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log = console, now = () => Date.now(), intervalMs = 60_000, settleMs = 2_000, firstPartyOwners = [] }) {
-    const firstParty = new Set(firstPartyOwners);
+    void firstPartyOwners;   // 12-13: trust is the machine's own mark now (devices.official)
     let timer = null;
     let soon = null;
     let running = null;
@@ -80,10 +80,11 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
         }
         // Desk hosts that serve other people (contracts 0.223.0, Desks plan D6): a browser desk per session for anyone,
         // each in its own sandbox there, placed by OpenVibe.Run and leased through Bot (api/desk-leases.js). Community,
-        // or first-party for the owners configured as OpenVibe's own (BOT_FIRST_PARTY_DESK_OWNERS).
+        // or first-party where the owner rank marked the machine official (12-13; it was every machine of the owners in
+        // BOT_FIRST_PARTY_DESK_OWNERS).
         // Whole desktops too where the owner lends them (shared_desktops, Link v0.65.0): worker:desktop.
         const shared = await db.many(
-            `SELECT d.id, d.capabilities, d.owner_subject, d.shared_desks, d.shared_desktops, r.owner_subject AS robot_owner
+            `SELECT d.id, d.capabilities, d.owner_subject, d.shared_desks, d.shared_desktops, d.official, r.owner_subject AS robot_owner
              FROM devices d LEFT JOIN robots r ON r.id = d.robot_ids ->> 0
              WHERE d.revoked_at IS NULL AND (d.shared_desks = true OR d.shared_desktops = true) ORDER BY d.id`);
         for (const row of shared) {
@@ -95,7 +96,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
             const owner = row.owner_subject || row.robot_owner;
             const offer = {
                 offer_id: `desk:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
-                trust: firstParty.has(owner) ? 'first-party' : 'community',
+                trust: row.official ? 'first-party' : 'community',
                 capabilities: lent,
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'per-second', marginal_usd_per_unit: 0, unit: 'desk-second' },
@@ -109,7 +110,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
         // first-party) offer per machine, `jobs:<device>`, advertising its worker classes. The dispatcher sends such a
         // job marked for another person, and the Link runs it without the owner's sign-ins.
         const lending = await db.many(
-            `SELECT d.id, d.capabilities, d.owner_subject, r.owner_subject AS robot_owner
+            `SELECT d.id, d.capabilities, d.owner_subject, d.official, r.owner_subject AS robot_owner
              FROM devices d LEFT JOIN robots r ON r.id = d.robot_ids ->> 0
              WHERE d.revoked_at IS NULL AND d.shared_jobs = true ORDER BY d.id`);
         for (const row of lending) {
@@ -119,7 +120,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
             if (worker.serve_others !== true || !classes.length || !owner) continue;
             const offer = {
                 offer_id: `jobs:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
-                trust: firstParty.has(owner) ? 'first-party' : 'community',
+                trust: row.official ? 'first-party' : 'community',
                 capabilities: classes.map((c) => `worker:${c}`),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'free-allowance', marginal_usd_per_unit: 0 },

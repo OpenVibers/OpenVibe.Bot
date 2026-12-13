@@ -1244,6 +1244,18 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     }
     /** Persist what a Network-paired device declares (kind, drivers, capabilities, agent_version): only the given fields. */
     /** What the machine is (Link v0.66), already bounded by server/machine-specs.js. */
+    /** Official or community (12-13): only the owner rank calls this (the route checks). Placement follows at once. */
+    async function setOfficial(id, official, by) {
+        const row = await db.maybe('UPDATE devices SET official = $2, official_at = $3, official_by = $4 WHERE id = $1 AND revoked_at IS NULL RETURNING *',
+            [id, !!official, iso(now()), String(by || '').slice(0, 64) || null]);
+        if (row) changed();
+        return row;
+    }
+    /** Every machine that serves other people (browser desks, desktops or jobs), official first. */
+    async function listSharedNodes() {
+        return db.many(`SELECT * FROM devices WHERE revoked_at IS NULL AND (shared_desks OR shared_desktops OR shared_jobs)
+            ORDER BY official DESC, created_at, id`);
+    }
     async function setSpecs(id, specs) {
         return db.maybe('UPDATE devices SET specs = $2::jsonb, specs_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [id, JSON.stringify(specs), iso(now())]);
     }
@@ -2022,7 +2034,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         pairing: { create: createPairingCode, redeem, prune: prunePairingCodes, installerCommand, driverForProfile, whipUrl, onPaired },
         devices: { byCredential, bindNode, issuePublishKey, revokeVideo, updateDeclared, setSpecs, setFleet, revokeNode, ensureServerDevice, get: getDevice, listForRobot: listDevicesForRobot, rotate: rotateDevice, revoke: revokeDevice, revokeByNode, touchSeen, setOnline, ownerOf, onChange,
             recordFirstRun, firstRunOf, firstRunFunnel },
-        machines: { mint: mintMachine, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
+        machines: { setOfficial, listSharedNodes, mint: mintMachine, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
             setRoles: setMachineRoles, rename: renameMachine, runningJobs, recentJobs, reportStatus: reportMachineStatus,
             screen: { key: screenKey, liveKey: liveScreenKey, live: screenLive, end: screenEnd, archive: screenArchive } },
         phone: { mint: mintPhone, ref: phoneRef },
