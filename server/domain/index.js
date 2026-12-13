@@ -100,6 +100,9 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     /** The last online state Bot reported to Network for a machine, so a change is reported once. */
     const reportedState = new Map();
     const workerRef = (subject) => `worker:${subject}`;
+    // A rented machine (plan S12, 12-13): Run's rental id is ov-<uuid>; its pairing ref names it, and the machine is named it.
+    const RENTAL_ID = /^ov-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const rentalRef = (id) => `rental:${id}`;
     // The phone app (plan 2026-11-07 §13.2): its pairing names the person, and its device is kind 'phone'.
     const phoneRef = (subject) => `phone:${subject}`;
     // ── Presenters ────────────────────────────────────────────────────────────────────────────────
@@ -932,8 +935,14 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const worker = !!(p.owner && p.owner.kind === 'user' && USER_SUBJECT.test(String(p.owner.subject)) && p.paired_for.ref === workerRef(p.owner.subject));
         // A phone pairs for its person, not for a robot: it is a device of kind 'phone' with no robot and no video.
         const phone = !!(p.owner && p.owner.kind === 'user' && USER_SUBJECT.test(String(p.owner.subject)) && p.paired_for.ref === phoneRef(p.owner.subject));
-        const robot = !worker && !phone && isRobotId(p.paired_for.ref) ? await getRobot(p.paired_for.ref) : null;
-        if (!worker && !phone && (!robot || !p.owner || p.owner.kind !== 'user' || p.owner.subject !== robot.owner_subject)) refuse("the machine was not paired for one of its owner's robots");
+        // A rented machine (plan S12): paired by Run for its compute owner (BOT_RENTAL_OWNER) and nobody else, named by its rental
+        // id from the ref (never from what the machine says), so Run's broker can bind the rental to it.
+        const rentalId = typeof p.paired_for.ref === 'string' && p.paired_for.ref.startsWith('rental:') ? p.paired_for.ref.slice(7) : null;
+        const rental = !!(rentalId && RENTAL_ID.test(rentalId) && config.rentals && config.rentals.owner && p.owner && p.owner.kind === 'user'
+            && p.owner.subject === config.rentals.owner);
+        if (rentalId && !rental) refuse('a rental machine joins only for the configured compute owner');
+        const robot = !worker && !phone && !rental && isRobotId(p.paired_for.ref) ? await getRobot(p.paired_for.ref) : null;
+        if (!worker && !phone && !rental && (!robot || !p.owner || p.owner.kind !== 'user' || p.owner.subject !== robot.owner_subject)) refuse("the machine was not paired for one of its owner's robots");
         const at = iso(now());
         const name = typeof p.name === 'string' ? storable(p.name).trim().slice(0, 80) || null : null;
         // Two first connections at once: the unique index lets one insert win, and the other reads it.
@@ -941,10 +950,17 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             `INSERT INTO devices (id, robot_ids, name, kind, agent_version, drivers, capabilities, credential_hash, node_principal, owner_subject, created_at, updated_at)
              VALUES ($1, $2::jsonb, $3, $4, NULL, '[]'::jsonb, '{}'::jsonb, NULL, $5, $6, $7, $7)
              ON CONFLICT (node_principal) WHERE node_principal IS NOT NULL AND revoked_at IS NULL DO NOTHING RETURNING *`,
-            [prefixedId('dev', now()), JSON.stringify(worker || phone ? [] : [robot.id]), name, worker ? 'server' : phone ? 'phone' : 'onboard', principalId,
-                worker || phone ? p.owner.subject : null, at]);
+            [prefixedId('dev', now()), JSON.stringify(worker || phone || rental ? [] : [robot.id]), rental ? rentalId : name, worker || rental ? 'server' : phone ? 'phone' : 'onboard', principalId,
+                worker || phone || rental ? p.owner.subject : null, at]);
+        // A rental is OpenVibe's own desk host for other people from its first minute: agents may use it, it lends browser
+        // desks, it is official (first-party trust) and it hosts desks (Run places pool sessions there).
+        if (inserted && rental) {
+            await db.maybe(`UPDATE devices SET agent_computer = true, shared_desks = true, official = true, official_at = $2, official_by = 'svc:run',
+                roles = '["desks.host"]'::jsonb, updated_at = $2 WHERE id = $1`, [inserted.id, at]);
+        }
         changed();
-        return inserted || db.maybe('SELECT * FROM devices WHERE node_principal = $1 AND revoked_at IS NULL', [principalId]);
+        return (rental && inserted ? await db.maybe('SELECT * FROM devices WHERE id = $1', [inserted.id]) : inserted)
+            || db.maybe('SELECT * FROM devices WHERE node_principal = $1 AND revoked_at IS NULL', [principalId]);
     }
 
     // ── Machines that run their owner's jobs (plan T14/T16) ────────────────────────────────────────
@@ -962,6 +978,19 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             code: p.code, expires_at: p.expires_at, pairing_id: p.pairing_id,
             installer: `curl -fsSL ${url} | sh -s -- --network ${config.network.url} --pairing ${p.pairing_id} --code ${p.code} --worker`,
         };
+    }
+    /**
+     * A one-time code for a rented machine of `ownerSubject` (Run's compute owner) to join as rental `rentalId` (plan S12): Network
+     * pairing ref `rental:<id>`, one live code per rental. Run passes it to the provider as the machine's environment; the
+     * image pairs with it at boot. → { code, expires_at, pairing_id, network_url }
+     */
+    async function mintRental(ownerSubject, rentalId) {
+        if (!nodes) fail(503, 'bot.network_unavailable', 'Network pairing is not configured here');
+        if (!config.rentals || !config.rentals.owner || ownerSubject !== config.rentals.owner) fail(403, 'bot.forbidden', 'rentals join only for the configured compute owner');
+        if (!RENTAL_ID.test(String(rentalId || ''))) fail(422, 'bot.invalid_input', 'rental_id is Run\'s rental id (ov-<uuid>)');
+        const p = await nodes.pair({ subject: ownerSubject, ref: rentalRef(rentalId) });
+        if (!p || typeof p.pairing_id !== 'string' || typeof p.code !== 'string') fail(503, 'bot.network_unavailable', 'Network answered no pairing code');
+        return { code: p.code, expires_at: p.expires_at, pairing_id: p.pairing_id, network_url: config.network.url };
     }
     /** The person's live machines that run jobs: their worker machines, and their robots' machines that have a job worker. */
     async function listMachines(subject) {
@@ -2034,7 +2063,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         pairing: { create: createPairingCode, redeem, prune: prunePairingCodes, installerCommand, driverForProfile, whipUrl, onPaired },
         devices: { byCredential, bindNode, issuePublishKey, revokeVideo, updateDeclared, setSpecs, setFleet, revokeNode, ensureServerDevice, get: getDevice, listForRobot: listDevicesForRobot, rotate: rotateDevice, revoke: revokeDevice, revokeByNode, touchSeen, setOnline, ownerOf, onChange,
             recordFirstRun, firstRunOf, firstRunFunnel },
-        machines: { setOfficial, listSharedNodes, mint: mintMachine, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
+        machines: { setOfficial, listSharedNodes, mint: mintMachine, mintRental, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
             setRoles: setMachineRoles, rename: renameMachine, runningJobs, recentJobs, reportStatus: reportMachineStatus,
             screen: { key: screenKey, liveKey: liveScreenKey, live: screenLive, end: screenEnd, archive: screenArchive } },
         phone: { mint: mintPhone, ref: phoneRef },

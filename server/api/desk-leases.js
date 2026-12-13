@@ -91,6 +91,14 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         return { max, used: Math.max(running, leased), free: Math.max(0, max - Math.max(running, leased)) };
     }
 
+    // A rented machine's join code (plan S12, 12-13): Run asks for each rental it provisions, acting for its compute owner,
+    // and hands the code to the provider as the machine's environment. Only for BOT_RENTAL_OWNER; one live code per rental.
+    r.post('/rentals/pairings', limit, express.json({ limit: '2kb' }), wrap(async (req, res) => {
+        const subject = runFor(req);
+        const pairing = await domain.machines.mintRental(subject, req.body && req.body.rental_id);
+        res.set('Cache-Control', 'no-store').status(201).json({ pairing });
+    }));
+
     r.get('/desk-hosts', limit, wrap(async (req, res) => {
         const subject = runFor(req);
         // ?kind=desktop lists the hosts that lend whole desktops; without it, the browser hosts (as before 0.433.0).
