@@ -274,7 +274,7 @@ html[data-ov-motion="off"] .crowd-dot { transition: none; }
 .crowd-person-when { color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
 .crowd-kick { min-height: 2.25rem; padding: 0 0.75rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text);
   font: inherit; font-size: 0.8rem; cursor: pointer; }
-.crowd-kick:hover, .crowd-kick:focus-visible { border-color: var(--danger, #ef4444); color: var(--danger, #ef4444); }
+.crowd-kick:hover, .crowd-kick:focus-visible { border-color: var(--danger, #ef4444); color: var(--danger-text, var(--danger, #ef4444)); }
 .crowd-kick:disabled { opacity: 0.5; cursor: default; }
 .crowd-guests { margin: 0.7rem 0 0; }
 .crowd-guests-btn { min-height: 2.25rem; padding: 0 0.9rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted);
@@ -1683,7 +1683,7 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .se-rule-actions { display: flex; flex-direction: column; gap: 10px; }
 .se-rule-action { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
 .se-rule-log { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
-.se-rule-log .is-bad { color: var(--danger, #e0533f); }
+.se-rule-log .is-bad { color: var(--danger-text, var(--danger, #e0533f)); }
 /* A game's earlier versions (the Code tab). */
 .se-version { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .se-version-words { flex: 1; min-width: 12em; font-size: 14px; }
@@ -1877,10 +1877,10 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 
 /* The Look tab's counter and each look's Rename and Delete (12-12). */
 .se-look-count { margin: 4px 0 10px; font-weight: 700; font-size: 13px; color: var(--se-muted, #9aa4b5); }
-.se-look-count.is-full { color: var(--warning, #f5a524); }
+.se-look-count.is-full { color: var(--warning-text, var(--warning, #f5a524)); }
 .se-look-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .se-look-tools .se-input { flex: 1 1 120px; min-width: 0; }
-.se-look-del[data-sure] { color: var(--danger, #ef4444); border-color: currentColor; }
+.se-look-del[data-sure] { color: var(--danger-text, var(--danger, #ef4444)); border-color: currentColor; }
 
 /* A game with no stream under it (12-12, Maticus: "add the tank background and it's playable"): the play page and the
    Stage page's preview ask for it (?backdrop=1); never over a stream. Art, like the game's own colours. */
