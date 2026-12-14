@@ -96,7 +96,7 @@ const { loadProfiles } = require('../server/profiles');
         assert.match(html, /id="navbar-mount"/, 'the network bar');
         assert.match(html, /class="ovk-gone-title">Robot not found<\/h1>/, 'the not-found card');
         assert.match(html, /or its owner keeps it private/, 'a private robot answers exactly like no robot');
-        assert.match(html, /href="\/robots"><span>Robots you can drive</, 'a way on');
+        assert.match(html, /href="\/robots"[^>]*>(?:(?!<\/a>)[\s\S])*?<span>Robots you can drive</, 'a way on');
         assert.match(page.headers.get('x-robots-tag') || '', /noindex/);
         const plain = await fetch(t.base + '/r/rob_nothing');
         assert.strictEqual(plain.status, 404);
