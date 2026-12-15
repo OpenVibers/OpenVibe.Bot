@@ -134,6 +134,10 @@ const { cleanSettings } = require('../server/stage/catalog');
             assert.match(js, /if \(!p\) \{ if \(headKey\) blank\(\); return; \}/);
             assert.match(js, /const end = Number\.isFinite\(Number\(best\.end\)\) \? Number\(best\.end\) \+ 1500/, 'a still tank shows until the game stopped');
             assert.match(js, /fetch\(`\/stage\/tape\/\$\{encodeURIComponent\(robot\)\}\/live\.json`/);
+            // 12-15: with no game on, live.json is asked every 10 s, not every 2 s; never while hidden (one chain of timers).
+            assert.match(js, /const LIVE_IDLE = 10000;/);
+            assert.match(js, /\.then\(\(\) => \{ asking = false; later\(idle \? LIVE_IDLE : LIVE_POLL\); \}\);/);
+            assert.ok(!/setInterval\(poll/.test(js), 'no fixed 2 s interval');
             assert.ok(!/innerHTML/.test(js));
         });
     } finally {

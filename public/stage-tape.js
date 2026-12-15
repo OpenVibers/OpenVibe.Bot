@@ -22,6 +22,9 @@
     const BEFORE = 30 * 1000; const AFTER = 150 * 1000;
     const live = main.hasAttribute('data-live');
     const LIVE_POLL = 2000; const LIVE_DELAY = 4500;   // behind now: two seconds of polling and two of caching
+    // With no game on, every 10 s (12-15: a live channel's card on Live's home asked every 2 s for {"piece":null}; a
+    // game found late still shows from its start, its piece carries every frame since).
+    const LIVE_IDLE = 10000;
     let skew = 0;
 
     const pieces = new Map();   // t0 → { t0, hz, head, frames }
@@ -113,10 +116,13 @@
     setInterval(() => { if (playing) paint(); }, 100);
     if (live) {
         playing = true;
-        let asking = false;
+        let asking = false; let timer = 0;
+        const later = (ms) => { clearTimeout(timer); timer = setTimeout(poll, ms); };
         const poll = () => {
+            // Hidden: the chain stops here, and coming back asks again.
             if (asking || document.hidden) return;
             asking = true;
+            let idle = true;
             fetch(`/stage/tape/${encodeURIComponent(robot)}/live.json`, { credentials: 'omit' })
                 .then((r) => (r.ok ? r.json() : null))
                 .then((r) => {
@@ -124,6 +130,7 @@
                     if (Number.isFinite(Number(r.now))) skew = Number(r.now) - Date.now();
                     const p = r.piece;
                     if (!p || !Array.isArray(p.frames)) { pieces.clear(); return; }
+                    idle = false;
                     const had = pieces.get(p.t0);
                     if (had) {
                         const lastT = had.frames.length ? had.frames[had.frames.length - 1].t : -1;
@@ -134,10 +141,9 @@
                     for (const k of [...pieces.keys()]) if (k < p.t0 - 2 * 60 * 1000) pieces.delete(k);
                 })
                 .catch(() => {})
-                .then(() => { asking = false; });
+                .then(() => { asking = false; later(idle ? LIVE_IDLE : LIVE_POLL); });
         };
         poll();
-        setInterval(poll, LIVE_POLL);
         document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
     }
     if (window.parent !== window) {
