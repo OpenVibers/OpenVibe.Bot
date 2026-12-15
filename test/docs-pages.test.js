@@ -173,6 +173,7 @@ const { HOME_CSP: SITE_CSP } = require('../server/web/home');
     await check('GET /sitemap.xml lists the three docs pages', async () => {
         const xml = await (await get('/sitemap.xml')).text();
         for (const p of ['/docs', '/docs/drivers', '/docs/profiles']) assert.ok(xml.includes(`http://bot.test${p}<`), `sitemap has no ${p}`);
+        assert.ok(xml.includes('http://bot.test/setup/sd-card<'), 'the microSD setup page (12-15)');
     });
 
     await check('GET /updates: the shared update log in the Frame, one heading, canonical', async () => {
