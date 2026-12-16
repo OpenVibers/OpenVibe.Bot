@@ -559,12 +559,12 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
      */
     async function removeRobot(id) {
         const robot = await getRobot(id);
-        if (robot && robot.openre_stream_id && !openre) log.warn(`[Bot] robot ${id} removed with OpenRestream stream ${robot.openre_stream_id} left as it is: OpenRestream is not configured`);
+        if (robot && robot.openre_stream_id && !openre) log.warn(`[Bot] robot ${id} removed with OpenRe.Stream stream ${robot.openre_stream_id} left as it is: OpenRe.Stream is not configured`);
         if (robot && robot.openre_stream_id && openre) {
             const ended = await openre.rotate(robot.openre_stream_id, robot.owner_subject, { grace_seconds: 0, end_sessions: true });
             if (ended && !ended.sessions_ending) {
                 await openre.archive(robot.openre_stream_id, robot.owner_subject)
-                    .catch((e) => log.warn(`[Bot] OpenRestream stream ${robot.openre_stream_id} of removed robot ${id} not archived: ${e.message}`));
+                    .catch((e) => log.warn(`[Bot] OpenRe.Stream stream ${robot.openre_stream_id} of removed robot ${id} not archived: ${e.message}`));
             }
         }
         await db.query('DELETE FROM robots WHERE id = $1', [id]);
@@ -700,7 +700,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             out = created && created.stream && { streamId: created.stream.id, key: created.key };
         }
         if (!out || typeof out.streamId !== 'string' || !out.key || typeof out.key.key !== 'string' || !out.key.key) {
-            fail(503, 'bot.openre_unavailable', 'OpenRestream answered no ingest key for the robot');
+            fail(503, 'bot.openre_unavailable', 'OpenRe.Stream answered no ingest key for the robot');
         }
         return { streamId: out.streamId, key: out.key.key, hint: typeof out.key.hint === 'string' ? out.key.hint.slice(0, 16) : null };
     }
@@ -733,7 +733,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     // Bot stores no copy: `media` is the stream's recording_mode ('vod' on, 'none' off) and `live` its
     // mirror_to_live. `live` is the owner's consent, but OpenRestream mirrors a session into their Live channel
     // only once Live plays OpenRestream streams for that channel, so the answer always carries `effective`.
-    const LIVE_EFFECTIVE = 'when your Live channel plays OpenRestream streams';
+    const LIVE_EFFECTIVE = 'when your Live channel plays OpenRe.Stream streams';
     const streamingState = (robot, stream) => ({
         available: true,
         media: { on: stream.recording_mode === 'vod' },
@@ -768,10 +768,10 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const robot = await getRobot(robotId);
         if (!robot) fail(404, 'bot.robot_not_found', 'no such robot');
         if (!['media', 'live'].includes(to) || typeof on !== 'boolean') fail(422, 'bot.invalid_streaming', "to must be 'media' or 'live' and on must be true or false");
-        if (!openre) fail(409, 'bot.openre_not_configured', 'OpenRestream is not configured here');
-        if (!robot.openre_stream_id) fail(409, 'bot.not_paired', 'the robot has no OpenRestream stream yet; pair a device first');
+        if (!openre) fail(409, 'bot.openre_not_configured', 'OpenRe.Stream is not configured here');
+        if (!robot.openre_stream_id) fail(409, 'bot.not_paired', 'the robot has no OpenRe.Stream stream yet; pair a device first');
         const current = await openre.get(robot.openre_stream_id, robot.owner_subject);
-        if (!current) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
+        if (!current) fail(409, 'bot.not_paired', 'OpenRe.Stream no longer has the robot\'s stream; pair a device again');
         const already = to === 'media' ? current.recording_mode === 'vod' : !!current.mirror_to_live;
         if (already === on) return streamingState(robot, current);
         let updated;
@@ -780,7 +780,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             // (no Live account, every slot taken): that refusal is said, not dropped (2026-11-30: the owner's switch
             // stayed off with no word while their three Live slots were full).
             const shown = await openre.showOnLive(robot.openre_stream_id, robot.owner_subject);
-            if (!shown) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
+            if (!shown) fail(409, 'bot.not_paired', 'OpenRe.Stream no longer has the robot\'s stream; pair a device again');
             if (shown.live && shown.live.linked === false) {
                 fail(409, 'bot.live_refused', String(shown.live.reason || 'OpenVibe Live did not take the stream').slice(0, 300));
             }
@@ -790,7 +790,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             const fields = to === 'media' ? { recording_mode: on ? 'vod' : 'none', ...(on ? { recording_visibility: 'public' } : {}) } : { mirror_to_live: on };
             updated = await openre.update(robot.openre_stream_id, fields, robot.owner_subject);
         }
-        if (!updated) fail(409, 'bot.not_paired', 'OpenRestream no longer has the robot\'s stream; pair a device again');
+        if (!updated) fail(409, 'bot.not_paired', 'OpenRe.Stream no longer has the robot\'s stream; pair a device again');
         await auditCommand({
             robotId, subject: actor && actor.subject, operatorKind: actor && actor.kind, role: 'owner',
             kind: `streaming.${to}`, value: { on }, result: 'ack',
@@ -882,7 +882,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const robot = await getRobot(json(d.robot_ids, [])[0]);
         if (robot && robot.openre_stream_id) {
             if (!openre) {
-                log.warn(`[Bot] device ${id} revoked but its key on OpenRestream stream ${robot.openre_stream_id} was not: OpenRestream is not configured`);
+                log.warn(`[Bot] device ${id} revoked but its key on OpenRe.Stream stream ${robot.openre_stream_id} was not: OpenRe.Stream is not configured`);
                 return false;
             }
             await openre.rotate(robot.openre_stream_id, robot.owner_subject, { grace_seconds: 0, end_sessions: true });
@@ -1026,7 +1026,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
      * or a WHIP ingest.
      */
     async function screenKey(device, owner) {
-        if (!openre || !whipUrl('x')) fail(503, 'bot.openre_unavailable', 'OpenRestream is not configured here, so the screen cannot be shown');
+        if (!openre || !whipUrl('x')) fail(503, 'bot.openre_unavailable', 'OpenRe.Stream is not configured here, so the screen cannot be shown');
         const rotated = async (streamId) => {
             const r = await openre.rotate(streamId, owner, { grace_seconds: 0, end_sessions: true });
             return r && { streamId, key: r.key };
@@ -1046,7 +1046,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             out = created && created.stream && { streamId: created.stream.id, key: created.key };
         }
         if (!out || typeof out.streamId !== 'string' || !out.key || typeof out.key.key !== 'string' || !out.key.key) {
-            fail(503, 'bot.openre_unavailable', 'OpenRestream answered no ingest key for the screen');
+            fail(503, 'bot.openre_unavailable', 'OpenRe.Stream answered no ingest key for the screen');
         }
         if (out.streamId !== device.screen_stream_id) {
             await db.query('UPDATE devices SET screen_stream_id = $2, updated_at = $3 WHERE id = $1', [device.id, out.streamId, iso(now())]);
@@ -1061,7 +1061,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
      * the key. Throws 503 without OpenRestream or a WHIP ingest.
      */
     async function liveScreenKey(device, owner) {
-        if (!openre || !whipUrl('x')) fail(503, 'bot.openre_unavailable', 'OpenRestream is not configured here, so a desk cannot go live');
+        if (!openre || !whipUrl('x')) fail(503, 'bot.openre_unavailable', 'OpenRe.Stream is not configured here, so a desk cannot go live');
         const found = await openre.find(`bot:machine_live:${device.id}`, owner);
         let out = null;
         if (found && found.id) {
@@ -1078,7 +1078,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             out = created && created.stream && { streamId: created.stream.id, key: created.key };
         }
         if (!out || typeof out.streamId !== 'string' || !out.key || typeof out.key.key !== 'string' || !out.key.key) {
-            fail(503, 'bot.openre_unavailable', 'OpenRestream answered no ingest key for the desk');
+            fail(503, 'bot.openre_unavailable', 'OpenRe.Stream answered no ingest key for the desk');
         }
         const shown = await openre.showOnLive(out.streamId, owner);
         const slot = shown && shown.stream && (shown.stream.external_refs || []).find((r) => r && r.service === 'live' && r.type === 'managed_stream');

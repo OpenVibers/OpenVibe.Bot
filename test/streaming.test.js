@@ -38,7 +38,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual(r.json.available, true);
         assert.deepStrictEqual(r.json.media, { on: false });
         assert.strictEqual(r.json.live.on, false);
-        assert.strictEqual(r.json.live.effective, 'when your Live channel plays OpenRestream streams');
+        assert.strictEqual(r.json.live.effective, 'when your Live channel plays OpenRe.Stream streams');
         assert.strictEqual(r.json.stream_id, streamId);
     });
 
@@ -241,7 +241,7 @@ const { boot, check, done } = require('./helpers/app');
         try {
             const r = await page(`/panel/${robot.id}`, dana);
             assert.strictEqual(r.status, 200);
-            assert.match(await r.text(), /OpenRestream did not answer just now/);
+            assert.match(await r.text(), /OpenRe\.Stream did not answer just now/);
         } finally { t.domain.streaming.get = real; }
     });
     await t.close();

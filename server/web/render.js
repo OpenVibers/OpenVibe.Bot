@@ -739,10 +739,10 @@ ${toggle('embed_public', robot.embed_public, 'Show the panel where it is embedde
 // Why the streaming switches cannot be used right now, in the owner's words (domain.streaming reasons, plus
 // 'unavailable' when OpenRestream did not answer while the page was drawn).
 const STREAMING_WHY = {
-    not_configured: 'Streaming needs OpenRestream, which this server is not connected to.',
+    not_configured: 'Streaming needs OpenRe.Stream, which this server is not connected to.',
     not_paired: "Pair a device first: the robot's video stream is made when a device pairs.",
-    stream_missing: "OpenRestream no longer has this robot's stream. Pair the device again to make a new one.",
-    unavailable: 'OpenRestream did not answer just now, so these switches cannot be read. Reload in a moment.',
+    stream_missing: "OpenRe.Stream no longer has this robot's stream. Pair the device again to make a new one.",
+    unavailable: 'OpenRe.Stream did not answer just now, so these switches cannot be read. Reload in a moment.',
 };
 
 /**
@@ -757,8 +757,8 @@ function streamingForm(robot, streaming) {
     return `<section class="setting-card" aria-labelledby="streaming-h"><h2 id="streaming-h">Streaming and recording</h2>
 <p class="setting-note">Off until you turn them on. Operators and viewers cannot change these.</p>
 ${why}<form class="streaming-form" method="post" action="/robots/${esc(robot.id)}/streaming" data-streaming-form>
-${toggle('media', s.media && s.media.on, 'Record to OpenVibe.Media', 'Each time the robot goes live, OpenRestream records the session to OpenVibe.Media as an unlisted video.', off, true)}
-${toggle('live', s.live && s.live.on, "Send the robot's camera to my OpenVibe.Live channel", "Video only: OpenRestream mirrors the camera to your Live channel. For the buttons under your stream, use \"On your stream\" above.", off, true)}
+${toggle('media', s.media && s.media.on, 'Record to OpenVibe.Media', 'Each time the robot goes live, OpenRe.Stream records the session to OpenVibe.Media as an unlisted video.', off, true)}
+${toggle('live', s.live && s.live.on, "Send the robot's camera to my OpenVibe.Live channel", "Video only: OpenRe.Stream mirrors the camera to your Live channel. For the buttons under your stream, use \"On your stream\" above.", off, true)}
 <button type="submit"${off ? ' disabled' : ''}>Save</button>
 </form></section>`;
 }
