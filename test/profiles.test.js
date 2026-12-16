@@ -258,3 +258,15 @@ function samples(profile, kind, names) {
     assert2.ok(reservedKeyReason('w', rover) && reservedKeyReason('KeyD', rover) && reservedKeyReason('ArrowUp', rover), 'drive keys on a driving profile');
     assert2.strictEqual(reservedKeyReason('g', rover), null);
 }
+{
+    // Public profile words never name an internal plan step (12-16, UI note #1426: the Generic relay said "plan T15 R9
+    // step 5"); every profile's description and setup are for readers.
+    const fs3 = require('fs');
+    const path3 = require('path');
+    const dir = path3.join(__dirname, '..', 'server', 'profiles');
+    const offenders = fs3.readdirSync(dir).filter((f) => f.endsWith('.json')).filter((f) => {
+        const p = JSON.parse(fs3.readFileSync(path3.join(dir, f), 'utf8'));
+        return /\bplan [A-Z]\d+\b|\bT\d+ R\d+\b/.test(JSON.stringify([p.description, p.setup, p.summary]));
+    });
+    require('assert').deepStrictEqual(offenders, [], 'no plan references in public profile words');
+}
