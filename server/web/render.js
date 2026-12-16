@@ -297,13 +297,15 @@ function cameraTiles(w, profile, signaling_url = null, pointEnabled = false) {
     return (pick.length ? pick : all).map(({ c, i }) => {
         const res = typeof c.resolution === 'string' && /^\d+x\d+$/.test(c.resolution) ? c.resolution : '';
         const title = c.name || (all.length > 1 ? `Camera ${i + 1}` : '');
-        const caption = [title, res.replace('x', '×'), c.transport ? String(c.transport).toUpperCase() : ''].filter(Boolean).join(' · ');
+        const transport = simulated ? '' : c.transport === 'whip' ? 'WHIP (WebRTC ingest)' : c.transport ? String(c.transport).toUpperCase() : '';
+        const caption = [title, res.replace('x', '×'), transport].filter(Boolean).join(' · ');
+        const captionTitle = !simulated && c.transport === 'whip' ? 'WHIP is WebRTC-HTTP ingest: this camera sends video to OpenRestream over HTTP.' : '';
         return `<figure class="camera" data-camera="${esc(i)}"${res ? ` data-resolution="${esc(res)}"` : ''}${c.transport && !simulated ? ` data-transport="${esc(c.transport)}"` : ''}`
             + `${simulated ? ' data-sim-camera' : signaling_url ? ` data-signaling-url="${esc(signaling_url)}"` : ''}>`
             + `<div class="camera-screen" data-camera-screen${pointEnabled ? ' data-video-click' : ''}>${icon('camera', 'icon camera-icon')}`
             + `<p class="camera-title">${simulated ? 'The rover is starting.' : 'No live video right now.'}</p>`
             + `<p class="camera-sub">${simulated ? 'Its camera shows here once the simulator is running.' : 'The camera shows here while the robot is online and sending video.'}</p></div>`
-            + (caption ? `<figcaption>${esc(caption)}</figcaption>` : '')
+            + (caption ? `<figcaption${captionTitle ? ` title="${esc(captionTitle)}"` : ''}>${esc(caption)}</figcaption>` : '')
             + '</figure>';
     }).join('');
 }
