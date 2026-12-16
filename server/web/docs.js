@@ -44,7 +44,7 @@ ${content}
 <p class="docs-foot muted">The Link and its bundled drivers are in ${out(`${TREE}/plugins`, 'OpenVibers/OpenVibe.Link')}; the full protocol is ${out(`${BLOB}/docs/protocol.md`, 'protocol.md')} and the plugin contract is ${out(`${BLOB}/docs/plugins.md`, 'plugins.md')}.</p>
 </main>
 </div>`;
-    return framePage({ config, title: title.includes('OpenVibe.Bot') ? title : `${title} · OpenVibe.Bot`, description, canonicalPath: path, body, head: '<link rel="stylesheet" href="/docs/docs.css">' });
+    return framePage({ config, title: title.includes('OpenVibe.Bot') ? title : `${title} · OpenVibe.Bot`, description, canonicalPath: path, body, head: '<link rel="stylesheet" href="/docs/docs.css"><script src="/docs/docs-copy.js" defer></script>' });
 }
 
 /** A message type: its name, a sentence, and a short JSON example. */
@@ -379,7 +379,8 @@ ${kit.pageHead({ title: `Your computer for your agents`, icon: 'code', back: { h
 
 <section class="card" aria-labelledby="install-h"><h2 id="install-h">Install it</h2>
 <p>On ${out('https://openvibe.link/machines', 'Your machines')}, choose <b>Add a machine</b> and run the command under <b>Let your agents use it</b> on the computer, from your own account (the installer uses sudo itself):</p>
-${code(COMPUTER_INSTALL)}
+<pre tabindex="0" class="installer install-command"><code data-copy-source>${esc(COMPUTER_INSTALL)}</code></pre>
+<button type="button" class="copy" data-copy data-copy-label="Copy the command"><span data-copy-label>Copy the command</span></button>
 <p class="muted">The installer is also at <a href="https://openvibe.link/install">openvibe.link/install</a>, which keeps working. What the Link is and what it does is on <a href="https://openvibe.link">openvibe.link</a>.</p>
 <p>The Link then runs as you, never as root, and its only folder is your home folder. Linux for now; elsewhere, run the Link in your own session with the plugin in its config (${out(`${BLOB}/docs/computer.md`, 'computer.md')}).</p></section>
 

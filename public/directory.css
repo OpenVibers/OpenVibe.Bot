@@ -48,7 +48,7 @@
     .dir-browser { color: oklch(from #a78bfa max(l, .8) c h); } .dir-phone { color: oklch(from #f472b6 max(l, .8) c h); } .dir-server { color: oklch(from #38bdf8 max(l, .8) c h); }
     html[data-theme-mode=light] .dir-browser { color: oklch(from #a78bfa min(l, .5) c h); }
     html[data-theme-mode=light] .dir-phone { color: oklch(from #f472b6 min(l, .5) c h); }
-    html[data-theme-mode=light] .dir-server { color: oklch(from #38bdf8 min(l, .5) c h); }
+    html[data-theme-mode=light] .dir-server { color: oklch(from #38bdf8 min(l, .48) c h); }
 }
 .dir-pill { display: inline-block; font-size: 12.5px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border, #1f2d47); text-decoration: none; color: var(--text-primary, #e6edf7) !important; }
 .dir-pill.dir-quiet { color: var(--text-secondary, #96a7c2) !important; }
