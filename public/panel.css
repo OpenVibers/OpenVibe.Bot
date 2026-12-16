@@ -1914,3 +1914,9 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 .stage-layer[data-backdrop="plain"] { --bd-a: #2a3444; --bd-b: #161c26; }
 @media (prefers-reduced-motion: reduce) { .stage-layer[data-backdrop="tank"]::before { animation: none; } }
 html[data-ov-motion="off"] .stage-layer[data-backdrop="tank"]::before { animation: none; }
+
+@media (pointer: coarse) {
+  #panel:not(.bot-surface) .widgets:not([data-ov-arranged]):not(.ov-arrange-surface) .status-row .widget-telemetry .readout[data-telemetry="sensor.line"] { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+  .arrange-btn { min-height: 44px; }
+  .arrange-btn + .arrange-btn { margin-left: 8px; }
+}

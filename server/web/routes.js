@@ -459,6 +459,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // The Build pages run inside the OpenVibe Frame (navbar, footer, theme), so they take the front page's CSP.
     const frameCsp = (req, res, next) => { res.setHeader('Content-Security-Policy', HOME_CSP); next(); };
     r.get('/docs/docs.css', asset('docs.css', 'text/css'));
+    r.get('/docs/docs-copy.js', asset('docs-copy.js', 'text/javascript'));
     r.get('/docs', frameCsp, (req, res) => res.type('html').send(renderDocsIndex({ config })));
     // What shipped on this site: the shared update log, as on every OpenVibe site.
     r.get('/updates', frameCsp, (req, res) => res.type('html').send(renderUpdates({ config })));
