@@ -53,7 +53,7 @@ const MODELS = {
     },
     looi: {
         connect: 'bridge', order: 4,
-        setup: ['The community\'s Generic LOOI driver bridges to the desk robot over Bluetooth from a Windows PC.', 'Install the Link with --driver looi; the phone in LOOI keeps doing what it does.'],
+        setup: ['The community\'s Generic LOOI driver bridges to the desk robot over Bluetooth from a computer beside it: Windows, macOS or Linux.', 'Install the Link with --driver looi (on Windows, install it for your signed-in session, so Bluetooth works); the phone in LOOI keeps doing what it does.'],
         guide: { href: `${NODE_BLOB}/docs/hardware-looi.md`, label: 'LOOI driver contract' },
     },
     'phone.camera': {
