@@ -29,6 +29,7 @@ const { cleanView, cleanSettings, cleanOptionSchema, resolveOptions, stylesFromO
 const { present } = require('./store');
 const { createStagePolls } = require('./polls');
 const { createStageRules } = require('./rules');
+const { resolveModules } = require('./modules');
 
 const LIMITS = Object.freeze({ memory: 16 * 1024 * 1024, loadMs: 500, callMs: 20 });
 const FAIL_LIMIT = 20;
@@ -148,6 +149,10 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     }
     const rules = createStageRules({ store, elementsOf, valueOf: ruleValue, act: ruleAct, now, log });
     const codeOf = (el) => el.code || templateCode(el.props && el.props.template) || null;
+    /** Resolve the modules a game's code requires when it starts (newest for an unversioned @owner/name). */
+    async function resolveFor(code) {
+        return await resolveModules(code, (owner, name, version) => (typeof store.moduleResolve === 'function' ? store.moduleResolve(owner, name, version) : Promise.resolve(null)));
+    }
 
     // ── One robot's game ─────────────────────────────────────────────────────────────────────────────────────────
     async function attach(robotId) {
@@ -181,7 +186,10 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (!code) { g.error = 'This game has no code yet.'; return; }
             const snap = await store.world(g.element.id).catch(() => null);
             const world = snap && snap.revision === g.element.revision ? snap.world : null;
-            const r = await ask({ type: 'load', key: g.element.id, code, world, limits }, LOAD_REPLY_MS + limits.loadMs);
+            let resolved;
+            try { resolved = await resolveFor(code); }
+            catch (err) { g.error = `It did not start: ${(err && err.message) || 'its modules could not be resolved'}`; g.loaded = false; return; }
+            const r = await ask({ type: 'load', key: g.element.id, code, world, limits, modules: resolved.modules, aliases: resolved.aliases }, LOAD_REPLY_MS + limits.loadMs);
             if (!r.ok) { g.error = `It did not start: ${r.error || 'no answer'}`; g.loaded = false; return; }
             const meta = r.meta && typeof r.meta === 'object' ? r.meta : {};
             g.meta = metaOf(meta, g.element.name);
@@ -619,10 +627,12 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     async function metaFor(el) {
         const code = codeOf(el);
         if (!code) return null;
-        const hash = crypto.createHash('sha1').update(code).digest('hex');
+        let resolved;
+        try { resolved = await resolveFor(code); } catch { return null; }
+        const hash = crypto.createHash('sha1').update(code).update(JSON.stringify(resolved.refs)).update(JSON.stringify(resolved.modules)).digest('hex');
         if (metaCache.has(hash)) return metaCache.get(hash);
         const key = `meta:${hash}`;
-        const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
+        const r = await ask({ type: 'load', key, code, world: null, limits, modules: resolved.modules, aliases: resolved.aliases }, LOAD_REPLY_MS + limits.loadMs);
         if (worker) worker.postMessage({ type: 'drop', key });
         if (!r.ok) return null;
         const meta = metaOf(r.meta || {}, el.name);
@@ -645,7 +655,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const key = `play:${++seq}`;
         const began = Date.now();
         try {
-            const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
+            let resolved;
+            try { resolved = await resolveFor(code); } catch (err) { return { ok: false, error: (err && err.message) || 'its modules could not be resolved' }; }
+            const r = await ask({ type: 'load', key, code, world: null, limits, modules: resolved.modules, aliases: resolved.aliases }, LOAD_REPLY_MS + limits.loadMs);
             if (!r.ok) return { ok: false, error: r.error || 'it did not load' };
             const meta = metaOf(r.meta || {}, 'A game');
             const opts = resolveOptions(meta.options, options);
@@ -742,6 +754,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return {
                 ok: !errors.length, ...(errors.length ? { error: errors[0] } : {}),
                 meta: r.meta || {},
+                ...(resolved.refs.length ? { modules: resolved.refs } : {}),
                 // What a viewer's stage frame says about the game, so the recording plays in the same renderer.
                 game: {
                     element: 'play', name: meta.name, styles: fromOptions && fromOptions.length ? fromOptions : meta.styles.map((k) => ({ key: k, label: k })),
@@ -766,7 +779,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         if (typeof code !== 'string' || !code.trim()) return { ok: false, error: 'a game needs code' };
         const key = `check:${++seq}`;
         try {
-            const r = await ask({ type: 'load', key, code, world: null, limits }, LOAD_REPLY_MS + limits.loadMs);
+            let resolved;
+            try { resolved = await resolveFor(code); } catch (err) { return { ok: false, error: (err && err.message) || 'its modules could not be resolved' }; }
+            const r = await ask({ type: 'load', key, code, world: null, limits, modules: resolved.modules, aliases: resolved.aliases }, LOAD_REPLY_MS + limits.loadMs);
             if (!r.ok) return { ok: false, error: r.error || 'it did not load' };
             const p = { id: 'usr_check0000', name: 'Tester', role: 'viewer', guest: false };
             const meta = metaOf(r.meta || {}, 'A game');
@@ -779,7 +794,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (s.error) return { ok: false, error: s.error };
             if (s.errors && s.errors.length) return { ok: false, error: s.errors[0] };
             if (!s.view || typeof s.view !== 'object') return { ok: false, error: 'view(world) must answer { sprites, dots, shapes, hud }' };
-            return { ok: true, meta: r.meta || {}, view: cleanView(s.view), tried: { tool: tool ? tool.name : null, key: meta.input.keys[0] || null } };
+            return { ok: true, meta: r.meta || {}, view: cleanView(s.view), tried: { tool: tool ? tool.name : null, key: meta.input.keys[0] || null }, modules: resolved.refs };
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 

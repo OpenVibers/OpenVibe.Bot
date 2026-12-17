@@ -163,8 +163,9 @@ The file sets `module.exports`. Every handler is optional except `view`.
 - `world` stays inside the sandbox between calls and is snapshotted every 30 s; plain data only (no functions or
   classes in it).
 - The sandbox: QuickJS, 16 MB, 20 ms a turn, 500 ms to load, 120,000 characters of code, no network, no files, no
-  timers. The modules are `stage/kit`, `stage/meters`, `stage/school` and `stage/hunt` (below). A game that fails 20 turns
-  in a row stops until it is saved again.
+  timers. The built-in modules are `stage/kit`, `stage/meters`, `stage/school` and `stage/hunt` (below); people's own
+  modules are `require('@owner/name@N')` (see People's own modules). A game that fails 20 turns in a row stops until
+  it is saved again.
 
 ### Input a game receives
 
@@ -497,6 +498,52 @@ follows the way it swims.
 chases the nearest prey it can see (not one marked `safe`), answers the one it caught this step (or null) and then rests;
 with nothing in sight it wanders to points chosen with the game's own random.
 
+## People's own modules
+
+Any piece of game code can be published once as a versioned module, `@owner/name@N`, and required in any game:
+
+```js
+// Published once as alex's module "schools" with the API or stage_module_publish:
+module.exports = {
+  step(fish, dt) {
+    for (const f of fish) { f.x += (f.vx || 0.01) * dt; if (f.x > 1 || f.x < 0) { f.vx = -(f.vx || 0.01); } }
+    return fish;
+  },
+};
+```
+
+Publish it (a signed-in person publishes under their own name only; versions are immutable and numbered 1, 2, 3 …):
+
+```bash
+POST /api/v1/stage/modules  { "name": "schools", "code": "…the module code…", "about": "A school of fish" }
+# → { "module": { "owner": "alex", "name": "schools", "version": 1, "ref": "@alex/schools@1", … } }
+GET  /api/v1/stage/modules/@alex/schools          # its versions, newest first
+GET  /api/v1/stage/modules/@alex/schools/1        # one version's code
+```
+
+Use it in a game (an agent can publish and read modules too with the `stage_module_publish` and `stage_module_get`
+MCP tools):
+
+```js
+const school = require('@alex/schools@2'); // that exact version
+const newest = require('@alex/schools');   // the newest published version
+module.exports = {
+  meta: { name: 'My tank' },
+  tick(world, dt) { school.step(world.fish || [], dt); },
+  view(world) { return { sprites: (world.fish || []).map((f, i) => ({ id: 'f' + i, x: f.x, y: f.y })) }; },
+};
+```
+
+- Prefer an exact version (`@owner/name@N`) in a game anyone relies on, because `@owner/name` alone loads the newest
+  version, which is whatever its author publishes next.
+- A module may `require` the built-ins (`stage/kit`, `stage/meters`, `stage/school`, `stage/hunt`) and other people's
+  modules, up to 8 levels deep, with no cycles: a missing module is refused with `module @owner/name not found`, and
+  a cycle with `cycle @owner/a → @owner/b → @owner/a`.
+- Module code runs in the game's existing sandbox (QuickJS, 16 MB, the same time limits); it gets no network, files or
+  anything else the game cannot reach.
+- A game's saved record lists the modules it resolved (`modules: ['@alex/schools@2']`), and the Stage page and gallery
+  credit them: **Uses @alex/schools v2**.
+
 ## What Bot keeps, whatever the game says
 
 - Who may play: signed-in people, and guests only while the owner allows them.
@@ -633,10 +680,14 @@ When no kind draws what you want, write it: a `mod` element's `code` is HTML wit
 | `GET /api/v1/robots/<id>/stage/pack` | the stage as a pack |
 | `POST /api/v1/robots/<id>/stage/actions { action, args }` | use one of the game's tools as the owner |
 | `GET …/elements/<element id>/versions`, `POST …/versions/<n>/restore` | the game's earlier code (the last 20) |
+| `POST /api/v1/stage/modules { name, code, about? }` | publish the next version of `@<you>/<name>` (immutable) |
+| `GET /api/v1/stage/modules/@<owner>/<name>` | list a module's versions, newest first |
+| `GET /api/v1/stage/modules/@<owner>/<name>/<version>` | one version's code |
 
 The MCP tools do the same: `stage` (read), `stage_template`, `stage_game_check`, `stage_element_save` (add or change
 an element; code is tried first), `stage_element_remove`, `stage_tool` (an owner tool), `stage_asset_add`,
-`stage_pack_import`, `stage_gallery` (find shared games), `stage_gallery_use` (put one on a robot).
+`stage_pack_import`, `stage_gallery` (find shared games), `stage_gallery_use` (put one on a robot),
+`stage_module_publish` (publish `@<you>/<name>`) and `stage_module_get` (read a module's versions or one version's code).
 
 ## Checklist for an agent
 

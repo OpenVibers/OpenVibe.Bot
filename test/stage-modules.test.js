@@ -10,7 +10,7 @@ const assert = require('assert');
 const meters = require('../server/stage/lib/meters');
 const school = require('../server/stage/lib/school');
 const hunt = require('../server/stage/lib/hunt');
-const { loadGame } = require('../server/stage/local-game');
+const { loadGame, resolveModules } = require('../server/stage/local-game');
 const { boot, check, done } = require('./helpers/app');
 
 // A living tank: shrimp with air and poop, a school of fish, an octopus that hunts the shrimp.
@@ -117,6 +117,181 @@ module.exports = {
             const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/play`, { user: alex, body: { code: "require('stage/nope'); module.exports = { view() { return {}; } };", seconds: 2 } });
             assert.strictEqual(r.json.ok, false);
             assert.match(r.json.error, /a game can require stage\/kit, stage\/meters, stage\/school, stage\/hunt \(not stage\/nope\)/);
+        });
+
+        // ── Task G: people's own modules ────────────────────────────────────────────────────────────────────────────
+        const bob = t.network.newUser('bob');
+        const modsUrl = '/api/v1/stage/modules';
+        const V1 = "module.exports = { version: 1, label: 'one', apply: (n) => n + 1 };";
+        const V2 = "module.exports = { version: 2, label: 'two', apply: (n) => n + 2 };";
+        const GAME_EXACT = "const s = require('@alex/schools@1'); module.exports = { meta: { name: 'Exact' }, view() { return { hud: { version: s.version, n: s.apply(3) } }; } };";
+        const GAME_NEWEST = "const s = require('@alex/schools'); module.exports = { meta: { name: 'Newest' }, view() { return { hud: { version: s.version, n: s.apply(3) } }; } };";
+        const pub = (user, body) => t.call('POST', modsUrl, { user, body });
+
+        await check('publish a module: versions are numbered and immutable; its versions and each code can be read', async () => {
+            const one = await pub(alex, { name: 'schools', code: V1, about: 'A school helper' });
+            assert.strictEqual(one.status, 201, one.text);
+            assert.deepStrictEqual([one.json.module.owner, one.json.module.name, one.json.module.version, one.json.module.ref, one.json.module.about], ['alex', 'schools', 1, '@alex/schools@1', 'A school helper']);
+            const two = await pub(alex, { name: 'schools', code: V2, about: 'Second version' });
+            assert.strictEqual(two.status, 201, two.text);
+            assert.strictEqual(two.json.module.version, 2);
+            const list = await t.call('GET', `${modsUrl}/@alex/schools`);
+            assert.strictEqual(list.status, 200, list.text);
+            assert.deepStrictEqual(list.json.versions.map((v) => [v.version, v.about]), [[2, 'Second version'], [1, 'A school helper']]);
+            const first = await t.call('GET', `${modsUrl}/@alex/schools/1`);
+            assert.strictEqual(first.status, 200, first.text);
+            assert.strictEqual(first.json.code, V1, 'version 1 never changes after version 2');
+            assert.strictEqual((await t.call('GET', `${modsUrl}/@alex/schools/2`)).json.code, V2);
+            const missing = await t.call('GET', `${modsUrl}/@alex/schools/9`);
+            assert.strictEqual(missing.status, 404);
+            assert.match(missing.json.detail, /module @alex\/schools@9 not found/);
+            const noMod = await t.call('GET', `${modsUrl}/@alex/nope`);
+            assert.strictEqual(noMod.status, 404);
+            assert.match(noMod.json.detail, /module @alex\/nope not found/);
+            // The same calls without the /v1 prefix (the path people and agents are told).
+            const aliasList = await t.call('GET', '/api/stage/modules/@alex/schools');
+            assert.strictEqual(aliasList.status, 200, aliasList.text);
+            assert.deepStrictEqual(aliasList.json.versions.map((v) => v.version), [2, 1]);
+            const aliasPub = await t.call('POST', '/api/stage/modules', { user: bob, body: { name: 'alias', code: 'module.exports = { alias: true };' } });
+            assert.strictEqual(aliasPub.status, 201, aliasPub.text);
+            assert.strictEqual(aliasPub.json.module.ref, '@bob/alias@1');
+        });
+
+        await check('nobody can publish under someone else\'s name; publishing needs a signed-in person', async () => {
+            const body = { name: 'schools', code: 'module.exports = { version: 99 };' };
+            const byOwner = await pub(bob, { ...body, owner: 'alex' });
+            assert.strictEqual(byOwner.status, 403, byOwner.text);
+            assert.match(byOwner.json.detail, /your own name/);
+            const byPath = await pub(bob, { ...body, name: '@alex/schools' });
+            assert.strictEqual(byPath.status, 403, byPath.text);
+            const byUsername = await pub(bob, { ...body, username: 'alex' });
+            assert.strictEqual(byUsername.status, 403, byUsername.text);
+            const anon = await t.call('POST', modsUrl, { token: null, body });
+            assert.strictEqual(anon.status, 401, anon.text);
+            const list = await t.call('GET', `${modsUrl}/@alex/schools`);
+            assert.deepStrictEqual(list.json.versions.map((v) => v.version), [2, 1], 'no version was added under alex');
+            // Bob may publish his own module.
+            assert.strictEqual((await pub(bob, { name: 'schools', code: 'module.exports = { version: 1 };' })).status, 201);
+            assert.strictEqual((await t.call('GET', `${modsUrl}/@bob/schools`)).status, 200);
+            // A service with bot.robot.manage acting for alex publishes under alex; without the capability it is refused.
+            const asService = await t.call('POST', modsUrl, { cap: ['bot.robot.manage'], sub: 'svc:actor', headers: { 'X-OV-Subject': alex.subject }, body: { name: 'svcmod', code: 'module.exports = { svc: true };' } });
+            assert.strictEqual(asService.status, 201, asService.text);
+            assert.strictEqual(asService.json.module.ref, '@alex/svcmod@1');
+            const noCap = await t.call('POST', modsUrl, { cap: ['bot.robot.read'], sub: 'svc:actor', headers: { 'X-OV-Subject': alex.subject }, body: { name: 'svcno', code: 'module.exports = {};' } });
+            assert.strictEqual(noCap.status, 403, noCap.text);
+        });
+
+        await check('a namespace belongs to a subject, not a username: a later holder of the same username is refused', async () => {
+            const first = t.network.newUser('samename');
+            const second = t.network.newUser('samename');
+            assert.notStrictEqual(first.subject, second.subject, 'two subjects share one username');
+            const one = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1 };' });
+            assert.strictEqual(one.status, 201, one.text);
+            assert.strictEqual(one.json.module.ref, '@samename/twin@1');
+            const hijack = await pub(second, { name: 'twin', code: 'module.exports = { owner: 2 };' });
+            assert.strictEqual(hijack.status, 403, hijack.text);
+            assert.strictEqual(hijack.json.detail, '@samename/twin belongs to someone else');
+            const second2 = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1, v: 2 };' });
+            assert.strictEqual(second2.status, 201, second2.text);
+            assert.strictEqual(second2.json.module.version, 2);
+            const rows = await t.db.many('SELECT version, owner_username, owner_subject FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version', ['samename', 'twin']);
+            assert.deepStrictEqual(rows.map((r) => [Number(r.version), r.owner_subject]), [[1, first.subject], [2, first.subject]]);
+        });
+
+        await check('publish → require → run with the local game; an exact version vs the newest', async () => {
+            const lookup = (owner, name, version) => t.domain.stage.moduleResolve(owner, name, version);
+            const exactGraph = await resolveModules(GAME_EXACT, lookup);
+            assert.deepStrictEqual(exactGraph.refs, ['@alex/schools@1']);
+            const exactGame = loadGame(GAME_EXACT, exactGraph);
+            assert.deepStrictEqual(exactGame.view(), { hud: { version: 1, n: 4 } });
+            const newestGraph = await resolveModules(GAME_NEWEST, lookup);
+            assert.deepStrictEqual(newestGraph.refs, ['@alex/schools@2']);
+            const newestGame = loadGame(GAME_NEWEST, newestGraph);
+            assert.deepStrictEqual(newestGame.view(), { hud: { version: 2, n: 5 } });
+        });
+
+        await check('the sandbox resolves modules too: exact vs newest, and a saved game records and credits its modules', async () => {
+            const { robot: stage } = await t.robot(alex, { name: 'Modules', profile_id: 'stream.stage' });
+            const sbase = `/api/v1/robots/${stage.id}/stage`;
+            const exact = await t.call('POST', `${sbase}/check`, { user: alex, body: { code: GAME_EXACT } });
+            assert.strictEqual(exact.json.ok, true, exact.text);
+            assert.deepStrictEqual([exact.json.view.hud, exact.json.modules], [{ version: 1, n: 4 }, ['@alex/schools@1']]);
+            const newest = await t.call('POST', `${sbase}/check`, { user: alex, body: { code: GAME_NEWEST } });
+            assert.strictEqual(newest.json.ok, true, newest.text);
+            assert.deepStrictEqual([newest.json.view.hud, newest.json.modules], [{ version: 2, n: 5 }, ['@alex/schools@2']]);
+            const made = await t.call('POST', `${sbase}/elements`, { user: alex, body: { kind: 'game', name: 'Uses school', code: GAME_NEWEST } });
+            assert.strictEqual(made.status, 201, made.text);
+            assert.deepStrictEqual(made.json.element.modules, ['@alex/schools@2']);
+            const all = await t.call('GET', sbase, { user: alex });
+            assert.deepStrictEqual(all.json.elements.find((e) => e.kind === 'game').modules, ['@alex/schools@2']);
+            const played = await t.call('POST', `${sbase}/play`, { user: alex, body: { seconds: 2 } });
+            assert.strictEqual(played.json.ok, true, played.text);
+            assert.deepStrictEqual(played.json.frames.find(Boolean).hud, { version: 2, n: 5 });
+        });
+
+        await check('a missing module and a cycle are refused with clear words', async () => {
+            const { robot: errRobot } = await t.robot(alex, { name: 'Errors', profile_id: 'stream.stage' });
+            const sbase = `/api/v1/robots/${errRobot.id}/stage`;
+            const missing = await t.call('POST', `${sbase}/check`, { user: alex, body: { code: "require('@alex/nope'); module.exports = { view() { return {}; } };" } });
+            assert.deepStrictEqual([missing.json.ok, missing.json.error], [false, 'module @alex/nope not found']);
+            assert.throws(() => loadGame("require('@alex/nope'); module.exports = { view() { return {}; } };"), /module @alex\/nope not found/);
+            assert.strictEqual((await pub(alex, { name: 'cyca', code: "module.exports = require('@alex/cycb@1');" })).status, 201);
+            assert.strictEqual((await pub(alex, { name: 'cycb', code: "module.exports = require('@alex/cyca@1');" })).status, 201);
+            const cyclic = await t.call('POST', `${sbase}/check`, { user: alex, body: { code: "require('@alex/cyca@1'); module.exports = { view() { return {}; } };" } });
+            assert.strictEqual(cyclic.json.ok, false);
+            assert.strictEqual(cyclic.json.error, 'cycle @alex/cyca → @alex/cycb → @alex/cyca');
+            assert.throws(() => loadGame("require('@alex/cyca@1'); module.exports = { view() { return {}; } };", {
+                modules: { '@alex/cyca@1': "module.exports = require('@alex/cycb@1');", '@alex/cycb@1': "module.exports = require('@alex/cyca@1');" },
+            }), /cycle @alex\/cyca → @alex\/cycb → @alex\/cyca/);
+        });
+
+        await check('modules may nest at most 8 levels deep', async () => {
+            const { robot: deepRobot } = await t.robot(alex, { name: 'Deep', profile_id: 'stream.stage' });
+            const sbase = `/api/v1/robots/${deepRobot.id}/stage`;
+            for (let i = 1; i <= 9; i++) {
+                const name = `chain0${i}`;
+                const code = i < 9 ? `module.exports = require('@alex/chain0${i + 1}');` : 'module.exports = { deep: true };';
+                assert.strictEqual((await pub(alex, { name, code })).status, 201);
+            }
+            const game = (first) => `const m = require('@alex/chain0${first}'); module.exports = { meta: { name: 'Deep' }, view() { return { hud: { deep: m.deep ? 1 : 0 } }; } };`;
+            const tooDeep = await t.call('POST', `${sbase}/check`, { user: alex, body: { code: game(1) } });
+            assert.strictEqual(tooDeep.json.ok, false);
+            assert.match(tooDeep.json.error, /modules are nested too deep \(at most 8 levels\): @alex\/chain09/);
+            const eight = await t.call('POST', `${sbase}/check`, { user: alex, body: { code: game(2) } });
+            assert.strictEqual(eight.json.ok, true, eight.text);
+            assert.deepStrictEqual(eight.json.view.hud, { deep: 1 });
+            assert.strictEqual(eight.json.modules.length, 8, 'chain02 … chain09 is eight levels');
+        });
+
+        await check('MCP: stage_module_publish and stage_module_get beside the stage tools', async () => {
+            const rpc = async (token, name, args) => {
+                const res = await fetch(`${t.base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ jsonrpc: '2.0', id: Math.floor(Math.random() * 1e6), method: 'tools/call', params: { name, arguments: args } }) });
+                return (await res.json()).result;
+            };
+            const tools = (await (await fetch(`${t.base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })).json()).result.tools;
+            assert.ok(tools.some((x) => x.name === 'stage_module_publish') && tools.some((x) => x.name === 'stage_module_get'));
+            const writer = t.network.signDelegated(alex, { scope: 'write' });
+            const reader = t.network.signDelegated(alex, { scope: 'read' });
+            const published = await rpc(writer, 'stage_module_publish', { name: 'mcptool', code: 'module.exports = { n: 7 };', about: 'From MCP' });
+            assert.ok(!published.isError, JSON.stringify(published));
+            assert.deepStrictEqual([published.structuredContent.published, published.structuredContent.module.ref], [true, '@alex/mcptool@1']);
+            const got = await rpc(reader, 'stage_module_get', { name: 'mcptool' });
+            assert.ok(!got.isError, JSON.stringify(got));
+            assert.deepStrictEqual([got.structuredContent.version, got.structuredContent.code, got.structuredContent.ref], [1, 'module.exports = { n: 7 };', '@alex/mcptool@1']);
+            const old = await rpc(reader, 'stage_module_get', { owner: 'alex', name: 'schools', version: 1 });
+            assert.strictEqual(old.structuredContent.code, V1);
+            const refused = await rpc(reader, 'stage_module_publish', { name: 'mcpno', code: 'module.exports = {};' });
+            assert.strictEqual(refused.isError, true);
+        });
+
+        await check('the gallery and editor show "Uses @maticus/schools v2"', async () => {
+            const editor = await (await fetch(`${t.base}/panel/stage-editor.js`)).text();
+            assert.match(editor, /Uses \$\{list\.join\(', '\)\}/, 'the editor draws the uses line');
+            const { renderStageFromGallery } = require('../server/web/render');
+            const html = renderStageFromGallery({ listing: { id: 'del_game001', name: 'A game', document: { source: '', modules: ['@maticus/schools@2'] } }, robots: [] });
+            assert.ok(html.includes('Uses @maticus/schools v2'), html.slice(0, 500));
         });
     } finally {
         await t.close();
