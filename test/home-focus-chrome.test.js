@@ -19,19 +19,21 @@ const tab = async (p) => {
     try {
         const p = await h.openPage(browser, await browser.newContext(), { width: 1280, height: 900 });
         await p.goto(t.base + '/');
-        const wanted = [/Simulated rover/, /Adeept/, /A phone/];
+        const wanted = ['/try', '/models/adeept.adr036', '/models/phone.camera'];
         const found = new Map();
         for (let i = 0; i < 180 && found.size < wanted.length; i++) {
             await tab(p);
-            const f = JSON.parse(await p.evaluate(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return JSON.stringify({ text: (e.textContent || '').replace(/\\s+/g, ' ').trim(), outline: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor }); })()`));
-            for (const re of wanted) if (re.test(f.text) && !found.has(String(re))) found.set(String(re), f);
+            const f = JSON.parse(await p.evaluate(`(() => { const e = document.activeElement; const s = getComputedStyle(e); const a = getComputedStyle(e, '::after'); return JSON.stringify({ href: e.getAttribute && e.getAttribute('href'), outline: s.outlineStyle, width: s.outlineWidth, afterOutline: a.outlineStyle, afterWidth: a.outlineWidth, afterOffset: a.outlineOffset }); })()`));
+            if (wanted.includes(f.href) && !found.has(f.href)) found.set(f.href, f);
         }
-        assert.strictEqual(found.size, wanted.length, 'Tab reaches the rover, Adeept and phone links');
-        for (const [re, f] of found) {
-            assert.notStrictEqual(f.outline, 'none', `${re} has an outline`);
-            assert.ok(parseFloat(f.width) >= 2, `${re} outline ${f.width}`);
+        for (const href of wanted) assert.ok(found.has(href), `Tab reaches ${href}`);
+        for (const [href, f] of found) {
+            const direct = f.outline !== 'none' && parseFloat(f.width) >= 2;
+            const inset = f.afterOutline !== 'none' && parseFloat(f.afterWidth) >= 2;
+            assert.ok(direct || inset, `${href} has a visible focus ring`);
+            if (inset) assert.strictEqual(f.afterOffset, '-2px', `${href} keeps the card's inset ring`);
         }
         await p.close();
-        console.log('home-focus-chrome: ok ' + [...found.entries()].map(([re, f]) => `${re} ${f.width} ${f.color}`).join(', '));
+        console.log('home-focus-chrome: ok ' + [...found.entries()].map(([href, f]) => `${href} ${f.afterOutline !== 'none' ? f.afterWidth + ' inset ' + f.afterOffset : f.width + ' outline'}`).join(', '));
     } finally { await browser.close(); await t.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); process.exit(1); });
