@@ -364,6 +364,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     const driveInputs = new Map();      // robotId → { x, y, left, right, at, until, timer }
     const headInputs = new Map();       // robotId → { value, at }
     const stageUpdateAt = new Map();    // robotId → { last, timer }
+    const broadcastSeq = new Map();     // robotId → latest broadcast sequence (an older async read never lands last)
     // The person always wins a screen (machines): `${device}|${main|private}` → until when a person's input holds it.
     const personTurns = new Map();
     // Crowd control (plan §H2, server/crowd/): on a robot whose access_policy is `crowd`, a member's drive is an input;
@@ -2325,24 +2326,42 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     function broadcast(robotId) {
         const subs = subsByRobot.get(robotId);
         if (!subs || !subs.size) return;
+        // Each broadcast is a newer snapshot for this robot. A frame's async read can finish out of order (PostgreSQL
+        // profile reads especially); if a newer broadcast has started meanwhile, this older one must not send or hand
+        // the stage an older ctx.robot after it.
+        const seq = (broadcastSeq.get(robotId) || 0) + 1;
+        broadcastSeq.delete(robotId);
+        broadcastSeq.set(robotId, seq);
+        if (broadcastSeq.size > 5000) broadcastSeq.delete(broadcastSeq.keys().next().value);
+        const current = () => broadcastSeq.get(robotId) === seq;
         let watched = null;   // one state for every watcher and the stage (no subject, no queue view)
         const watchedState = () => (watched ||= robotStateContext(robotId));
         if (stage && typeof stage.robotChanged === 'function') {
             watchedState().then(({ state, profile }) => {
+                if (!current()) return;
                 if (stage && typeof stage.robotChanged === 'function') stage.robotChanged(robotId, publicRobotView(state, profile));
             }).catch(() => {});
         }
         for (const sub of [...subs]) {
             // A guest in line sees the public state and their own place in it (never anyone else's).
             if (sub.watcher && sub.guestTurn) {
-                robotState(robotId, sub.guestId).then((state) => sendFrame(sub, 'robot_state', { state: { ...publicState(state, sub.readouts), queue: state.queue } })).catch(() => {});
+                robotState(robotId, sub.guestId).then((state) => {
+                    if (!current()) return;
+                    sendFrame(sub, 'robot_state', { state: { ...publicState(state, sub.readouts), queue: state.queue } });
+                }).catch(() => {});
                 continue;
             }
             if (sub.watcher) {
-                watchedState().then(({ state }) => sendFrame(sub, 'robot_state', { state: publicState(state, sub.readouts) })).catch(() => {});
+                watchedState().then(({ state }) => {
+                    if (!current()) return;
+                    sendFrame(sub, 'robot_state', { state: publicState(state, sub.readouts) });
+                }).catch(() => {});
                 continue;
             }
-            robotState(robotId, sub.subject).then((state) => sendFrame(sub, 'robot_state', { state })).catch(() => {});
+            robotState(robotId, sub.subject).then((state) => {
+                if (!current()) return;
+                sendFrame(sub, 'robot_state', { state });
+            }).catch(() => {});
         }
     }
 
