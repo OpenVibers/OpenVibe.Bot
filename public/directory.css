@@ -28,6 +28,7 @@
 .dir-btn.dir-primary:hover { filter: brightness(1.08); }
 
 .dir-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+.dir-grid > :only-child { grid-column: 1 / -1; }
 .dir-card { background: var(--bg-secondary, #101828); border: 1px solid var(--border, #1f2d47); border-radius: 14px; display: flex; flex-direction: column; transition: border-color .15s; }
 .dir-card:hover { border-color: var(--accent, #3b82f6); }
 .dir-card-link { display: grid; gap: 6px; padding: 16px 18px 10px; color: inherit !important; text-decoration: none; }
@@ -151,4 +152,4 @@
 .dir-btn.bot-stop-all:hover { filter: brightness(1.08); }
 
 /* Task 93 (12-16): resting On-board and Bridge badge borders are softer than the text (#1930, #1957). */
-.dir-badge.dir-onboard, .dir-badge.dir-bridge { border-color: color-mix(in srgb, currentColor 45%, transparent); }
+.dir-badge.dir-onboard, .dir-badge.dir-bridge { border-color: var(--border, #1f2d47); }
