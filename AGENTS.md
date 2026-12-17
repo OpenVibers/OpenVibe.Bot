@@ -156,10 +156,38 @@ webhooks, jobs/metering, the embed/watch limits, the simulator and the ONVIF cam
 - **The front page CSP is separate**; a new Network/Frame asset must be added to `HOME_CSP` only, or
   to the site-wide policy if it is used elsewhere.
 
+## Stage: where each readable value comes from
+
+Agents writing Stage games ask these questions; answer them from
+[docs/stage.md#what-a-game-and-its-elements-can-read](docs/stage.md#what-a-game-and-its-elements-can-read) and keep that
+section true.
+- **Game code's arguments.** `ctx` is built in `server/stage/games.js`, and the sandbox runs it in
+  `server/stage/worker.js`, with `server/stage/local-game.js` doing the same in plain Node for tests. Today `ctx` is
+  `{ now, random, settings, options }`.
+- **Element bindings.**
+  - Allowed: the `BINDING` grammar in `server/stage/catalog.js`.
+  - Filled in the viewer by `valueOf()` in `public/stage-view.js`. It currently reads `robot.<path>` from the telemetry
+    first, which is the "catch" in the guide.
+  - A mod element's `values` use the same names.
+- **The robot's public state.** `publicState()` in `server/realtime.js` decides what any watcher or stage may see:
+  `online`, `latency_ms`, `battery` (0 to 1), `ready`, and readouts. The readouts come from `readoutKeys(profile)`,
+  which reads each profile's `telemetry` widgets in `server/profiles/*.json`, plus `SENSOR_KEYS`. `ready` comes from a
+  profile's `mapping.state` (LOOI: `looi_bridge`; see docs/protocol.md "The robot's report").
+
+**When you make a new value readable,** update all of these in the same PR, or agents will be told wrong things:
+- the guide's table;
+- `BINDING` (if it is a new family);
+- the MCP text in `server/stage/mcp.js`;
+- the editor's binding picker and hints in `public/stage-editor.js`.
+
+Never expose a person's identity, the queue, device ids or undeclared telemetry, and never give a stage a way to
+command a robot.
+
 ## Documentation
 
 - [README.md](README.md) — the product, devices, limits, security and deploy.
 - [docs/protocol.md](docs/protocol.md) — the device/control/watch WebSocket protocol.
+- [docs/stage.md](docs/stage.md) — the Stage guide for AI agents writing games (served at /docs/stage.md); its data reference is the answer to "what can a game read".
 - [docs/live-controls-migration.md](docs/live-controls-migration.md) — where Live's old controls went.
 - [docs/controls-embed.md](docs/controls-embed.md) — embedding, tickets and CSP.
 - [docs/ai-offers.md](docs/ai-offers.md), [docs/machine-access-relay.md](docs/machine-access-relay.md).

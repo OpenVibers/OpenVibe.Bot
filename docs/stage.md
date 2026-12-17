@@ -180,6 +180,98 @@ The file sets `module.exports`. Every handler is optional except `view`.
 Bot paces taps and aims per player (`settings.tap_ms`, 250 ms by default). A key press is paced too, and a release
 always arrives, so a key never sticks. Use `kit.press`, `kit.held` and `kit.axis` to keep track of keys.
 
+## What a game and its elements can read
+
+One place for every value a stage can use, so you never have to guess or read Bot's code. Two readers see different
+things: **game code** (your handlers, in the sandbox) and **elements** (text, stat, meter, mod … drawn for each viewer,
+filled from `{braces}` or a mod's `values`). Robot data is public state only, and read-only everywhere: nothing on a
+stage can command the robot.
+
+### Game code
+
+| Value | Where | What it is |
+|---|---|---|
+| `world` | every handler | your own plain data, kept between calls |
+| `player` | `join`, `leave`, `input` | `{ id, name, role, guest }` |
+| `input` | `input` | see [Input a game receives](#input-a-game-receives) |
+| `args`, `save` | `join` | the style a viewer picked; their kept progress or `null` |
+| `action`, `args` | `owner` | the tool used, its values; Bot's own `remove` and `reset` |
+| `dt` | `tick` | seconds since the last tick |
+| `ctx.now` | every handler | ms; the only clock |
+| `ctx.random()` | every handler | seeded; also `Math.random` |
+| `ctx.settings` | every handler | `{ max_players, tap_ms, guests, tape }` |
+| `ctx.options` | every handler | the owner's values for `meta.options` |
+
+**Not in game code today:**
+- the robot's state (battery, link, sensors, readiness);
+- viewers' drive and head input;
+- the stage's viewer count.
+
+Read them in elements (below). A read-only `ctx.robot` is being added. Write `ctx.robot ? ctx.robot.battery : null`
+so the game works before and after it ships, and never fake a value it does not have.
+
+### Elements: the `{braces}` and a mod's `values`
+
+A binding is one of these (Bot refuses anything else when the element is saved):
+
+| Binding | What it shows |
+|---|---|
+| `game.hud.<name>` | a value from the game view's `hud` |
+| `game.you.<name>` | the same, from that viewer's own `view.players[id].hud` |
+| `game.board.<name>` | a `view.boards` leaderboard (for a `leaderboard` element) |
+| `game.players` / `stage.players` | how many play now |
+| `stage.viewers` | how many watch the stage |
+| `poll.<element id>.total` / `.leader` / `.leader_votes` | a poll element's count and leader |
+| `robot.<path>` | the robot's public state (next table) |
+
+### `robot.<path>`: the robot's public state
+
+The same thing a watcher of the robot gets (`robot_state.state`, [protocol §2.1](protocol.md)), up to 2 times a second:
+
+| Path | Type | What it is |
+|---|---|---|
+| `robot.online` | true / false | the device is connected |
+| `robot.latency_ms` | number | the round trip to the device, in ms |
+| `robot.battery` | 0 to 1, or null | the device's battery reading (0.72 is 72 %; a meter draws it as is) |
+| `robot.ready.why` | null or a word | null when a remote driver can move it, else `offline`, `stop`, `link_down`, `not_armed` or `remote_off` |
+| `robot.ready.armed`, `.stop`, `.remote`, `.link`, `.reported` | values | the robot's own report (LOOI: its `looi_bridge`); `link` is the Bluetooth link |
+| `robot.ready.yaw_from_center` | degrees | LOOI: how far the head is turned from its centre |
+| `robot.ready.yaw_center_set`, `.orientation`, `.settings.<name>` | values | LOOI: centre set, `portrait` / `landscape`, each robot setting in effect |
+| `robot.sensors.<key>` | value | a sensor the robot's profile declares as a readout (below); nothing else |
+| `robot.sensors.p7_battery` | object | the tray battery reading with its `at` and `unverified` freshness, when the robot sends it |
+
+**Today's catch:** a binding reads the robot's telemetry first. On a robot that sends any telemetry (LOOI does),
+`robot.sensors.<key>` works, but `robot.online`, `robot.latency_ms`, `robot.battery` and `robot.ready.…` come up
+empty. A fix that reads all of them is being made. Until it ships, use the `robot.sensors.…` values on such a robot.
+
+**Never on a stage:**
+- the robot's queue;
+- who is driving (no person's name, id or subject);
+- the device's ids, its status, or telemetry the profile does not declare;
+- any way to command it.
+
+### Showing more robot data
+
+- **A new sensor** (a phone's compass, tilt, Wi-Fi signal):
+  - the robot sends it as `telemetry.sensors.<key>`;
+  - its profile (`server/profiles/<robot>.json`) declares a widget `{ "type": "telemetry", "capability": "sensor.<key>" }`.
+  
+  From then on it is `robot.sensors.<key>`. Until the robot sends it, it stays empty: never invent one.
+  [protocol §1](protocol.md) has the frame.
+- **Viewers' drive and head input** (a cockpit's stick and throttles following real driving) is not on a stage yet.
+  It is being added read-only: the latest values the robot accepted, with no identity, drive falling back to zero.
+
+### Questions agents ask
+
+- **"Can my game read the battery / link / sensors?"** Not in game code yet (see above). Elements can: `robot.…`
+  bindings, with today's catch on telemetry-sending robots.
+- **"Which `robot.*` paths work on a LOOI stage?"** The table above. On LOOI today, `robot.sensors.…` works, and the
+  rest works once the fix ships.
+- **"Can a game follow the driver's stick?"** Not yet; it is coming, read-only and anonymous.
+- **"Can viewers see more LOOI sensor keys?"** Yes, once the LOOI app sends them and the profile declares them as
+  readouts (above).
+- **"Can a game command the robot?"** No. A stage never moves a robot; drivers do, through Bot's gate.
+
 ## meta
 
 ```js
@@ -630,7 +722,7 @@ on a robot. A shared game is a listing of `bot.stage-game@1`:
 Beside the game, a stage holds `text`, `stat`, `meter`, `image`, `button`, `leaderboard`, `timer`, `goal`, `ticker`,
 `shape`, `poll`, `deck`, `mod` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
 values in braces: `{game.hud.<name>}`, `{game.you.<name>}` (each viewer's own), `{game.players}`,
-`{robot.battery.percent}`, `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
+`{robot.battery}` (0 to 1; every robot path is in [What a game and its elements can read](#what-a-game-and-its-elements-can-read)), `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
 rule runs your tools on a timer, daily, or when a value crosses a line.
 
 A `deck` element puts the robot's OpenVibe.Live channel's own elements on the stream: its Viewer Deck of buttons and
@@ -699,3 +791,5 @@ an element; code is tried first), `stage_element_remove`, `stage_tool` (an owner
 5. Handle `remove` and `reset` in `owner`; refuse with a string, never throw on a viewer's mistake.
 6. Try it (`stage_game_check`), fix what it says (an error, or `played.events` empty), then save it or zip it as a
    pack.
+7. For any value you show (robot, players, polls), take the path from [What a game and its elements can read](#what-a-game-and-its-elements-can-read).
+   Never guess a path: a binding Bot does not know is refused, and a robot value the robot does not send stays empty.
