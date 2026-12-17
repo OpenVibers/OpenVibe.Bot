@@ -171,7 +171,7 @@ ${listed.length ? '' : '<p class="muted">Owners list their robots from the panel
 }
 
 // ── GET /models ─────────────────────────────────────────────────────────────────────────────────────
-function renderModels({ config, models = [] }) {
+function renderModels({ config, models = [], signedIn = false }) {
     const official = models.filter((m) => !m.community);
     const community = sortModels(models.filter((m) => m.community));
     const groups = ['browser', 'phone', 'onboard', 'bridge', 'server'].map((k) => [k, sortModels(official).filter((m) => m.connect === k)]).filter(([, ms]) => ms.length);
