@@ -83,7 +83,7 @@ At most 64 frames wait; any more are answered `error` `bot.not_ready`.
 |---|---|---|
 | `pair` | `robot, code, agent_version, device_kind, drivers[], capabilities{}, name` | the one-time pairing code; `robot` (from the installer command / QR) attributes a wrong try to that robot's code. With `BOT_PAIRING_AUTHORITY=network` → `error` `bot.pairing_moved` |
 | `heartbeat` | `t, rtt_ms` | every `heartbeat_ms` (1 s); `t` is the device's send time in unix ms (a finite number), returned as both `heartbeat_ack.echo` and `heartbeat_ack.t`; `rtt_ms` is the device's own measured latency |
-| `telemetry` | `battery, voltage, sensors{}, events[]?, …` | at most 2 Hz; extra frames are dropped — except a frame with a non-empty `events` array (a fault, a bump, low battery), which is always delivered and does not count against the samples' window. `battery` is either a 0..1 fraction or an object `{volts, percent}` with `percent` 0..100 (as OpenVibe Link sends it); `robot_state.battery` is always the fraction 0..1 (or `null`), while `robot_state.telemetry` keeps the raw frame. `sensors.p7_battery` may carry `{ pct, at, unverified }`: `at` is an ISO time or epoch ms and `unverified: true` means the reading was taken at connect. `sensors.p7_commander` is the tray's own view `{ subject, role, channel, at }`: `role` is owner, mod or operator, `channel` is drive, head or headlight, and `at` is an ISO time or epoch ms no more than 5 s ahead of Bot's clock; anything else is ignored |
+| `telemetry` | `battery, voltage, sensors{}, events[]?, …` | at most 2 Hz; extra frames are dropped — except a frame with a non-empty `events` array (a fault, a bump, low battery), which is always delivered and does not count against the samples' window. `battery` is either a 0..1 fraction or an object `{volts, percent}` with `percent` 0..100 (as OpenVibe Link sends it); `robot_state.battery` is always the fraction 0..1 (or `null`), while `robot_state.telemetry` keeps the raw frame. `sensors` carries a device's own keys and small objects; the LOOI phone app may send `compass` (`{"heading": 212}`, degrees), `gyro` (`{"x": 0, "y": 0, "z": 0}`), `tilt` (`{"pitch": 0, "roll": 0}`) and `rssi` (Wi-Fi RSSI, dBm), exposed to watchers only when the profile declares a matching `telemetry` widget (`sensor.compass`, `sensor.gyro`, `sensor.tilt`, `sensor.signal`; `SENSOR_KEYS` maps `signal` to `rssi`). `sensors.p7_battery` may carry `{ pct, at, unverified }`: `at` is an ISO time or epoch ms and `unverified: true` means the reading was taken at connect. `sensors.p7_commander` is the tray's own view `{ subject, role, channel, at }`: `role` is owner, mod or operator, `channel` is drive, head or headlight, and `at` is an ISO time or epoch ms no more than 5 s ahead of Bot's clock; anything else is ignored |
 | `status` | `firmware, capabilities, faults[], estop_latched, device_kind?, drivers[]?, agent_version?` | on connect and on change. See below. `estop_latched` is a legacy field and is not read |
 | `reauth` | `token` | a Network-paired machine only: a fresh node token for the same principal, before the last one expires (300 s); a refused one is answered `error` `bot.reauth_refused` and moves nothing |
 | `ack` | `id, data?` | a command ran (or, keyed by a job id, a job was accepted: §1.2); `data` is a computer command's answer or a headlight's `{stage, admitted}` |
@@ -522,7 +522,7 @@ pass). Each authority change is in `robot_operator_audit` with the actor and sub
 | type | fields | notes |
 |---|---|---|
 | `joined` | `robot, role, profile, allowed_commands, state, operators` | the answer to `join`; `allowed_commands` is the role's allowlist cut to the profile's kinds, with `halt` for every role that may drive; `operators` is the roster, sole-control policy and Bot's command activity for the Operators card |
-| `robot_state` | `state{robot_id, online, latency_ms, battery, telemetry, status, ready, queue}` | on every change and on telemetry, ≤ 2 Hz (a telemetry frame with `events` always); `battery` is 0..1 (a Node 0..100 reading is divided by 100, and a missing reading is `null`) |
+| `robot_state` | `state{robot_id, online, latency_ms, battery, battery_percent, telemetry, status, ready, drive, head, queue}` | on every change and on telemetry, ≤ 2 Hz (a telemetry frame with `events` always), and display-only drive/head changes at most 20 times a second; `battery` is 0..1 (a Node 0..100 reading is divided by 100, and a missing reading is `null`), `battery_percent` is the rounded 0..100 percentage, `drive` is the latest accepted drive (`{ x, y, left, right, at }`, zeroed after 500 ms without input) and `head` the latest head tilt (`{ value, at }`) — neither names a person |
 | `operators_state` | `operators{sole, members[{subject, role, enabled}], viewers, activity{subject{last{kind,channel,at,source},drive_at,head_at,lights_at}}, now}` | the Operators card's live view: an accepted authority change at once, and activity at most twice a second. `channel` is drive, head, lights (non-motion), button, say, display or ptz. An admitted command is `source: "bot"`; a valid `sensors.p7_commander` from a roster member is recorded as that subject's activity with `source: "robot"` from its `at`, and the newer `at` wins on one channel |
 | `operators_result` | `id?, action, ok, code?, reason?` | the answer to an `operators` frame; a refusal is never a silent drop |
 | `command_result` | `id, result, code?, reason?, latency_ms?, cached?` | `result` is `ack`, `nack`, `refused` or `expired`; a repeated `id` is answered `cached: true` |
@@ -634,23 +634,27 @@ The watcher's panel joins on `wss://openvibe.bot/watch`: no credential, never a 
 | anything else (`command`, `stop`, `halt`, …) | — | `error` `bot.read_only`; never reaches a device or the audit |
 
 A joined watcher then gets `robot_state { state }` on every change, as a `/control` subscriber does, but always
-the **public state**: `{ robot_id, online, latency_ms, battery, telemetry }`, where
+the **public state**: `{ robot_id, online, latency_ms, battery, battery_percent, ready, drive, head, telemetry }`, where
 `telemetry` is `null` or `{ sensors: { … } }` holding only the keys the profile's `telemetry` widgets read
-(`sensor.ultrasonic` → `ultrasonic`). Never the queue, a subject, the device's ids,
+(`sensor.ultrasonic` → `ultrasonic`). `drive` is the latest accepted drive (`{ x, y, left, right, at }`, -1 to 1, zeroed
+after 500 ms without input); `head` is the latest accepted head tilt (`{ value, at }`, held); neither names a person,
+id or subject, and updates reach the stage at most 20 times a second. Never the queue, a subject, the device's ids,
 its `status` or the rest of its telemetry.
 
 **Adding a value watchers and stages can show** (for whoever writes a robot app or driver: a phone's compass, tilt or
 Wi-Fi signal on LOOI):
 1. **The device sends it** in a `telemetry` frame as `sensors.<key>`. Use a number or a small object (`{ "heading": 212 }`),
-   with plain names (`compass`, `tilt`, `rssi`). Telemetry is at most 2 Hz.
+   with plain names (`compass`, `tilt`, `rssi`). Telemetry is at most 2 Hz. LOOI's shape: `telemetry.sensors.compass` is
+   `{ "heading": 212 }` in degrees, `telemetry.sensors.gyro` is `{ "x": 0, "y": 0, "z": 0 }`, `telemetry.sensors.tilt` is
+   `{ "pitch": 0, "roll": 0 }`, and `telemetry.sensors.rssi` is Wi-Fi RSSI in dBm.
 2. **The profile declares it** with a widget `{ "type": "telemetry", "capability": "sensor.<key>", "label": "…" }` in
    `server/profiles/<robot>.json`. A name whose values live under other keys is mapped in `SENSOR_KEYS`
-   (`server/realtime.js`).
+   (`server/realtime.js`): `sensor.signal` reads `rssi`.
 3. **Watchers then get** `telemetry.sensors.<key>`, and a stage gets `{robot.sensors.<key>}`
    ([stage guide](stage.md#what-a-game-and-its-elements-can-read)). Nothing undeclared ever leaves Bot.
 
-`robot_state` also always carries `online`, `latency_ms`, `battery` (0 to 1) and `ready` (the report above): a
-device does nothing extra for those.
+`robot_state` also always carries `online`, `latency_ms`, `battery` (0 to 1), `battery_percent` (0 to 100, rounded),
+`ready` (the report above), `drive` and `head` (the display-only inputs above): a device does nothing extra for those.
 
 Frames over 4 KiB close the socket (1009). Over `BOT_WATCH_MAX_PER_IP` open sockets from one client address
 (default 20) or `BOT_WATCH_MAX_PER_ROBOT` watchers on one robot (default 500) the socket closes **4003**; the

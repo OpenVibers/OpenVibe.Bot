@@ -89,7 +89,7 @@ const CAPABILITY_WORDS = {
     'lights.rgb': 'RGB lights', 'lights.backpack': 'Backpack lights', 'lights.cube': 'Cube lights', 'speaker.horn': 'Horn', 'speaker.say': 'Speaks',
     'display.text': 'Face and text', 'sensor.ultrasonic': 'Range finder', 'sensor.line': 'Line tracking', 'sensor.cliff': 'Cliff sensors',
     'sensor.pickup': 'Pick-up sensor', battery: 'Battery', ptz: 'Pan, tilt, zoom', camera: 'Live camera', relay: 'Your own buttons',
-    'lights.torch': 'Torch', 'sensor.tilt': 'Tilt sensor',
+    'lights.torch': 'Torch', 'sensor.tilt': 'Tilt sensor', 'sensor.compass': 'Compass', 'sensor.gyro': 'Gyro', 'sensor.signal': 'Wi-Fi signal',
 };
 const POLICY_WORDS = { private: 'Only its owner and the people they add drive it.', invite: 'People the owner invites drive it.', queue: 'Anyone signed in can take a timed turn.', crowd: 'Everyone in the panel steers it together.' };
 

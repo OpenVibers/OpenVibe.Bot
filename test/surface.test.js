@@ -10,7 +10,7 @@ const rover = require('../server/profiles/sim.rover.json');
 
 const ids = (catalog) => catalog.parts.map((p) => p.id);
 const cat = surface.controlsCatalog(looi);
-assert.deepEqual(ids(cat), ['stick', 'head', 'battery', 'latency', 'stop'], 'the LOOI panel: the stick, the head slider, the readouts and the optional Stop');
+assert.deepEqual(ids(cat), ['stick', 'head', 'battery', 'latency', 'telemetry', 'telemetry.2', 'telemetry.3', 'telemetry.4', 'stop'], 'the LOOI panel: the stick, the head slider, the readouts (compass, gyro, tilt, signal) and the optional Stop');
 assert.equal(cat.parts.find((p) => p.id === 'stop').required, false, 'Stop is optional');
 assert.equal(cat.parts.find((p) => p.id === 'stick').styles.label, false, 'the stick has no label');
 for (const device of ['phone', 'tablet', 'computer']) {

@@ -155,9 +155,10 @@ The file sets `module.exports`. Every handler is optional except `view`.
 
 - `player` is `{ id, name, role, guest }`. Guests (signed-out viewers) play only while the owner allows them and
   their progress is never kept.
-- `ctx` is `{ now, random, settings, options }`: `now` in ms (the only clock), `random()` a seeded generator (also
+- `ctx` is `{ now, random, settings, options, robot }`: `now` in ms (the only clock), `random()` a seeded generator (also
   `Math.random`), `settings` Bot's rules (`max_players`, `tap_ms`, `guests`, `tape`), `options` the owner's values for
-  `meta.options`.
+  `meta.options`, and `robot` the frozen public robot state (`{ online, latency_ms, battery, battery_percent, ready,
+  sensors, drive, head }`, read-only; a game cannot command the robot).
 - Owner actions Bot sends on its own: `remove` with `args.player` (the owner removed a player) and `reset` (the owner
   reset the game). Handle both.
 - `world` stays inside the sandbox between calls and is snapshotted every 30 s; plain data only (no functions or
@@ -201,14 +202,11 @@ stage can command the robot.
 | `ctx.random()` | every handler | seeded; also `Math.random` |
 | `ctx.settings` | every handler | `{ max_players, tap_ms, guests, tape }` |
 | `ctx.options` | every handler | the owner's values for `meta.options` |
+| `ctx.robot` | every handler after `init` (offline default in `init`) | frozen public robot state: `{ online, latency_ms, battery, battery_percent, ready, sensors, drive, head }`, the same values as `robot.*` below, refreshed when the robot changes |
 
-**Not in game code today:**
-- the robot's state (battery, link, sensors, readiness);
-- viewers' drive and head input;
-- the stage's viewer count.
-
-Read them in elements (below). A read-only `ctx.robot` is being added. Write `ctx.robot ? ctx.robot.battery : null`
-so the game works before and after it ships, and never fake a value it does not have.
+`ctx.robot` is read-only: it is frozen (a write does not change it) and carries no command methods or person. Never
+fake a value it does not have; a sensor the robot has not sent is absent. The stage's viewer count is elements-only
+(`stage.viewers`); the game sees its own players.
 
 ### Elements: the `{braces}` and a mod's `values`
 
@@ -226,23 +224,34 @@ A binding is one of these (Bot refuses anything else when the element is saved):
 
 ### `robot.<path>`: the robot's public state
 
-The same thing a watcher of the robot gets (`robot_state.state`, [protocol §2.1](protocol.md)), up to 2 times a second:
+The same thing a watcher of the robot gets (`robot_state.state`, [protocol §2.1](protocol.md)); game code reads it as
+`ctx.robot`, elements bind it as `{robot.<path>}`, and both get the same public values:
 
-| Path | Type | What it is |
-|---|---|---|
-| `robot.online` | true / false | the device is connected |
-| `robot.latency_ms` | number | the round trip to the device, in ms |
-| `robot.battery` | 0 to 1, or null | the device's battery reading (0.72 is 72 %; a meter draws it as is) |
-| `robot.ready.why` | null or a word | null when a remote driver can move it, else `offline`, `stop`, `link_down`, `not_armed` or `remote_off` |
-| `robot.ready.armed`, `.stop`, `.remote`, `.link`, `.reported` | values | the robot's own report (LOOI: its `looi_bridge`); `link` is the Bluetooth link |
-| `robot.ready.yaw_from_center` | degrees | LOOI: how far the head is turned from its centre |
-| `robot.ready.yaw_center_set`, `.orientation`, `.settings.<name>` | values | LOOI: centre set, `portrait` / `landscape`, each robot setting in effect |
-| `robot.sensors.<key>` | value | a sensor the robot's profile declares as a readout (below); nothing else |
-| `robot.sensors.p7_battery` | object | the tray battery reading with its `at` and `unverified` freshness, when the robot sends it |
+| Path | In game | In elements | Type | What it is |
+|---|---|---|---|---|
+| `robot.online` | `ctx.robot.online` | `{robot.online}` | true / false | the device is connected |
+| `robot.latency_ms` | `ctx.robot.latency_ms` | `{robot.latency_ms}` | number | the round trip to the device, in ms |
+| `robot.battery` | `ctx.robot.battery` | `{robot.battery}` | 0 to 1, or null | the device's battery reading (0.72 is 72 %; a meter draws it as is) |
+| `robot.battery_percent` | `ctx.robot.battery_percent` | `{robot.battery_percent}` | 0 to 100, or null | the same reading rounded to a whole percent ("72 %" in a text element) |
+| `robot.ready.why` | `ctx.robot.ready.why` | `{robot.ready.why}` | null or a word | null when a remote driver can move it, else `offline`, `stop`, `link_down`, `not_armed` or `remote_off` |
+| `robot.ready.armed`, `.stop`, `.remote`, `.link`, `.reported` | `ctx.robot.ready.armed`, … | `{robot.ready.armed}`, … | values | the robot's own report (LOOI: its `looi_bridge`); `link` is the Bluetooth link |
+| `robot.ready.yaw_from_center` | `ctx.robot.ready.yaw_from_center` | `{robot.ready.yaw_from_center}` | degrees | LOOI: how far the head is turned from its centre |
+| `robot.ready.yaw_center_set`, `.orientation`, `.settings.<name>` | `ctx.robot.ready.yaw_center_set`, `ctx.robot.ready.orientation`, `ctx.robot.ready.settings.<name>` | `{robot.ready.yaw_center_set}`, `{robot.ready.orientation}`, `{robot.ready.settings.<name>}` | values | LOOI: centre set, `portrait` / `landscape`, each robot setting in effect |
+| `robot.sensors.<key>` | `ctx.robot.sensors.<key>` | `{robot.sensors.<key>}` (also `{robot.<key>…}` for a declared key) | value | a sensor the robot's profile declares as a readout (below); nothing else |
+| `robot.sensors.p7_battery` | `ctx.robot.sensors.p7_battery` | `{robot.sensors.p7_battery.at}`, `{robot.sensors.p7_battery.unverified}` | object | the tray battery reading with its `at` and `unverified` freshness, when the robot sends it |
+| `robot.drive.x` | `ctx.robot.drive.x` | `{robot.drive.x}` | -1 to 1 | the latest accepted drive's stick sideways (right is +) |
+| `robot.drive.y` | `ctx.robot.drive.y` | `{robot.drive.y}` | -1 to 1 | the latest accepted drive's stick forward/back (forward is +) |
+| `robot.drive.left` | `ctx.robot.drive.left` | `{robot.drive.left}` | -1 to 1 | the latest accepted drive's left track throttle |
+| `robot.drive.right` | `ctx.robot.drive.right` | `{robot.drive.right}` | -1 to 1 | the latest accepted drive's right track throttle |
+| `robot.drive.at` | `ctx.robot.drive.at` | `{robot.drive.at}` | epoch ms or null | when the latest drive was accepted; null while zeroed |
+| `robot.head.value` | `ctx.robot.head.value` | `{robot.head.value}` | -1 to 1 | the latest accepted head tilt (held where it was put) |
+| `robot.head.at` | `ctx.robot.head.at` | `{robot.head.at}` | epoch ms or null | when that head command was accepted |
 
-**Today's catch:** a binding reads the robot's telemetry first. On a robot that sends any telemetry (LOOI does),
-`robot.sensors.<key>` works, but `robot.online`, `robot.latency_ms`, `robot.battery` and `robot.ready.…` come up
-empty. A fix that reads all of them is being made. Until it ships, use the `robot.sensors.…` values on such a robot.
+A binding resolves `robot.<path>` against the top-level state first, then a declared sensor by its key, then the rest
+of `telemetry` (`battery.percent`, `sensors.p7_battery.at`, …), so top-level `online`, `latency_ms`, `battery`,
+`battery_percent`, `ready`, `drive` and `head` resolve even on a robot that sends telemetry. The drive values are zeroed
+after 500 ms without input; the head keeps its last value. Neither carries a person, id or subject, and updates reach
+the stage at most 20 times a second.
 
 **Never on a stage:**
 - the robot's queue;
@@ -252,24 +261,31 @@ empty. A fix that reads all of them is being made. Until it ships, use the `robo
 
 ### Showing more robot data
 
-- **A new sensor** (a phone's compass, tilt, Wi-Fi signal):
+- **A new sensor** (a phone's compass, gyro, tilt, Wi-Fi signal):
   - the robot sends it as `telemetry.sensors.<key>`;
-  - its profile (`server/profiles/<robot>.json`) declares a widget `{ "type": "telemetry", "capability": "sensor.<key>" }`.
-  
-  From then on it is `robot.sensors.<key>`. Until the robot sends it, it stays empty: never invent one.
-  [protocol §1](protocol.md) has the frame.
-- **Viewers' drive and head input** (a cockpit's stick and throttles following real driving) is not on a stage yet.
-  It is being added read-only: the latest values the robot accepted, with no identity, drive falling back to zero.
+  - its profile (`server/profiles/<robot>.json`) declares a widget `{ "type": "telemetry", "capability": "sensor.<name>" }`.
+    A sensor whose keys live under other names is mapped in `SENSOR_KEYS` (`server/realtime.js`), e.g. `sensor.signal`
+    reads `rssi`.
+  - From then on it is `robot.sensors.<key>` in game code and `{robot.sensors.<key>}` (or `{robot.<key>…}`) in elements.
+    Until the robot sends it, it stays empty: never invent one. [protocol §1](protocol.md) has the frame.
+  - On LOOI, the profile declares `sensor.compass`, `sensor.gyro`, `sensor.tilt` and `sensor.signal`; the phone app sends
+    `telemetry.sensors.compass` (`{ "heading": 212 }`, degrees), `gyro` (`{ "x": 0, "y": 0, "z": 0 }`), `tilt`
+    (`{ "pitch": 0, "roll": 0 }`) and `rssi` (Wi-Fi RSSI, dBm), and they show once sent.
+- **Viewers' drive and head input** (a cockpit's stick and throttles following real driving) is on a stage read-only:
+  the latest values the robot accepted, with no identity; drive falls back to zero after 500 ms without input and head
+  stays where it was put.
 
 ### Questions agents ask
 
-- **"Can my game read the battery / link / sensors?"** Not in game code yet (see above). Elements can: `robot.…`
-  bindings, with today's catch on telemetry-sending robots.
-- **"Which `robot.*` paths work on a LOOI stage?"** The table above. On LOOI today, `robot.sensors.…` works, and the
-  rest works once the fix ships.
-- **"Can a game follow the driver's stick?"** Not yet; it is coming, read-only and anonymous.
+- **"Can my game read the battery / link / sensors?"** Yes: `ctx.robot.battery`, `ctx.robot.battery_percent`,
+  `ctx.robot.ready.link`, `ctx.robot.sensors.<key>`, the frozen public state above. Elements can bind the same paths.
+- **"Which `robot.*` paths work on a LOOI stage?"** Every path in the table above: the top-level state resolves even
+  when the robot sends telemetry, and `robot.sensors.…` shows each declared readout once the phone sends it.
+- **"Can a game follow the driver's stick?"** Yes: `ctx.robot.drive.x`, `.y`, `.left`, `.right` (and `{robot.drive.y}`
+  in an element), read-only and anonymous; drive zeroes after 500 ms without input, and `ctx.robot.head` holds the last
+  head tilt.
 - **"Can viewers see more LOOI sensor keys?"** Yes, once the LOOI app sends them and the profile declares them as
-  readouts (above).
+  readouts (above): compass, tilt, gyro and RSSI.
 - **"Can a game command the robot?"** No. A stage never moves a robot; drivers do, through Bot's gate.
 
 ## meta
@@ -722,7 +738,7 @@ on a robot. A shared game is a listing of `bot.stage-game@1`:
 Beside the game, a stage holds `text`, `stat`, `meter`, `image`, `button`, `leaderboard`, `timer`, `goal`, `ticker`,
 `shape`, `poll`, `deck`, `mod` and `rule` elements, placed with `place.overlay { x, y, w, h }` as shares of the video. Text shows live
 values in braces: `{game.hud.<name>}`, `{game.you.<name>}` (each viewer's own), `{game.players}`,
-`{robot.battery}` (0 to 1; every robot path is in [What a game and its elements can read](#what-a-game-and-its-elements-can-read)), `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
+`{robot.battery}` (0 to 1), `{robot.battery_percent}` (0 to 100), `{robot.drive.y}`, `{robot.head.value}` (every robot path is in [What a game and its elements can read](#what-a-game-and-its-elements-can-read)), `{poll.<element id>.total}`. A leaderboard shows `{ board: '<a view.boards name>' }`. A
 rule runs your tools on a timer, daily, or when a value crosses a line.
 
 A `deck` element puts the robot's OpenVibe.Live channel's own elements on the stream: its Viewer Deck of buttons and

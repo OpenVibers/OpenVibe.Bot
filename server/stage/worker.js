@@ -93,7 +93,10 @@ const START = String.raw`(() => {
   const g = globalThis.__game;
   const w = JSON.parse(globalThis.__input);
   globalThis.__world = w && typeof w === 'object' ? w : {};
-  if (!w && typeof g.init === 'function') g.init(globalThis.__world, { now: 0, random: globalThis.__random });
+  if (!w && typeof g.init === 'function') {
+    const robot = Object.freeze({ online: false, latency_ms: null, battery: null, battery_percent: null, ready: null, sensors: Object.freeze({}), drive: Object.freeze({ x: 0, y: 0, left: 0, right: 0, at: null }), head: Object.freeze({ value: 0, at: null }) });
+    g.init(globalThis.__world, { now: 0, random: globalThis.__random, robot });
+  }
   return 'ok';
 })()`;
 const STEP = String.raw`(() => {
@@ -102,7 +105,9 @@ const STEP = String.raw`(() => {
   globalThis.__seed(input.seed);
   globalThis.now = input.now;
   const world = globalThis.__world;
-  const ctx = { now: input.now, random: globalThis.__random, settings: input.settings || {}, options: input.options || {} };
+  const freeze = (v) => { if (v && typeof v === 'object' && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) freeze(v[k]); } return v; };
+  const robot = input.robot || { online: false, latency_ms: null, battery: null, battery_percent: null, ready: null, sensors: {}, drive: { x: 0, y: 0, left: 0, right: 0, at: null }, head: { value: 0, at: null } };
+  const ctx = { now: input.now, random: globalThis.__random, settings: input.settings || {}, options: input.options || {}, robot: freeze(robot) };
   const replies = [];
   const errors = [];
   // The game's line that threw (12-10, dev mode: "an error console with the line that threw").

@@ -9,9 +9,12 @@
  *   loadTemplate(id) → a template's
  */
 const { resolveModules, moduleLabel } = require('./modules');
+const { robotContext } = require('./robot');
 
 const MODULES = { 'stage/kit': require('./kit'), 'stage/meters': require('./lib/meters'), 'stage/school': require('./lib/school'), 'stage/hunt': require('./lib/hunt') };
 const MAX_DEPTH = 8;
+// Each game handler's ctx argument: the same frozen robot context the sandbox gives (server/stage/robot.js).
+const CTX_ARG = { init: 1, join: 4, leave: 2, input: 3, owner: 3, tick: 2, view: 1, saves: 1 };
 
 /** Turn the many convenient shapes of modules into a Map of ref/specifier → source (or exports). */
 function moduleEntries(options) {
@@ -119,8 +122,24 @@ function loadGame(code, options = {}) {
     const gameModule = { exports: {} };
     // eslint-disable-next-line no-new-func
     new Function('module', 'exports', 'require', String(code))(gameModule, gameModule.exports, require);
-    return gameModule.exports;
+    const game = gameModule.exports;
+    if (game && typeof game === 'object') {
+        const wrapped = {};
+        for (const [name, ctxAt] of Object.entries(CTX_ARG)) {
+            if (typeof game[name] !== 'function') continue;
+            const fn = game[name];
+            wrapped[name] = function (...args) {
+                const given = args[ctxAt] && typeof args[ctxAt] === 'object' ? args[ctxAt] : {};
+                const raw = given.robot !== undefined ? given.robot : (opts.robot !== undefined ? opts.robot : undefined);
+                args[ctxAt] = { ...given, robot: robotContext(raw) };
+                return fn.apply(this, args);
+            };
+        }
+        if (Object.keys(wrapped).length && !Object.isExtensible(game)) return { ...game, ...wrapped };
+        if (Object.isExtensible(game)) Object.assign(game, wrapped);
+    }
+    return game;
 }
 const loadTemplate = (id) => loadGame(require('./games').templateCode(id));
 
-module.exports = { loadGame, loadTemplate, resolveModules, moduleRefs: require('./modules').moduleRefs, MAX_DEPTH };
+module.exports = { loadGame, loadTemplate, resolveModules, moduleRefs: require('./modules').moduleRefs, MAX_DEPTH, robotContext };

@@ -152,8 +152,9 @@ function deviceCredentialFromProtocols(header) {
     const value = named ? named.slice(DEVICE_PROTOCOL.length + 1) : '';
     return CREDENTIAL_RE.test(value) ? value : null;
 }
-// The keys the Link's drivers report a sensor capability under (the Adeept and Cozmo plugins: distance_cm, line).
-const SENSOR_KEYS = { ultrasonic: ['distance_cm'], line: ['line'], cliff: ['cliff', 'picked_up'], pickup: ['picked_up', 'pickup'] };
+// The keys the Link's drivers report a sensor capability under (the Adeept and Cozmo plugins: distance_cm, line; phone
+// signal strength under rssi for a profile's sensor.signal widget).
+const SENSOR_KEYS = { ultrasonic: ['distance_cm'], line: ['line'], cliff: ['cliff', 'picked_up'], pickup: ['picked_up', 'pickup'], signal: ['rssi'] };
 
 /**
  * The owner's caps as the robot holds them (Maticus, LOOI app 0.2.20, 11-23: its status says role_caps_applied, outside
@@ -315,6 +316,34 @@ function simView(sim) {
 /** How long a restart waits for every client's close in reply to its 1012 before it drops the rest (11-12). */
 const CLOSE_HANDSHAKE_MS = 600;
 
+/**
+ * A canonical display drive from a profile's command axes: x right positive, y forward, left/right tracks.
+ * A profile's drive command carries its own axes (throttle/steer or x/y/rotation); this folds them to the one shape
+ * stages and elements see, in -1..1, with no person or subject in it.
+ */
+function displayDrive(value, profile) {
+    const v = value && typeof value === 'object' ? value : {};
+    const axes = (profile && profile.commands && profile.commands.drive && profile.commands.drive.axes) || {};
+    const unit = (axis) => {
+        const r = axes[axis];
+        const n = Number(v[axis]);
+        if (!Array.isArray(r) || !Number.isFinite(n)) return 0;
+        const hi = Number(r[1]) > 0 ? Number(r[1]) : 1;
+        const lo = Number(r[0]) < 0 ? -Number(r[0]) : 1;
+        return Math.max(-1, Math.min(1, n >= 0 ? n / hi : n / lo));
+    };
+    const has = (axis) => Array.isArray(axes[axis]);
+    const fwd = has('throttle') ? unit('throttle') : has('x') ? unit('x') : 0;
+    const right = has('steer') ? unit('steer') : has('rotation') ? -unit('rotation') : has('y') ? -unit('y') : 0;
+    const m = Math.max(1, Math.abs(fwd + right), Math.abs(fwd - right));
+    const round = (n) => Math.round(n * 1000) / 1000;
+    return { x: round(right), y: round(fwd), left: round((fwd + right) / m), right: round((fwd - right) / m) };
+}
+const zeroDrive = () => ({ x: 0, y: 0, left: 0, right: 0, at: null });
+const zeroHead = () => ({ value: 0, at: null });
+const batteryPercentOf = (battery) => (typeof battery === 'number' && Number.isFinite(battery)
+    ? Math.round(Math.max(0, Math.min(1, battery)) * 100) : null);
+
 function createRealtime({ config, keys, userAuth, log = console, now = () => Date.now(), networkSend = null, meter = null, notifier = null, identity = null }) {
     let domain = null;
     const tickets = createControlTickets({ now });   // the embedded panel's Drive (server/control-tickets.js)
@@ -327,6 +356,14 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     const inflight = new Map();        // operator key → device-facing id, while the command is pending
     const lastRobotCommandAt = new Map();
     const movementLeaseUntil = new Map();
+    // Display-only live inputs for the stage (Maticus's cockpit): the latest drive command the robot accepted
+    // (zeroed after 500 ms without input) and the latest head command (held until moved again). No identity is kept,
+    // and updates reach the stage at most 20 times a second.
+    const DRIVE_ZERO_MS = 500;
+    const STAGE_UPDATE_GAP_MS = 60;    // at most ~16/sec drive/head broadcasts, under 20 even with telemetry
+    const driveInputs = new Map();      // robotId → { x, y, left, right, at, until, timer }
+    const headInputs = new Map();       // robotId → { value, at }
+    const stageUpdateAt = new Map();    // robotId → { last, timer }
     // The person always wins a screen (machines): `${device}|${main|private}` → until when a person's input holds it.
     const personTurns = new Map();
     // Crowd control (plan §H2, server/crowd/): on a robot whose access_policy is `crowd`, a member's drive is an input;
@@ -1325,6 +1362,11 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             return sendFrame(conn, 'command_result', { id, result: 'refused', code: 'bot.device_offline', reason: 'the device is offline' });
         }
         lastRobotCommandAt.set(robotId, now());
+        // Display-only live state for stages: the accepted drive/head command, with no identity attached.
+        if (decision.kind === 'drive') noteDrive(robotId, decision.value, decision.profile);
+        else if (decision.kind === 'halt') clearDrive(robotId);
+        else if (decision.kind === 'actuator' && decision.value && decision.value.name === 'head'
+            && typeof decision.value.value === 'number' && Number.isFinite(decision.value.value)) noteHead(robotId, decision.value.value);
         // The Operators card's activity is Bot's own stamp: the subject, the channel and when. A lights command is
         // non-motion and is shown as such. This is display truth; the gate above is what admitted the command.
         noteOperatorActivity(robotId, conn.subject, decision.kind);
@@ -1369,6 +1411,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const id = prefixedId('cmd', now());
         if (!send(device.ws, { v: 1, type: 'command', seq: nextSeq(device), ts: now(), id, kind: 'halt', value: {}, operator: { subject: null, role: 'system' }, robot_id: robotId, ...(epoch ? { turn_epoch: epoch } : {}) })) return;
         device.haltedEpoch = epoch;
+        clearDrive(robotId);
         const p = { id, opId: id, key: `system|${id}`, deviceId: device.device.id, conn: SYSTEM_CONN, robotId, subject: null, operatorKind: 'system', role: null, kind: 'halt', value: { reason, turn_of: from || null }, at: now(), timer: null };
         pendingCmds.set(id, p);
         p.timer = setTimeout(() => expireCommand(id), 2500);
@@ -2038,7 +2081,14 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     function sendStage(conn) {
         if (!stage || !conn.robotId) return undefined;
         const v = stageViewer(conn);
-        return stage.attach(conn.robotId).then(() => stage.frameFor(conn.robotId, v)).then((f) => {
+        const robotId = conn.robotId;
+        return stage.attach(robotId).then(async () => {
+            // Give the game the current robot state as soon as a viewer opens the stage (the next broadcast refreshes it).
+            if (stage && typeof stage.robotChanged === 'function') {
+                const ctx = await robotStateContext(robotId).catch(() => null);
+                if (ctx && stage && typeof stage.robotChanged === 'function') stage.robotChanged(robotId, publicRobotView(ctx.state, ctx.profile));
+            }
+            const f = await stage.frameFor(robotId, v);
             if (f && (f.elements.length || f.game)) sendFrame(conn, 'stage', f);
         }).catch((e) => log.warn(`[Bot] stage: ${e.message}`));
     }
@@ -2133,15 +2183,85 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return undefined;
     }
 
-    async function robotState(robotId, subjectForQueue = null) {
+    // ── Display-only drive/head input and stage updates ──────────────────────────────────────────────
+    // Kept in memory per robot: the latest accepted drive command (zeroed 500 ms after the last input) and the
+    // latest head tilt (held until moved again). Neither holds a person, subject or device id.
+    function driveOf(robotId) {
+        const s = driveInputs.get(robotId);
+        if (!s || now() >= s.until) return zeroDrive();
+        return { x: s.x, y: s.y, left: s.left, right: s.right, at: s.at };
+    }
+    function headOf(robotId) {
+        const h = headInputs.get(robotId);
+        return h ? { value: h.value, at: h.at } : zeroHead();
+    }
+    function noteDrive(robotId, value, profile) {
+        if (!robotId) return;
+        const t = now();
+        const d = displayDrive(value, profile);
+        const prev = driveInputs.get(robotId);
+        if (prev && prev.timer) clearTimeout(prev.timer);
+        const entry = { ...d, at: t, until: t + DRIVE_ZERO_MS, timer: null };
+        entry.timer = setTimeout(() => {
+            if (driveInputs.get(robotId) !== entry) return;
+            driveInputs.delete(robotId);
+            queueStageUpdate(robotId);
+        }, DRIVE_ZERO_MS);
+        if (entry.timer.unref) entry.timer.unref();
+        driveInputs.set(robotId, entry);
+        queueStageUpdate(robotId);
+    }
+    function clearDrive(robotId) {
+        const cur = driveInputs.get(robotId);
+        if (!cur) return;
+        if (cur.timer) clearTimeout(cur.timer);
+        driveInputs.delete(robotId);
+        queueStageUpdate(robotId);
+    }
+    function noteHead(robotId, value) {
+        if (!robotId) return;
+        headInputs.set(robotId, { value, at: now() });
+        queueStageUpdate(robotId);
+    }
+    /** Broadcast a drive/head change to the robot's subscribers (the stage and every panel), at most 20 a second. */
+    function queueStageUpdate(robotId) {
+        if (!robotId) return;
+        let q = stageUpdateAt.get(robotId);
+        if (!q) { q = { last: 0, timer: null }; stageUpdateAt.set(robotId, q); }
+        if (q.timer) return;
+        const since = now() - q.last;
+        if (since >= STAGE_UPDATE_GAP_MS) {
+            q.last = now();
+            broadcast(robotId);
+            return;
+        }
+        q.timer = setTimeout(() => {
+            q.timer = null;
+            q.last = now();
+            broadcast(robotId);
+        }, STAGE_UPDATE_GAP_MS - since);
+        if (q.timer.unref) q.timer.unref();
+    }
+    /** The public robot object a stage game gets as ctx.robot: exactly publicState(), no queue/subject/profile. */
+    function publicRobotView(state, profile) {
+        const pub = publicState(state, readoutKeys(profile));
+        const sensors = pub.telemetry && pub.telemetry.sensors && typeof pub.telemetry.sensors === 'object' ? pub.telemetry.sensors : {};
+        return {
+            online: !!pub.online, latency_ms: pub.latency_ms ?? null, battery: pub.battery ?? null,
+            battery_percent: pub.battery_percent ?? null, ready: pub.ready ?? null, sensors, drive: pub.drive, head: pub.head,
+        };
+    }
+    async function robotStateContext(robotId, subjectForQueue = null) {
         // The device's state is read before the first await, so each broadcast carries the frame that caused it
         // (two telemetry frames with events back to back are both delivered, not the second one twice).
         const conn = deviceForRobot(robotId);
         const online = !!(conn && conn.online);
         const telemetry = online && conn.telemetry ? conn.telemetry : null;
+        const battery = online && conn.batterySmoothed != null ? conn.batterySmoothed : batteryFraction(telemetry);
         const live = {
             latency_ms: online ? (conn.rttMs != null ? conn.rttMs : null) : null,
-            battery: online && conn.batterySmoothed != null ? conn.batterySmoothed : batteryFraction(telemetry),
+            battery,
+            battery_percent: batteryPercentOf(battery),
             telemetry,
             status: online && conn.status ? conn.status : null,
         };
@@ -2151,10 +2271,15 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             robot_id: robotId, online,
             ...live,
             ready: robotReport(conn, profile),
+            drive: driveOf(robotId),
+            head: headOf(robotId),
             queue: null,
         };
         if (robot && robot.access_policy === 'queue') state.queue = await domain.queue.state(robotId, subjectForQueue);
-        return state;
+        return { state, profile };
+    }
+    async function robotState(robotId, subjectForQueue = null) {
+        return (await robotStateContext(robotId, subjectForQueue)).state;
     }
     /**
      * The telemetry keys a profile's readout widgets show (`telemetry` widgets, `sensor.<key>` capabilities): the
@@ -2170,8 +2295,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return [...keys];
     }
     /**
-     * What a watcher may see: online, latency, battery and the readouts' sensor values. Never the
-     * queue, a subject, the device's ids, its status or the rest of its telemetry.
+     * What a watcher may see: online, latency, battery, readiness, the readouts' sensor values and the display-only
+     * drive/head input. Never the queue, a subject, the device's ids, its status or the rest of its telemetry.
      */
     function publicState(state, readouts) {
         const t = state.telemetry;
@@ -2183,18 +2308,30 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         if (sensors.p7_battery !== undefined) picked.p7_battery = sensors.p7_battery;
         // A simulated rover's pose and lights draw its camera (public/sim-view.js); a real device has no `sim`.
         const sim = t && t.sim && typeof t.sim === 'object' && t.sim.pose ? simView(t.sim) : null;
+        const d = state.drive && typeof state.drive === 'object' ? state.drive : {};
+        const h = state.head && typeof state.head === 'object' ? state.head : {};
+        const battery = state.battery != null ? state.battery : null;
         return {
             robot_id: state.robot_id, online: state.online,
-            latency_ms: state.latency_ms, battery: state.battery,
+            latency_ms: state.latency_ms, battery,
+            battery_percent: state.battery_percent != null ? state.battery_percent : batteryPercentOf(battery),
             // Whether it can move now and the settings in effect (no person's name or id): a viewer sees why it waits.
             ready: state.ready || null,
+            drive: { x: d.x || 0, y: d.y || 0, left: d.left || 0, right: d.right || 0, at: d.at != null ? d.at : null },
+            head: { value: h.value || 0, at: h.at != null ? h.at : null },
             telemetry: t ? { sensors: picked, ...(sim ? { sim } : {}) } : null,
         };
     }
     function broadcast(robotId) {
         const subs = subsByRobot.get(robotId);
         if (!subs || !subs.size) return;
-        let watched = null;   // one state for every watcher (no subject, no queue view)
+        let watched = null;   // one state for every watcher and the stage (no subject, no queue view)
+        const watchedState = () => (watched ||= robotStateContext(robotId));
+        if (stage && typeof stage.robotChanged === 'function') {
+            watchedState().then(({ state, profile }) => {
+                if (stage && typeof stage.robotChanged === 'function') stage.robotChanged(robotId, publicRobotView(state, profile));
+            }).catch(() => {});
+        }
         for (const sub of [...subs]) {
             // A guest in line sees the public state and their own place in it (never anyone else's).
             if (sub.watcher && sub.guestTurn) {
@@ -2202,8 +2339,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
                 continue;
             }
             if (sub.watcher) {
-                watched = watched || robotState(robotId);
-                watched.then((state) => sendFrame(sub, 'robot_state', { state: publicState(state, sub.readouts) })).catch(() => {});
+                watchedState().then(({ state }) => sendFrame(sub, 'robot_state', { state: publicState(state, sub.readouts) })).catch(() => {});
                 continue;
             }
             robotState(robotId, sub.subject).then((state) => sendFrame(sub, 'robot_state', { state })).catch(() => {});
