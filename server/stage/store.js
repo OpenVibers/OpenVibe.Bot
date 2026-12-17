@@ -367,7 +367,7 @@ function createStageStore({ db, now = () => Date.now() }) {
      * Published modules for the Modules browser: one entry per @owner/name at its newest version, newest first, with
      * q matching name or author and used_by counting saved games whose modules list contains that module (any version).
      */
-    async function listModules({ q = '', limit = 50 } = {}) {
+    async function listModules({ q = '', limit = 50, authorSubject = null } = {}) {
         const query = String(q == null ? '' : q).trim().slice(0, 80).toLowerCase();
         const lim = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
         const rows = await db.many(`SELECT m.owner_username, m.owner_subject, m.name, m.version, m.about, m.created_at, length(m.code) AS size,
@@ -375,12 +375,12 @@ function createStageStore({ db, now = () => Date.now() }) {
             FROM stage_modules m
             JOIN (SELECT owner_username, name, MAX(version) AS version FROM stage_modules GROUP BY owner_username, name) latest
               ON latest.owner_username = m.owner_username AND latest.name = m.name AND latest.version = m.version
-            WHERE $1 = ''
+            WHERE $1 = '' OR m.owner_subject = $3
                OR POSITION(LOWER($1) IN LOWER(m.owner_username)) > 0
                OR POSITION(LOWER($1) IN LOWER(m.name)) > 0
                OR POSITION(LOWER($1) IN LOWER('@' || m.owner_username || '/' || m.name)) > 0
             ORDER BY m.created_at DESC, m.owner_username ASC, m.name ASC
-            LIMIT $2`, [query, lim]);
+            LIMIT $2`, [query.replace(/^@/, ''), lim, authorSubject]);
         return rows.map(r => ({ ...moduleWire(r), author: r.owner_username, used_by: Number(r.used_by) || 0 }));
     }
 

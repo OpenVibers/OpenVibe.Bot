@@ -129,6 +129,12 @@ async function startNetwork() {
         rememberUser(u);
         return u;
     }
+    function renameUser(user, username) {
+        if (byName.get(user.username.toLowerCase()) === user.subject) byName.delete(user.username.toLowerCase());
+        user.username = username;
+        user.display_name = username[0].toUpperCase() + username.slice(1);
+        rememberUser(user);
+    }
     const identityResolver = (req) => {
         const h = String(req.headers.authorization || '');
         if (!h.startsWith('Bearer ')) return false;
@@ -227,7 +233,7 @@ async function startNetwork() {
         codes.set(code, { access_token: access_token || signUser({ subject: 'usr_test', username: 'someone' }), refresh_token });
         return code;
     }
-    return { url, publicPem, signService, signUser, signDelegated, newUser, addNode, signNode, signGrant, ledger, nodes, revokes, pairings, statuses, tokenCalls, issueCode, failPairings, users, failIdentity: (status) => { identityFailure = status; }, close: () => new Promise((r) => server.close(r)) };
+    return { url, publicPem, signService, signUser, signDelegated, newUser, renameUser, addNode, signNode, signGrant, ledger, nodes, revokes, pairings, statuses, tokenCalls, issueCode, failPairings, users, failIdentity: (status) => { identityFailure = status; }, close: () => new Promise((r) => server.close(r)) };
 }
 
 async function startEvents() {

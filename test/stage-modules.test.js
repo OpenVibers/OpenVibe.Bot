@@ -188,13 +188,17 @@ module.exports = {
             const one = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1 };' });
             assert.strictEqual(one.status, 201, one.text);
             assert.strictEqual(one.json.module.ref, '@samename/twin@1');
-            first.username = 'renamed';
+            t.network.renameUser(first, 'renamed');
             const other = await pub(second, { name: 'twin', code: 'module.exports = { owner: 2 };' });
             assert.strictEqual(other.status, 201, other.text);
             assert.strictEqual(other.json.module.ref, `@ov.${second.subject.toLowerCase()}/twin@1`);
             const second2 = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1, v: 2 };' });
             assert.strictEqual(second2.status, 201, second2.text);
             assert.strictEqual(second2.json.module.ref, '@samename/twin@2');
+            const hits = await t.call('GET', `${modsUrl}?q=renamed&limit=1`, { token: null });
+            assert.strictEqual(hits.status, 200, hits.text);
+            assert.strictEqual(hits.json.modules[0]?.ref, '@samename/twin@2');
+            assert.strictEqual(hits.json.modules[0]?.author.toLowerCase(), 'renamed');
             const rows = await t.db.many('SELECT version, owner_username, owner_subject FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version', ['samename', 'twin']);
             assert.deepStrictEqual(rows.map((r) => [Number(r.version), r.owner_subject]), [[1, first.subject], [2, first.subject]]);
         });

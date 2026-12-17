@@ -329,14 +329,18 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, guard = [], requireM
         ready();
         const q = String(req.query.q == null ? '' : req.query.q).trim().slice(0, 80);
         const limit = req.query.limit == null || req.query.limit === '' ? 50 : (parseInt(String(req.query.limit), 10) || 50);
-        const modules = await store.listModules({ q, limit });
+        let exact = null;
+        if (identity && /^@?[A-Za-z0-9_]{3,24}$/.test(q)) {
+            try { exact = await identity.byUsername(q.replace(/^@/, '')); } catch { /* exact aliases are optional */ }
+        }
+        const modules = await store.listModules({ q, limit, authorSubject: exact?.subject });
         const actors = [...new Set(modules.map(m => m.author_subject).filter(Boolean))];
         let names = null;
         if (identity && actors.length) {
             try { names = await identity.names(actors); } catch { /* old module paths remain usable */ }
         }
         res.json({ modules: modules.map(m => {
-            const user = names?.get(m.author_subject);
+            const user = exact?.subject === m.author_subject ? exact : names?.get(m.author_subject);
             return { ...m, author: user?.display_name || user?.username || m.author };
         }) });
     }));
