@@ -300,7 +300,7 @@
         }
         return row;
     }
-    const BINDINGS = [['game.players', 'players'], ['game.hud.shrimp', 'shrimp in the tank'], ['game.hud.food', 'food'], ['game.hud.biggest', 'the biggest'], ['robot.battery', 'battery']];
+    const BINDINGS = [['game.players', 'players'], ['game.hud.shrimp', 'shrimp in the tank'], ['game.hud.food', 'food'], ['game.hud.biggest', 'the biggest'], ['robot.battery', 'battery'], ['robot.battery_percent', 'battery %'], ['robot.drive.y', 'drive'], ['robot.head.value', 'head']];
     function bindingField(label, value, set) {
         const i = textInput(value, { placeholder: 'game.hud.food', spellcheck: 'false', autocapitalize: 'off' });
         i.addEventListener('input', () => set(i.value.trim()));
@@ -334,7 +334,7 @@
         if (e.kind === 'text') {
             const t = el('textarea', 'se-input', { rows: '2', maxlength: '280' }); t.value = p.text || '';
             t.addEventListener('input', () => { p.text = t.value; });
-            bodyBox.append(field('Words', t, 'Live values go in braces: {game.hud.shrimp}, {game.players}, {robot.battery} (0 to 1).'));
+            bodyBox.append(field('Words', t, 'Live values go in braces: {game.hud.shrimp}, {game.players}, {robot.battery_percent} (0 to 100), {robot.drive.y}.'));
             bodyBox.append(field('Size', chips([[0.8, 'Small'], [1, 'Medium'], [1.4, 'Large'], [2, 'Huge']], p.size || 1, (v) => { p.size = v; }, 'Size')));
             bodyBox.append(field('Align', chips([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], p.align || 'left', (v) => { p.align = v; }, 'Align')));
             const bg = el('div', 'se-row'); bg.append(el('span', 'se-label', { text: 'Dark backing' }), toggle(p.background !== false, 'Dark backing', (v) => { p.background = v; }));
@@ -781,7 +781,7 @@
         bodyBox.append(
             field('What it shows', title, 'For screen readers, and your list.'),
             field('Its code', code, 'HTML with <style> and <script>, drawn in a sealed box: no network, nothing of the page around it. In the script, stage.on(fn) gets the values below; stage.press(name) presses an action you allow.'),
-            field('Live values it gets', values, 'Up to 12, as in a text: game.hud.food, game.players, poll.<id>.total, robot.battery.'),
+            field('Live values it gets', values, 'Up to 12, as in a text: game.hud.food, game.players, poll.<id>.total, robot.battery_percent, robot.drive.y.'),
             field('Game actions it may press', presses, 'Up to 8 of your game\'s moves. None: taps pass through it to the video.'),
             el('p', 'se-hint', { text: 'Your agent can write one too: ask it for "a custom element that shows the food as a fish tank gauge".' }),
         );

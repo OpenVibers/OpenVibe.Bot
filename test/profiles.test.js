@@ -98,7 +98,7 @@ function samples(profile, kind, names) {
     await check('looi is a Bluetooth bridge: tracks and head tilt, battery, no camera of its own (the phone streams)', () => {
         const p = profiles.get('looi');
         assert.strictEqual(p.kind, 'bridge');
-        assert.deepStrictEqual(p.capabilities.slice().sort(), ['battery', 'drive.differential', 'head']);
+        assert.deepStrictEqual(p.capabilities.slice().sort(), ['battery', 'drive.differential', 'head', 'sensor.compass', 'sensor.gyro', 'sensor.signal', 'sensor.tilt']);
         assert.deepStrictEqual([p.mapping.driver, p.mapping.plugin, p.mapping.actions], ['looi', 'looi', ['headlight']]);
         // Its settings (Maticus, 11-21): mode, speed stage, head speed in Camera only, the spin limit (Off is the owner's)
         // and Set center here; the app's report (status.capabilities.looi_bridge) is where they are read back.

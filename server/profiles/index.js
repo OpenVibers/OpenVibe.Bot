@@ -39,6 +39,7 @@ const CAPABILITIES = new Set([
     'speaker.horn', 'speaker.say',
     'display.text',
     'sensor.ultrasonic', 'sensor.line', 'sensor.cliff', 'sensor.pickup', 'sensor.tilt',
+    'sensor.compass', 'sensor.gyro', 'sensor.signal',
     'battery', 'ptz', 'camera',
     // A robot that carries no hardware of its own: the owner's Link forwards the panel's commands to a
     // local script with the relay plugin (relay.generic, plan T15 R9).

@@ -1527,9 +1527,18 @@
         if (name.startsWith('game.hud.')) { const v = hud[name.slice(9)]; return v === undefined ? '' : v; }
         if (name.startsWith('game.you.')) { const v = you && you.hud ? you.hud[name.slice(9)] : undefined; return v === undefined ? '' : v; }
         if (name.startsWith('robot.') && robotState) {
-            let v = robotState.telemetry || robotState;
-            for (const k of name.slice(6).split('.')) v = v && typeof v === 'object' ? v[k] : undefined;
-            return v === undefined || v === null || typeof v === 'object' ? '' : v;
+            const parts = name.slice(6).split('.');
+            const t = robotState.telemetry && typeof robotState.telemetry === 'object' ? robotState.telemetry : null;
+            const sensors = t && t.sensors && typeof t.sensors === 'object' ? t.sensors : null;
+            // Top-level public state first (online, latency_ms, battery, ready, drive, head), then a declared
+            // sensor by its key, then the rest of telemetry (battery.percent, sensors.p7_battery.at, …).
+            for (const root of [robotState, sensors, t]) {
+                if (!root) continue;
+                let v = root;
+                for (const k of parts) v = v && typeof v === 'object' ? v[k] : undefined;
+                if (v !== undefined) return v === null || typeof v === 'object' ? '' : v;
+            }
+            return '';
         }
         return '';
     }

@@ -30,6 +30,7 @@ const { present } = require('./store');
 const { createStagePolls } = require('./polls');
 const { createStageRules } = require('./rules');
 const { resolveModules } = require('./modules');
+const { EMPTY_ROBOT, robotContext } = require('./robot');
 
 const LIMITS = Object.freeze({ memory: 16 * 1024 * 1024, loadMs: 500, callMs: 20 });
 const FAIL_LIMIT = 20;
@@ -66,7 +67,15 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     let closed = false;
     const waiting = new Map();   // id → { resolve, timer }
     const games = new Map();     // robotId → game
+    const robotViews = new Map();      // robotId → the last frozen ctx.robot view (realtime's broadcast → robotChanged)
     const elementsCache = new Map();   // robotId → { at, list }
+
+    /** Realtime's public robot state changed: the next tick gives this frozen, read-only snapshot to the game. */
+    function robotChanged(robotId, view) {
+        robotViews.set(robotId, robotContext(view));
+        if (robotViews.size > 5000) robotViews.delete(robotViews.keys().next().value);
+    }
+    const robotFor = (robotId) => (robotId && robotViews.get(robotId)) || EMPTY_ROBOT;
 
     function spawn() {
         if (worker || closed) return worker;
@@ -215,7 +224,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         g.timer = null;
         if (tape) tape.close(robotId);
         if (snapshot && g.loaded) {
-            const r = await ask({ type: 'step', key: g.element.id, input: { dt: 0, now: now(), seed: 1, calls: [], settings: g.settings, saves: true, world: true }, limits }, REPLY_MS + limits.callMs);
+            const r = await ask({ type: 'step', key: g.element.id, input: { dt: 0, now: now(), seed: 1, calls: [], settings: g.settings, saves: true, world: true, robot: robotFor(robotId) }, limits }, REPLY_MS + limits.callMs);
             if (!r.error) await keep(g, r);
         }
         if (worker) worker.postMessage({ type: 'drop', key: g.element.id });
@@ -251,7 +260,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const calls = g.calls.splice(0, MAX_CALLS);
             const wantSaves = t - g.lastSaves >= SAVES_EVERY_MS;
             const wantWorld = t - g.lastSnapshot >= SNAPSHOT_MS;
-            const input = { dt, now: t, seed: crypto.randomBytes(4).readUInt32LE(0), calls: calls.map((c) => c.call), settings: g.settings, options: g.options, saves: wantSaves, world: wantWorld };
+            const input = { dt, now: t, seed: crypto.randomBytes(4).readUInt32LE(0), calls: calls.map((c) => c.call), settings: g.settings, options: g.options, saves: wantSaves, world: wantWorld, robot: robotFor(g.robotId) };
             const r = await ask({ type: 'step', key: g.element.id, input, limits }, REPLY_MS + limits.callMs);
             if (r.error) {
                 if (r.dropped || /stopped|in time/.test(r.error)) g.loaded = false;
@@ -737,7 +746,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                     call({ fn: 'owner', action: t.name, args: { ...t.args, ...(t.tap ? { x: between(0.2, 0.8), y: between(0.25, 0.75) } : {}) } });
                 }
                 const stepAt = Date.now();
-                const s = await ask({ type: 'step', key, input: { dt, now: 1000 + Math.round(i * dt * 1000), seed: seed + i, calls, settings, options: opts, saves: false, world: false }, limits }, REPLY_MS + limits.callMs);
+                const s = await ask({ type: 'step', key, input: { dt, now: 1000 + Math.round(i * dt * 1000), seed: seed + i, calls, settings, options: opts, saves: false, world: false, robot: EMPTY_ROBOT }, limits }, REPLY_MS + limits.callMs);
                 stepMs.push(Date.now() - stepAt);
                 if (s.error) { errors.push(s.error); break; }
                 for (const e of s.errors || []) if (errors.length < 5 && !errors.includes(e)) errors.push(e);
@@ -790,7 +799,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const tool = meta.tools[0];
             if (tool) calls.push({ ref: '3', fn: 'owner', action: tool.name, args: { ...tool.args, ...(tool.tap ? { x: 0.5, y: 0.5 } : {}) } });
             if (meta.input.keys.length) calls.push({ ref: '4', fn: 'input', player: p, input: { type: 'key', key: meta.input.keys[0], down: true } });
-            const s = await ask({ type: 'step', key, input: { dt: 0.1, now: 1000, seed: 7, calls, settings: cleanSettings({}), saves: true, world: true }, limits }, REPLY_MS + limits.callMs);
+            const s = await ask({ type: 'step', key, input: { dt: 0.1, now: 1000, seed: 7, calls, settings: cleanSettings({}), saves: true, world: true, robot: EMPTY_ROBOT }, limits }, REPLY_MS + limits.callMs);
             if (s.error) return { ok: false, error: s.error };
             if (s.errors && s.errors.length) return { ok: false, error: s.errors[0] };
             if (!s.view || typeof s.view !== 'object') return { ok: false, error: 'view(world) must answer { sprites, dots, shapes, hud }' };
@@ -798,7 +807,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         } finally { if (worker) worker.postMessage({ type: 'drop', key }); }
     }
 
-    return { attach, frameFor, input, owner, left, changed, running, check, play, open, close, broadcastFrames, metaFor, vote: polls.vote, pollTool: polls.tool, chat, chatGame: gameWord, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls };
+    return { attach, frameFor, input, owner, left, changed, running, check, play, open, close, broadcastFrames, metaFor, robotChanged, vote: polls.vote, pollTool: polls.tool, chat, chatGame: gameWord, runRule: rules.run, ruleHistory: rules.historyOf, _rules: rules, _games: games, _polls: polls, _robotViews: robotViews };
 }
 
 /** A game's meta, checked: its name, pace, characters, the words on its picker and taps, and its options' schema. */

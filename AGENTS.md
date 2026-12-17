@@ -162,17 +162,23 @@ Agents writing Stage games ask these questions; answer them from
 [docs/stage.md#what-a-game-and-its-elements-can-read](docs/stage.md#what-a-game-and-its-elements-can-read) and keep that
 section true.
 - **Game code's arguments.** `ctx` is built in `server/stage/games.js`, and the sandbox runs it in
-  `server/stage/worker.js`, with `server/stage/local-game.js` doing the same in plain Node for tests. Today `ctx` is
-  `{ now, random, settings, options }`.
+  `server/stage/worker.js`, with `server/stage/local-game.js` doing the same in plain Node for tests. `ctx` is
+  `{ now, random, settings, options, robot }`: `robot` is the frozen, read-only public robot state
+  (`{ online, latency_ms, battery, battery_percent, ready, sensors, drive, head }`), refreshed by realtime's
+  broadcasts (`stage.robotChanged`) and frozen in both runners (`server/stage/robot.js`).
 - **Element bindings.**
   - Allowed: the `BINDING` grammar in `server/stage/catalog.js`.
-  - Filled in the viewer by `valueOf()` in `public/stage-view.js`. It currently reads `robot.<path>` from the telemetry
-    first, which is the "catch" in the guide.
+  - Filled in the viewer by `valueOf()` in `public/stage-view.js`: `robot.<path>` resolves the top-level public state
+    first (`online`, `latency_ms`, `battery`, `battery_percent`, `ready`, `drive`, `head`), then a declared sensor key
+    under `telemetry.sensors`, then the rest of `telemetry`.
   - A mod element's `values` use the same names.
 - **The robot's public state.** `publicState()` in `server/realtime.js` decides what any watcher or stage may see:
-  `online`, `latency_ms`, `battery` (0 to 1), `ready`, and readouts. The readouts come from `readoutKeys(profile)`,
-  which reads each profile's `telemetry` widgets in `server/profiles/*.json`, plus `SENSOR_KEYS`. `ready` comes from a
-  profile's `mapping.state` (LOOI: `looi_bridge`; see docs/protocol.md "The robot's report").
+  `online`, `latency_ms`, `battery` (0 to 1), `battery_percent` (0 to 100), `ready`, the display-only `drive`
+  (`{ x, y, left, right, at }`, zeroed after 500 ms without input) and `head` (`{ value, at }`, held), plus readouts.
+  The readouts come from `readoutKeys(profile)`, which reads each profile's `telemetry` widgets in
+  `server/profiles/*.json`, plus `SENSOR_KEYS`. `ready` comes from a profile's `mapping.state` (LOOI: `looi_bridge`; see
+  docs/protocol.md "The robot's report"). Drive/head updates are broadcast at most 20 times a second and never carry a
+  person, subject or device id.
 
 **When you make a new value readable,** update all of these in the same PR, or agents will be told wrong things:
 - the guide's table;

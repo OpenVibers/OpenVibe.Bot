@@ -1967,7 +1967,7 @@
     // A readout's sensor keys by the widget's capability, as the Link's drivers report them (Adeept: distance_cm and
     // line {left, middle, right}; Cozmo: cliff and picked_up), else the capability's own name. One key found shows its
     // value; several show each by name.
-    const SENSOR_KEYS = { ultrasonic: ['distance_cm', 'ultrasonic'], line: ['line'], cliff: ['cliff', 'picked_up'], pickup: ['picked_up', 'pickup'] };
+    const SENSOR_KEYS = { ultrasonic: ['distance_cm', 'ultrasonic'], line: ['line'], cliff: ['cliff', 'picked_up'], pickup: ['picked_up', 'pickup'], signal: ['signal', 'rssi'] };
     function sensorValue(sensors, capability) {
         const name = capability.replace(/^sensor\./, '');
         const found = (SENSOR_KEYS[name] || [name]).filter((key) => sensors[key] !== undefined);

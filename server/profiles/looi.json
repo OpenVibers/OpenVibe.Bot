@@ -8,7 +8,11 @@
   "capabilities": [
     "drive.differential",
     "head",
-    "battery"
+    "battery",
+    "sensor.compass",
+    "sensor.gyro",
+    "sensor.tilt",
+    "sensor.signal"
   ],
   "mapping": {
     "driver": "looi",
@@ -158,6 +162,30 @@
       "type": "settings",
       "label": "Robot",
       "order": 5
+    },
+    {
+      "type": "telemetry",
+      "capability": "sensor.compass",
+      "label": "Compass",
+      "order": 6
+    },
+    {
+      "type": "telemetry",
+      "capability": "sensor.gyro",
+      "label": "Gyro",
+      "order": 7
+    },
+    {
+      "type": "telemetry",
+      "capability": "sensor.tilt",
+      "label": "Tilt",
+      "order": 8
+    },
+    {
+      "type": "telemetry",
+      "capability": "sensor.signal",
+      "label": "Signal",
+      "order": 9
     }
   ],
   "limits": {
