@@ -65,19 +65,27 @@ const { boot, check, done } = require('./helpers/app');
     await check('a device that stops heartbeating goes offline; bot.robot.offline is written', async () => {
         const { robot, pairing } = await t.robot(alex);
         const { dev, paired } = await pairOverWs(robot.id, pairing.code);
-        assert.strictEqual(t.hub.isOnline(paired.device_id), true);
-        t.clock.offset += 2000;                        // past 2 missed + 0 grace
-        const offline = await poll(() => !t.hub.isOnline(paired.device_id), 2000);
-        assert.ok(offline, 'the hub marked the device offline');
-        t.clock.offset -= 2000;
-        await t.wait(50);
-        const rows = await t.outboxRows('bot.robot.offline');
-        assert.ok(rows.some((e) => e.payload.robot_id === robot.id), 'bot.robot.offline for the robot');
-        // Both events name the robot's owner (contracts 0.192.0), so Quest can credit "Bring a robot online".
-        assert.ok(rows.some((e) => e.payload.robot_id === robot.id && e.payload.owner === alex.subject), 'the owner on bot.robot.offline');
-        const online = await t.outboxRows('bot.robot.online');
-        assert.ok(online.some((e) => e.payload.robot_id === robot.id && e.payload.owner === alex.subject), 'the owner on bot.robot.online');
-        dev.close();
+        const offset = t.clock.offset;
+        try {
+            assert.strictEqual(t.hub.isOnline(paired.device_id), true);
+            t.clock.offset += 2000;                    // past 2 missed + 0 grace
+            const offline = await poll(() => !t.hub.isOnline(paired.device_id), 2000);
+            assert.ok(offline, 'the hub marked the device offline');
+            t.clock.offset = offset;
+
+            // The hub flips its in-memory state before the outbox transaction commits.
+            // Wait for the actual rows while the socket is still open: a close is not a heartbeat timeout.
+            const matches = ({ payload }) => payload.robot_id === robot.id &&
+                payload.device_id === paired.device_id && payload.owner === alex.subject;
+            // The owner on both events is also how Quest credits "Bring a robot online".
+            for (const event of ['bot.robot.offline', 'bot.robot.online']) {
+                const found = await poll(async () => (await t.outboxRows(event)).some(matches), 5000);
+                assert.ok(found, `${event} for the paired device, robot and owner`);
+            }
+        } finally {
+            t.clock.offset = offset;
+            dev.close();
+        }
     });
 
     await check('commands are refused, never queued, when the device is offline', async () => {
