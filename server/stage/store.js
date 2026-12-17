@@ -285,6 +285,7 @@ function createStageStore({ db, now = () => Date.now() }) {
         const name = String(row.name);
         return {
             owner, name, version, ref: `@${owner}/${name}@${version}`,
+            ...(row.owner_subject ? { author_subject: row.owner_subject } : {}),
             about: row.about || '', created_at: iso(new Date(row.created_at).getTime()),
             size: row.code != null ? String(row.code).length : Number(row.size) || 0,
             ...(code ? { code: String(row.code) } : {}),
@@ -292,7 +293,7 @@ function createStageStore({ db, now = () => Date.now() }) {
     }
     /** Publish the next version of @owner/name (never reuses a version). The namespace belongs to `subject`. */
     async function publishModule(ownerUsername, { name, code, about, subject } = {}) {
-        const owner = checkModuleOwner(ownerUsername);
+        const preferred = checkModuleOwner(ownerUsername);
         const mod = checkModuleName(name);
         const ownerSubject = String(subject || '');
         if (!/^usr_[0-9A-Za-z]{6,64}$/.test(ownerSubject)) throw new BotError(403, 'bot.forbidden', 'a module is published by a person with a canonical subject');
@@ -303,15 +304,30 @@ function createStageStore({ db, now = () => Date.now() }) {
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
                 const made = await db.tx(async (q) => {
-                    const owned = await q.maybe(`SELECT COUNT(*)::int AS n, MIN(owner_subject) AS first, MAX(owner_subject) AS last
-                        FROM stage_modules WHERE owner_username = $1 AND name = $2`, [owner, mod]);
-                    if (owned && Number(owned.n) > 0 && (owned.first !== ownerSubject || owned.last !== ownerSubject)) {
-                        throw new BotError(403, 'bot.forbidden', `@${owner}/${mod} belongs to someone else`);
+                    // A rename does not create a second package or reset a version counter. Existing namespace keys
+                    // remain forever bound to the original subject, even after a Network name is reassigned.
+                    await q.query(`INSERT INTO stage_module_publishers (owner_subject) VALUES ($1) ON CONFLICT DO NOTHING`, [ownerSubject]);
+                    await q.maybe('SELECT owner_subject FROM stage_module_publishers WHERE owner_subject = $1 FOR UPDATE', [ownerSubject]);
+                    const prior = await q.maybe(`SELECT ns.namespace FROM stage_module_namespaces ns
+                        WHERE ns.owner_subject = $1
+                        ORDER BY EXISTS (SELECT 1 FROM stage_modules m WHERE m.owner_username = ns.namespace AND m.name = $2) DESC,
+                                 (ns.namespace = $3) DESC, ns.namespace LIMIT 1`, [ownerSubject, mod, preferred]);
+                    let owner = prior && prior.namespace;
+                    if (!owner) {
+                        const fallback = `ov.${ownerSubject.toLowerCase()}`;
+                        const candidates = preferred.startsWith('ov.') ? [fallback] : [preferred, fallback];
+                        for (const candidate of candidates) {
+                            await q.query(`INSERT INTO stage_module_namespaces (namespace, owner_subject)
+                                VALUES ($1, $2) ON CONFLICT (namespace) DO NOTHING`, [candidate, ownerSubject]);
+                            const claim = await q.maybe('SELECT owner_subject FROM stage_module_namespaces WHERE namespace = $1', [candidate]);
+                            if (claim?.owner_subject === ownerSubject) { owner = candidate; break; }
+                        }
                     }
+                    if (!owner) throw new BotError(409, 'bot.module_namespace', 'Could not establish a permanent module namespace');
                     const max = await q.maybe('SELECT COALESCE(MAX(version), 0)::int AS v FROM stage_modules WHERE owner_username = $1 AND name = $2', [owner, mod]);
                     const version = (Number(max && max.v) || 0) + 1;
                     const row = await q.query(`INSERT INTO stage_modules (owner_username, owner_subject, name, version, code, about, created_at)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING owner_username, name, version, code, about, created_at`,
+                        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING owner_username, owner_subject, name, version, code, about, created_at`,
                     [owner, ownerSubject, mod, version, code, aboutText, at]);
                     return row.rows ? row.rows[0] : row;
                 });
@@ -324,11 +340,18 @@ function createStageStore({ db, now = () => Date.now() }) {
         }
         throw new BotError(503, 'bot.busy', 'could not publish the module just now; try again');
     }
+    async function ownModuleNamespace(subject, name) {
+        const one = await db.maybe(`SELECT ns.namespace FROM stage_module_namespaces ns
+            WHERE ns.owner_subject = $1 AND EXISTS (
+                SELECT 1 FROM stage_modules m WHERE m.owner_username = ns.namespace AND m.name = $2
+            ) ORDER BY ns.namespace LIMIT 1`, [subject, checkModuleName(name)]);
+        return one?.namespace || null;
+    }
     /** One module's versions, newest first: [{ owner, name, version, ref, about, created_at, size }]. */
     async function moduleVersions(ownerUsername, name) {
         const owner = checkModuleOwner(ownerUsername);
         const mod = checkModuleName(name);
-        const rows = await db.many('SELECT owner_username, name, version, about, created_at, length(code) AS size FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version DESC', [owner, mod]);
+        const rows = await db.many('SELECT owner_username, owner_subject, name, version, about, created_at, length(code) AS size FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version DESC', [owner, mod]);
         return rows.map((r) => moduleWire(r));
     }
     /** One exact version with its code, or null. */
@@ -337,33 +360,28 @@ function createStageStore({ db, now = () => Date.now() }) {
         const mod = checkModuleName(name);
         const v = Number(version);
         if (!Number.isInteger(v) || v < 1) return null;
-        const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, mod, v]);
+        const row = await db.maybe('SELECT owner_username, owner_subject, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, mod, v]);
         return row ? moduleWire(row, { code: true }) : null;
     }
     /**
      * Published modules for the Modules browser: one entry per @owner/name at its newest version, newest first, with
      * q matching name or author and used_by counting saved games whose modules list contains that module (any version).
      */
-    async function listModules({ q = '', limit = 50 } = {}) {
+    async function listModules({ q = '', limit = 50, authorSubject = null } = {}) {
         const query = String(q == null ? '' : q).trim().slice(0, 80).toLowerCase();
         const lim = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
-        const rows = await db.many(`SELECT m.owner_username, m.name, m.version, m.about, m.created_at, length(m.code) AS size
+        const rows = await db.many(`SELECT m.owner_username, m.owner_subject, m.name, m.version, m.about, m.created_at, length(m.code) AS size,
+            (SELECT COUNT(*)::int FROM stage_module_uses u WHERE u.owner_username = m.owner_username AND u.name = m.name) AS used_by
             FROM stage_modules m
             JOIN (SELECT owner_username, name, MAX(version) AS version FROM stage_modules GROUP BY owner_username, name) latest
               ON latest.owner_username = m.owner_username AND latest.name = m.name AND latest.version = m.version
-            WHERE $1 = ''
+            WHERE $1 = '' OR m.owner_subject = $3
                OR POSITION(LOWER($1) IN LOWER(m.owner_username)) > 0
                OR POSITION(LOWER($1) IN LOWER(m.name)) > 0
                OR POSITION(LOWER($1) IN LOWER('@' || m.owner_username || '/' || m.name)) > 0
             ORDER BY m.created_at DESC, m.owner_username ASC, m.name ASC
-            LIMIT $2`, [query, lim]);
-        const usedRows = await db.many('SELECT owner_username, name, COUNT(*)::int AS n FROM stage_module_uses GROUP BY owner_username, name');
-        const used = new Map();
-        for (const row of usedRows) used.set(`@${row.owner_username}/${row.name}`.toLowerCase(), Number(row.n) || 0);
-        return rows.map((r) => {
-            const base = `@${r.owner_username}/${r.name}`.toLowerCase();
-            return { ...moduleWire(r), author: r.owner_username, used_by: used.get(base) || 0 };
-        });
+            LIMIT $2`, [query.replace(/^@/, ''), lim, authorSubject]);
+        return rows.map(r => ({ ...moduleWire(r), author: r.owner_username, used_by: Number(r.used_by) || 0 }));
     }
 
     /** Resolution for require(): exact version when given, else the newest; null when missing. */
@@ -373,15 +391,15 @@ function createStageStore({ db, now = () => Date.now() }) {
         if (version != null) {
             const v = Number(version);
             if (!Number.isInteger(v) || v < 1) return null;
-            const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, String(name), v]);
+            const row = await db.maybe('SELECT owner_username, owner_subject, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, String(name), v]);
             return row ? moduleWire(row, { code: true }) : null;
         }
-        const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version DESC LIMIT 1', [owner, String(name)]);
+        const row = await db.maybe('SELECT owner_username, owner_subject, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version DESC LIMIT 1', [owner, String(name)]);
         return row ? moduleWire(row, { code: true }) : null;
     }
 
     return { shared, remixed, keepFiles, takeFiles, copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState,
-        publishModule, moduleVersions, moduleVersion, moduleResolve, listModules };
+        publishModule, ownModuleNamespace, moduleVersions, moduleVersion, moduleResolve, listModules };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };

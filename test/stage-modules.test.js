@@ -181,19 +181,24 @@ module.exports = {
             assert.strictEqual(noCap.status, 403, noCap.text);
         });
 
-        await check('a namespace belongs to a subject, not a username: a later holder of the same username is refused', async () => {
+        await check('a renamed publisher retains its module path and a new username holder gets a separate namespace', async () => {
             const first = t.network.newUser('samename');
             const second = t.network.newUser('samename');
             assert.notStrictEqual(first.subject, second.subject, 'two subjects share one username');
             const one = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1 };' });
             assert.strictEqual(one.status, 201, one.text);
             assert.strictEqual(one.json.module.ref, '@samename/twin@1');
-            const hijack = await pub(second, { name: 'twin', code: 'module.exports = { owner: 2 };' });
-            assert.strictEqual(hijack.status, 403, hijack.text);
-            assert.strictEqual(hijack.json.detail, '@samename/twin belongs to someone else');
+            t.network.renameUser(first, 'renamed');
+            const other = await pub(second, { name: 'twin', code: 'module.exports = { owner: 2 };' });
+            assert.strictEqual(other.status, 201, other.text);
+            assert.strictEqual(other.json.module.ref, `@ov.${second.subject.toLowerCase()}/twin@1`);
             const second2 = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1, v: 2 };' });
             assert.strictEqual(second2.status, 201, second2.text);
-            assert.strictEqual(second2.json.module.version, 2);
+            assert.strictEqual(second2.json.module.ref, '@samename/twin@2');
+            const hits = await t.call('GET', `${modsUrl}?q=renamed&limit=1`, { token: null });
+            assert.strictEqual(hits.status, 200, hits.text);
+            assert.strictEqual(hits.json.modules[0]?.ref, '@samename/twin@2');
+            assert.strictEqual(hits.json.modules[0]?.author.toLowerCase(), 'renamed');
             const rows = await t.db.many('SELECT version, owner_username, owner_subject FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version', ['samename', 'twin']);
             assert.deepStrictEqual(rows.map((r) => [Number(r.version), r.owner_subject]), [[1, first.subject], [2, first.subject]]);
         });
@@ -242,7 +247,7 @@ module.exports = {
             const mods = list.json.modules;
             assert.ok(Array.isArray(mods) && mods.length >= 4);
             const schools = mods.find((m) => m.owner === 'alex' && m.name === 'schools');
-            assert.deepStrictEqual([schools.version, schools.author, schools.about, schools.used_by, schools.ref], [2, 'alex', 'Second version', 2, '@alex/schools@2']);
+            assert.deepStrictEqual([schools.version, schools.author, schools.about, schools.used_by, schools.ref], [2, 'Alex', 'Second version', 2, '@alex/schools@2']);
             assert.strictEqual(mods.filter((m) => m.owner === 'alex' && m.name === 'schools').length, 1, 'one entry per module at its newest version');
             assert.ok(!JSON.stringify(mods).includes('module.exports'), 'the list carries no code');
             assert.ok(mods.every((m) => typeof m.used_by === 'number' && m.owner && m.name && m.version >= 1));

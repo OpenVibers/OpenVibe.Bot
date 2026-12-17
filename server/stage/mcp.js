@@ -169,7 +169,7 @@ function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fe
     async function usernameOf(me) {
         let username = null;
         if (identity) {
-            try { const names = await identity.names([me]); username = names.get(me) && names.get(me).username; }
+            try { const names = await identity.names([me], { fresh: true }); username = names.get(me) && names.get(me).username; }
             catch (err) { throw new BotError(503, 'bot.network_unavailable', (err && err.message) || 'OpenVibe.Network did not answer'); }
         }
         if (!username) throw new BotError(403, 'bot.forbidden', 'this account has no OpenVibe username to publish a module under');
@@ -265,8 +265,9 @@ function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fe
         },
         async stage_module_get(me, a) {
             ready();
-            const owner = a.owner ? String(a.owner).replace(/^@/, '').toLowerCase() : await usernameOf(me);
             const name = String(a.name || '');
+            const owner = a.owner ? String(a.owner).replace(/^@/, '').toLowerCase() : await domain.stage.ownModuleNamespace(me, name);
+            if (!owner) throw new BotError(404, 'bot.module_not_found', 'You have no module by that name.');
             const versions = await domain.stage.moduleVersions(owner, name);
             if (!versions.length) throw new BotError(404, 'bot.module_not_found', `module @${owner}/${name} not found`);
             const wanted = a.version != null ? Number(a.version) : Number(versions[0].version);
