@@ -534,6 +534,8 @@ module.exports = {
 };
 ```
 
+- Prefer an exact version (`@owner/name@N`) in a game anyone relies on, because `@owner/name` alone loads the newest
+  version, which is whatever its author publishes next.
 - A module may `require` the built-ins (`stage/kit`, `stage/meters`, `stage/school`, `stage/hunt`) and other people's
   modules, up to 8 levels deep, with no cycles: a missing module is refused with `module @owner/name not found`, and
   a cycle with `cycle @owner/a → @owner/b → @owner/a`.

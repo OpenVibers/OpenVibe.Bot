@@ -363,7 +363,7 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, requireManage = null
         if (askedOwner && askedOwner !== author.username) fail(403, 'bot.forbidden', 'you may only publish under your own name');
         if (badName(name)) fail(422, 'bot.invalid_module', 'a module name is lowercase letters, digits and dashes, 2 to 40 characters');
         if (typeof body.code !== 'string' || !body.code.trim()) fail(422, 'bot.invalid_module', 'a module needs code');
-        const made = await store.publishModule(author.username, { name, code: body.code, about: body.about });
+        const made = await store.publishModule(author.username, { name, code: body.code, about: body.about, subject: author.subject });
         res.status(201).json({ module: made, owner: made.owner, name: made.name, version: made.version, ref: made.ref, about: made.about, created_at: made.created_at });
     }));
     r.get('/stage/modules/@:owner/:name', wrap(async (req, res) => {

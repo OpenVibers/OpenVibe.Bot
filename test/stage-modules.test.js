@@ -181,6 +181,23 @@ module.exports = {
             assert.strictEqual(noCap.status, 403, noCap.text);
         });
 
+        await check('a namespace belongs to a subject, not a username: a later holder of the same username is refused', async () => {
+            const first = t.network.newUser('samename');
+            const second = t.network.newUser('samename');
+            assert.notStrictEqual(first.subject, second.subject, 'two subjects share one username');
+            const one = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1 };' });
+            assert.strictEqual(one.status, 201, one.text);
+            assert.strictEqual(one.json.module.ref, '@samename/twin@1');
+            const hijack = await pub(second, { name: 'twin', code: 'module.exports = { owner: 2 };' });
+            assert.strictEqual(hijack.status, 403, hijack.text);
+            assert.strictEqual(hijack.json.detail, '@samename/twin belongs to someone else');
+            const second2 = await pub(first, { name: 'twin', code: 'module.exports = { owner: 1, v: 2 };' });
+            assert.strictEqual(second2.status, 201, second2.text);
+            assert.strictEqual(second2.json.module.version, 2);
+            const rows = await t.db.many('SELECT version, owner_username, owner_subject FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version', ['samename', 'twin']);
+            assert.deepStrictEqual(rows.map((r) => [Number(r.version), r.owner_subject]), [[1, first.subject], [2, first.subject]]);
+        });
+
         await check('publish → require → run with the local game; an exact version vs the newest', async () => {
             const lookup = (owner, name, version) => t.domain.stage.moduleResolve(owner, name, version);
             const exactGraph = await resolveModules(GAME_EXACT, lookup);

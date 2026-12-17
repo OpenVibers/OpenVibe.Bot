@@ -129,7 +129,7 @@ const TOOLS = [
         name: { type: 'string', minLength: 2, maxLength: 40, pattern: '^[a-z0-9-]{2,40}$', description: 'The module name: lowercase letters, digits and dashes, 2 to 40 characters.' },
         code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The module code: CommonJS setting module.exports.' },
         about: { type: 'string', maxLength: 280, description: 'A line about what it does (optional).' },
-    }, { required: ['name', 'code'], annotations: WRITE }),
+    }, { required: ['name', 'code'], annotations: { ...WRITE, destructiveHint: true } }),
     tool('stage_module_get', 'Read a stage module', 'A Stage module\'s versions, or one version\'s code. Omit version for the newest (and the version list); owner defaults to you.', {
         owner: { type: 'string', maxLength: 41, pattern: '^@?[a-z0-9_.-]{1,40}$', description: 'Who published it (default: you).' },
         name: { type: 'string', minLength: 2, maxLength: 40, pattern: '^[a-z0-9-]{2,40}$', description: 'The module name.' },
@@ -260,7 +260,7 @@ function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fe
                 if (m[1].toLowerCase() !== owner) throw new BotError(403, 'bot.forbidden', 'you may only publish under your own name');
                 name = m[2];
             }
-            const made = await domain.stage.publishModule(owner, { name, code: String(a.code || ''), about: a.about });
+            const made = await domain.stage.publishModule(owner, { name, code: String(a.code || ''), about: a.about, subject: me });
             return { published: true, module: made, version: made.version, ref: made.ref };
         },
         async stage_module_get(me, a) {

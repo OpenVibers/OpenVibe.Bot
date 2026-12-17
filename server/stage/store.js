@@ -268,10 +268,12 @@ function createStageStore({ db, now = () => Date.now() }) {
             ...(code ? { code: String(row.code) } : {}),
         };
     }
-    /** Publish the next version of @owner/name (never reuses a version). → the module wire with code. */
-    async function publishModule(ownerUsername, { name, code, about } = {}) {
+    /** Publish the next version of @owner/name (never reuses a version). The namespace belongs to `subject`. */
+    async function publishModule(ownerUsername, { name, code, about, subject } = {}) {
         const owner = checkModuleOwner(ownerUsername);
         const mod = checkModuleName(name);
+        const ownerSubject = String(subject || '');
+        if (!/^usr_[0-9A-Za-z]{6,64}$/.test(ownerSubject)) throw new BotError(403, 'bot.forbidden', 'a module is published by a person with a canonical subject');
         if (typeof code !== 'string' || !code.trim()) throw new BotError(422, 'bot.invalid_module', 'a module needs code');
         if (code.length > MAX_CODE) throw new BotError(422, 'bot.invalid_module', `a module is at most ${MAX_CODE} characters`);
         const aboutText = checkModuleAbout(about);
@@ -279,11 +281,16 @@ function createStageStore({ db, now = () => Date.now() }) {
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
                 const made = await db.tx(async (q) => {
+                    const owned = await q.maybe(`SELECT COUNT(*)::int AS n, MIN(owner_subject) AS first, MAX(owner_subject) AS last
+                        FROM stage_modules WHERE owner_username = $1 AND name = $2`, [owner, mod]);
+                    if (owned && Number(owned.n) > 0 && (owned.first !== ownerSubject || owned.last !== ownerSubject)) {
+                        throw new BotError(403, 'bot.forbidden', `@${owner}/${mod} belongs to someone else`);
+                    }
                     const max = await q.maybe('SELECT COALESCE(MAX(version), 0)::int AS v FROM stage_modules WHERE owner_username = $1 AND name = $2', [owner, mod]);
                     const version = (Number(max && max.v) || 0) + 1;
-                    const row = await q.query(`INSERT INTO stage_modules (owner_username, name, version, code, about, created_at)
-                        VALUES ($1, $2, $3, $4, $5, $6) RETURNING owner_username, name, version, code, about, created_at`,
-                    [owner, mod, version, code, aboutText, at]);
+                    const row = await q.query(`INSERT INTO stage_modules (owner_username, owner_subject, name, version, code, about, created_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING owner_username, name, version, code, about, created_at`,
+                    [owner, ownerSubject, mod, version, code, aboutText, at]);
                     return row.rows ? row.rows[0] : row;
                 });
                 if (made && made.owner_username) return moduleWire(made, { code: true });
