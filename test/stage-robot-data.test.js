@@ -203,14 +203,33 @@ const PROBE_GAME = `module.exports = {
         const watch = await open('/watch', { 'X-Forwarded-For': '10.4.0.2' });
         watch.send({ type: 'join', robot_id: robot.id });
         await watch.waitFor((m) => m.type === 'joined');
+        // Frames from the device are handled as they arrive, and a broadcast's profile read can finish out of order
+        // on PostgreSQL: a status broadcast landing after a telemetry one would overwrite the game's view with the
+        // frame that was read first. Send one frame at a time and wait for the watcher's robot_state carrying it
+        // (the same broadcast that calls stage.robotChanged) before sending the next.
+        const waitWatchState = async (from, pred, label) => {
+            const end = Date.now() + 8000;
+            while (Date.now() < end) {
+                for (const m of watch.messages.slice(from)) {
+                    if (m.type === 'robot_state' && m.state && pred(m.state)) return m.state;
+                }
+                await t.wait(30);
+            }
+            throw new Error(`${label}: watcher got no matching robot_state`);
+        };
 
         await check('a game reads the public robot state frozen (top-level, readiness, declared sensors, no undeclared sensor)', async () => {
+            const statusUp = { type: 'status', firmware: 'looi-test', estop_latched: false, capabilities: { drive: { type: 'differential', axes: ['throttle', 'steer'] }, looi_bridge: { operators_allowed: true, mode: 'DRIVE_AND_HEAD', speed_stage: '24', armed: true, link: 'up', yaw_limit: 90, yaw_from_center: -12.34, yaw_center_set: true } } };
+            let mark = watch.messages.length;
             dev.send({ type: 'heartbeat', t: 1, rtt_ms: 12 });
-            dev.send({ type: 'status', firmware: 'looi-test', estop_latched: false, capabilities: { drive: { type: 'differential', axes: ['throttle', 'steer'] }, looi_bridge: { operators_allowed: true, mode: 'DRIVE_AND_HEAD', speed_stage: '24', armed: true, link: 'up', yaw_limit: 90, yaw_from_center: -12.34, yaw_center_set: true } } });
+            dev.send(statusUp);
+            await waitWatchState(mark, (s) => s.ready && s.ready.armed === true && s.ready.link === 'up' && s.ready.yaw_from_center === -12.3, 'status');
+            mark = watch.messages.length;
             dev.send({ type: 'telemetry', battery: 72, events: [{ kind: 'probe' }], sensors: {
                 compass: { heading: 212 }, gyro: { x: 1, y: 2, z: 3 }, tilt: { pitch: 4, roll: 5 }, rssi: -54,
                 p7_battery: { pct: 72, at: '2026-12-16T00:00:00.000Z', unverified: false }, secret: 7,
             } });
+            await waitWatchState(mark, (s) => s.battery === 0.72 && s.telemetry && s.telemetry.sensors && s.telemetry.sensors.compass && s.telemetry.sensors.compass.heading === 212, 'telemetry');
             const hud = await waitHud((h) => h.online === 1 && h.battery === 0.72 && h.compass === 212 && h.readyLink === 'up', 'game reads robot');
             assert.deepStrictEqual([hud.latency, hud.batteryPct, hud.readyYaw], [12, 72, -12.3]);
             assert.deepStrictEqual([hud.secret, hud.frozen], [0, 1], 'undeclared sensor hidden; ctx.robot is frozen');
@@ -218,8 +237,13 @@ const PROBE_GAME = `module.exports = {
             const fresh = await t.call('GET', `/api/v1/robots/${robot.id}/stage`, { user: alex });
             assert.strictEqual(fresh.status, 200);
             // The state refresh reaches the game when the robot's report changes.
-            dev.send({ type: 'status', firmware: 'looi-test', estop_latched: false, capabilities: { drive: { type: 'differential', axes: ['throttle', 'steer'] }, looi_bridge: { operators_allowed: true, mode: 'DRIVE_AND_HEAD', speed_stage: '24', armed: true, link: 'up', yaw_limit: 90, yaw_from_center: 5.5, yaw_center_set: true } } });
+            const statusRefresh = { type: 'status', firmware: 'looi-test', estop_latched: false, capabilities: { drive: { type: 'differential', axes: ['throttle', 'steer'] }, looi_bridge: { operators_allowed: true, mode: 'DRIVE_AND_HEAD', speed_stage: '24', armed: true, link: 'up', yaw_limit: 90, yaw_from_center: 5.5, yaw_center_set: true } } };
+            mark = watch.messages.length;
+            dev.send(statusRefresh);
+            await waitWatchState(mark, (s) => s.ready && s.ready.yaw_from_center === 5.5, 'status refresh');
+            mark = watch.messages.length;
             dev.send({ type: 'telemetry', battery: 72, events: [{ kind: 'probe2' }], sensors: { compass: { heading: 100 } } });
+            await waitWatchState(mark, (s) => s.telemetry && s.telemetry.sensors && s.telemetry.sensors.compass && s.telemetry.sensors.compass.heading === 100, 'telemetry refresh');
             await waitHud((h) => h.readyYaw === 5.5 && h.compass === 100, 'robot state refresh');
         });
 
