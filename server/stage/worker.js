@@ -16,7 +16,9 @@
  * view optional). A handler that throws answers its own call with the error and the step goes on; only view() failing
  * fails the step. require('stage/kit') hands it the kit (kit.js: movement, edges, timers, events, keys, boards), and
  * stage/meters, stage/school and stage/hunt (lib/) the parts for a living tank, each loaded into its runtime the first
- * time it asks; nothing else can be required.
+ * time it asks. People's own modules (@owner/name@N) are resolved when the game starts (games.js) and handed in as
+ * `modules`/`aliases` on the load message; they load into the same runtime under the same limits. Nothing else can be
+ * required.
  */
 const { parentPort } = require('worker_threads');
 const fs = require('fs');
@@ -40,15 +42,39 @@ globalThis.module = { exports: {} };
 globalThis.exports = globalThis.module.exports;
 globalThis.console = { log() {}, info() {}, warn() {}, error() {} };
 globalThis.require = (asked) => {
-  const name = String(asked).replace(/@1$/, '');
+  const raw = String(asked);
+  let name = raw.replace(/@1$/, '');
+  if (!globalThis.__mods[name] && globalThis.__aliases && globalThis.__aliases[raw]) name = globalThis.__aliases[raw];
   const load = globalThis.__mods[name];
-  if (!load) throw new Error('a game can require ' + Object.keys(globalThis.__mods).join(', ') + ' (not ' + asked + ')');
+  if (!load) {
+    if (raw.startsWith('@')) {
+      const m = /^(.*)@([1-9]\d*)$/.exec(raw);
+      throw new Error('module ' + (m ? m[1] : raw) + ' not found' + (m ? ' (version ' + m[2] + ')' : ''));
+    }
+    throw new Error('a game can require ' + Object.keys(globalThis.__mods).filter((k) => !k.startsWith('@')).join(', ') + ' (not ' + raw + ')');
+  }
   if (!globalThis.__got) globalThis.__got = {};
-  if (!globalThis.__got[name]) { const m = { exports: {} }; load(m, m.exports); globalThis.__got[name] = Object.freeze(m.exports); }
+  if (!globalThis.__got[name]) {
+    const m = { exports: {} }; load(m, m.exports);
+    const out = m.exports;
+    globalThis.__got[name] = out && (typeof out === 'object' || typeof out === 'function') ? Object.freeze(out) : out;
+  }
   return globalThis.__got[name];
 };
 `;
-const KIT_LOAD = 'globalThis.__mods = {};\n' + Object.entries(MODULES).map(([name, file]) => `globalThis.__mods[${JSON.stringify(name)}] = function (module, exports) {\n${file === 'kit.js' ? KIT : fs.readFileSync(path.join(__dirname, file), 'utf8')}\n};`).join('\n');
+
+/** The built-in and resolved people's modules, put into a fresh runtime as functions a game requires by name. */
+function moduleLoad(modules = null, aliases = null) {
+    const parts = ['globalThis.__mods = {};', `globalThis.__aliases = ${JSON.stringify(aliases || {})};`];
+    for (const [name, file] of Object.entries(MODULES)) {
+        parts.push(`globalThis.__mods[${JSON.stringify(name)}] = function (module, exports) {\n${file === 'kit.js' ? KIT : fs.readFileSync(path.join(__dirname, file), 'utf8')}\n};`);
+    }
+    for (const [name, code] of Object.entries(modules || {})) {
+        if (!/^@[a-z0-9_.-]{1,40}\/[a-z0-9-]{2,40}@[1-9]\d*$/.test(name)) continue;
+        parts.push(`globalThis.__mods[${JSON.stringify(name)}] = function (module, exports) {\n${String(code)}\n};`);
+    }
+    return parts.join('\n');
+}
 // The game's world and its random numbers live here, between calls. random() is a small seeded generator (mulberry32):
 // the same seed and calls give the same world, and Math.random is that generator too.
 const BOOT = String.raw`(() => {
@@ -138,7 +164,7 @@ function evalIn(m, code, name, ms) {
     return r.value.consume((h) => vm.dump(h));
 }
 
-async function load({ key, code, world, limits }) {
+async function load({ key, code, world, limits, modules = null, aliases = null }) {
     drop(key);
     const Q = await engine();
     const runtime = Q.newRuntime();
@@ -151,7 +177,7 @@ async function load({ key, code, world, limits }) {
     let meta;
     try {
         vm.unwrapResult(vm.evalCode(PRELUDE, 'prelude.js')).dispose();
-        vm.unwrapResult(vm.evalCode(KIT_LOAD, 'kit.js')).dispose();
+        vm.unwrapResult(vm.evalCode(moduleLoad(modules, aliases), 'modules.js')).dispose();
         deadline.at = Date.now() + limits.loadMs;
         const r = vm.evalCode(String(code), 'game.js', { type: 'global' });
         if (r.error) {

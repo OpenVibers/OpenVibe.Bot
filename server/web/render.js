@@ -719,7 +719,7 @@ function renderStageFromGallery({ listing, robots = [], listingUrl = null, error
     const body = `${topbar('')}
 <main class="page">
 ${kit.pageHead({ title: name, icon: 'spark', back: listingUrl ? { href: listingUrl, label: 'On the gallery' } : { href: '/robots', label: 'Robots' } })}
-<p>A stage game${esc(by)}.${listing.summary ? ` ${esc(listing.summary)}` : ''}</p>
+<p>A stage game${esc(by)}.${listing.summary ? ` ${esc(listing.summary)}` : ''}${Array.isArray(doc.modules) && doc.modules.length ? ` Uses ${esc(doc.modules.map((r) => { const m = /^(@[^@]+)@(\d+)$/.exec(String(r)); return m ? `${m[1]} v${m[2]}` : String(r); }).join(', '))}.` : ''}</p>
 <div class="sg-play"><iframe src="/stage/gallery/${esc(id)}" title="${esc(name)}, played by pretend viewers"></iframe></div>
 ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
 ${choose}

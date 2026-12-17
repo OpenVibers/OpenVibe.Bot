@@ -49,7 +49,7 @@ const { createSubmissions } = require('./submissions');
 const { createRoutines } = require('./routines');
 const { createWebhooks } = require('./webhooks');
 const { createWebhookPoster } = require('./net/webhook-post');
-const { inputError } = require('./util');
+const { inputError, fail, userSubject } = require('./util');
 const { createBotReadiness, registerBotGauges } = require('./observability');
 
 const VERSION = require('../package.json').version;
@@ -241,15 +241,40 @@ function createApp(opts = {}) {
     app.use(/^\/api\/v1\/jobs$/, express.json({ limit: '1mb' }));
     // A clip of speech for a robot's speaker (POST /robots/:id/speech): the channel's chat TTS, base64.
     app.use(/^\/api\/v1\/robots\/[^/]+\/speech$/, express.json({ limit: '1100kb' }));
-    // A stage element's body carries a game's code (up to 120,000 characters, server/stage/store.js), escaped.
+    // A stage element's body carries a game's code (up to 120,000 characters, server/stage/store.js), escaped;
+    // publishing a Stage module carries the same code cap.
     app.use(/^\/api\/v1\/robots\/[^/]+\/stage\/elements(\/[^/]+)?$/, express.json({ limit: '512kb' }));
-    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames, stageGallery }));
+    app.use(/^\/api\/v1\/stage\/modules$/, express.json({ limit: '512kb' }));
+    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames, stageGallery, identity }));
+    // Stage modules are also named without the version prefix (POST /api/stage/modules, GET /api/stage/modules/@owner/name/1).
+    const stageModAlias = express.Router();
+    require('./stage/api').stageModuleRoutes(stageModAlias, {
+        domain,
+        wrap: (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next),
+        limit: limits('bot.robot.manage', { minute: 30, hour: 300 }),
+        requireManage: (req, extra) => {
+            const p = req.principal || {};
+            if (p.kind !== 'service') fail(403, 'bot.forbidden', 'this token may not act for an owner');
+            if (!apiAuth.granted(p, 'bot.robot.manage')) fail(403, 'capability.denied', 'bot.robot.manage not granted');
+            const s = extra || req.headers['x-ov-subject'] || (req.body && req.body.owner);
+            if (!s) fail(422, 'bot.invalid_input', 'a service must act for a subject (X-OV-Subject or owner)');
+            return userSubject(s, 'subject');
+        },
+        identity,
+    });
+    app.use('/api', (req, res, next) => {
+        if (!/^\/stage\/modules(?:\/|$)/.test(req.path)) return next();
+        return express.json({ limit: '512kb' })(req, res, () => {
+            res.setHeader('Cache-Control', 'no-store');
+            apiAuth.middleware(req, res, () => stageModAlias(req, res, next));
+        });
+    });
     app.use('/auth', createSessionRoutes(config, userAuth, { fetchImpl, log }));
     // POST /mcp: a robot's crowd mixers as tools for the person's own agent (server/crowd/mcp.js). A Bearer token only, the
     // person's own or a delegated one naming Bot; never a cookie, so no page's session can be ridden here.
     // …and the stage's tools on the same endpoint (server/stage/mcp.js): the person's agent puts things on their stream.
     const crowdMcp = require('./crowd/mcp').createCrowdMcp({ domain, crowdManage: require('./crowd/manage').createCrowdManage({ domain, hub }), verify: (t) => userAuth.verifyForMcp(t),
-        extra: require('./stage/mcp').createStageMcp({ domain, stageGames, stageGallery }) });
+        extra: require('./stage/mcp').createStageMcp({ domain, stageGames, stageGallery, identity }) });
     // 4 MB: the stage's tools take a picture or a small pack as base64 (server/stage/mcp.js, MAX_INLINE 2 MB).
     app.post('/mcp', express.json({ limit: '4mb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); crowdMcp.handler(req, res).catch(next); });
     app.all('/mcp', (_req, res) => res.status(405).set('Allow', 'POST').json({ error: 'POST a JSON-RPC request.' }));

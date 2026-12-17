@@ -178,9 +178,11 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
     const pack = parsePack(readZip(zip));
     const { keepAsset } = require('./api');
     // A game's code is tried in the sandbox before anything is kept.
+    let modules = [];
     if (pack.code && stageGames && stageGames.check) {
         const c = await stageGames.check(pack.code);
         if (!c.ok) throw bad(`the pack's game does not run: ${c.error}`);
+        modules = Array.isArray(c.modules) ? c.modules : [];
     }
     // Room for its looks, before anything is uploaded (12-12, Maticus: an import over the game's limit answered 201 and its looks
     // were dropped): a pack that would not fit is refused and nothing changes.
@@ -211,12 +213,12 @@ async function importPack({ store, stageGames, templates }, robotId, subject, zi
     let game = list.find((e) => e.kind === 'game');
     if (!game && (pack.code || pack.options || pack.characters.length || Object.keys(pack.sounds).length)) {
         const template = templates[pack.template] ? pack.template : (pack.code ? '' : 'shrimp-quest');
-        await store.create(robotId, subject, { kind: 'game', name: pack.code ? pack.name : templates[template].name, props: { template }, ...(pack.code ? { code: pack.code } : {}) });
+        await store.create(robotId, subject, { kind: 'game', name: pack.code ? pack.name : templates[template].name, props: { template }, ...(pack.code ? { code: pack.code, modules } : {}) });
         list = await store.list(robotId);
         game = list.find((e) => e.kind === 'game');
     } else if (game && pack.code && pack.code !== game.code) {
         // The pack's game replaces the one running (its world starts again; the old code is kept in its versions).
-        game = await store.update(robotId, game.id, { code: pack.code, ...(templates[pack.template] ? { props: { ...(game.props || {}), template: pack.template } } : {}) }, subject);
+        game = await store.update(robotId, game.id, { code: pack.code, modules, ...(templates[pack.template] ? { props: { ...(game.props || {}), template: pack.template } } : {}) }, subject);
     }
     if (game) {
         const props = JSON.parse(JSON.stringify(game.props || {}));

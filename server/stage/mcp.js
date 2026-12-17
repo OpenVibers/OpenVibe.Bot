@@ -15,6 +15,8 @@
  *   stage_asset_add       write  a picture or sound for the stage, from a public HTTPS link or as base64
  *   stage_pack_import     write  a pack (.zip with pack.json: characters with their sprite sheets, sounds, pictures), from a
  *                                link or as base64; its characters become the game's
+ *   stage_module_publish  write  publish the next version of the person's own Stage module @<them>/<name>
+ *   stage_module_get      read   a Stage module's versions, or one version's code
  */
 const { BotError } = require('../util');
 const { KINDS } = require('./catalog');
@@ -90,6 +92,7 @@ const INSTRUCTIONS = 'The stage is what the person shows on their stream: elemen
     + 'A pack may carry the whole game: pack.json game: "game.js" and options. '
     + 'Read stage_template star-catch first: it is the kit\'s example (shrimp-quest, shrimp-race and pixel-board too). '
     + 'Games people shared are on OpenVibe.Design\'s gallery: stage_gallery finds them, stage_gallery_use puts one on a robot. '
+    + 'People\'s own modules: publish a versioned piece of game code once with stage_module_publish { name, code, about? } as @<you>/<name>@N and require it in any game with require(\'@owner/name@N\'); without @N the newest version is used; one module may require built-ins and other modules, up to 8 levels deep with no cycles, and a game records and credits the modules it uses (e.g. Uses @maticus/schools v2). stage_module_get { owner, name, version? } reads a module\'s versions or one version\'s code. '
     + 'Try code with stage_game_check before saving it. Bot keeps the rules: who may play, the tap pace, the player cap, time-outs.';
 
 const TOOLS = [
@@ -122,6 +125,16 @@ const TOOLS = [
     tool('stage_tool', 'Use a game\'s owner tool', 'Do what the owner does from the overlay: drop food (args { x, y, count } or none for a random spot), clear_food, remove (args { player }), reset, or the game\'s own tool.', {
         robot: ROBOT, action: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$', description: 'The tool: food, clear_food, remove, reset, …' }, args: { type: 'object', description: 'The tool\'s arguments.' },
     }, { required: ['robot', 'action'], annotations: WRITE }),
+    tool('stage_module_publish', 'Publish a stage module', 'Publish the next version of one of your own Stage modules, @<you>/<name>, from game code: any game can then use it with require(\'@owner/name@N\') for that exact version or require(\'@owner/name\') for the newest. Versions are immutable and only you can publish under your name; a game that uses it lists and credits its modules (Uses @owner/name vN).', {
+        name: { type: 'string', minLength: 2, maxLength: 40, pattern: '^[a-z0-9-]{2,40}$', description: 'The module name: lowercase letters, digits and dashes, 2 to 40 characters.' },
+        code: { type: 'string', minLength: 1, maxLength: MAX_CODE, description: 'The module code: CommonJS setting module.exports.' },
+        about: { type: 'string', maxLength: 280, description: 'A line about what it does (optional).' },
+    }, { required: ['name', 'code'], annotations: WRITE }),
+    tool('stage_module_get', 'Read a stage module', 'A Stage module\'s versions, or one version\'s code. Omit version for the newest (and the version list); owner defaults to you.', {
+        owner: { type: 'string', maxLength: 41, pattern: '^@?[a-z0-9_.-]{1,40}$', description: 'Who published it (default: you).' },
+        name: { type: 'string', minLength: 2, maxLength: 40, pattern: '^[a-z0-9-]{2,40}$', description: 'The module name.' },
+        version: { type: 'integer', minimum: 1, description: 'Exact version to read; omit for the newest and the list.' },
+    }, { required: ['name'] }),
     tool('stage_gallery', 'Stage games on the gallery', 'Search the stage games people shared on OpenVibe.Design\'s gallery (free): each with its id, name, line, who made it, and its page. Anyone can watch one played by pretend viewers at https://openvibe.bot/stage/gallery/<id>; put one on a robot with stage_gallery_use.', {
         q: { type: 'string', maxLength: 120, description: 'Words to look for; empty answers the newest.' },
     }, { annotations: { ...READ, openWorldHint: true } }),
@@ -146,13 +159,22 @@ async function fileOf(a, max, fetchUrl) {
     throw new BotError(422, 'bot.invalid_input', 'Send the file: url (a public HTTPS link) or data (base64).');
 }
 
-function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fetchPublic }) {
+function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fetchPublic, identity = null }) {
     async function ownRobot(me, id) {
         const robot = await domain.robots.get(String(id || ''));
         if (!robot || robot.owner_subject !== me) throw new BotError(404, 'bot.robot_not_found', 'You have no robot with that id: robots lists yours.');
         return robot;
     }
     const ready = () => { if (!domain.stage || !stageGames) throw new BotError(503, 'bot.stage_unavailable', 'The stage is not available here.'); };
+    async function usernameOf(me) {
+        let username = null;
+        if (identity) {
+            try { const names = await identity.names([me]); username = names.get(me) && names.get(me).username; }
+            catch (err) { throw new BotError(503, 'bot.network_unavailable', (err && err.message) || 'OpenVibe.Network did not answer'); }
+        }
+        if (!username) throw new BotError(403, 'bot.forbidden', 'this account has no OpenVibe username to publish a module under');
+        return String(username).toLowerCase();
+    }
     const RUN = {
         async stage(me, a) {
             ready();
@@ -227,6 +249,30 @@ function createStageMcp({ domain, stageGames, stageGallery = null, fetchUrl = fe
             const out = await packs.importPack({ store: domain.stage, stageGames, templates: TEMPLATES }, robot.id, me, bytes, { mode: a.mode === 'merge' ? 'merge' : 'replace' });
             const el = (await domain.stage.list(robot.id)).find((e) => e.kind === 'game');
             return { imported: out, game: el ? present(el) : null, ...(robot.embed_public ? {} : { note: 'The robot is not public: only its members see this until the owner shows it on their stream.' }) };
+        },
+        async stage_module_publish(me, a) {
+            ready();
+            const owner = await usernameOf(me);
+            let name = String(a.name || '').trim();
+            if (name.startsWith('@')) {
+                const m = /^@([^/]+)\/(.+)$/.exec(name);
+                if (!m) throw new BotError(422, 'bot.invalid_module', 'a module is named @owner/name');
+                if (m[1].toLowerCase() !== owner) throw new BotError(403, 'bot.forbidden', 'you may only publish under your own name');
+                name = m[2];
+            }
+            const made = await domain.stage.publishModule(owner, { name, code: String(a.code || ''), about: a.about });
+            return { published: true, module: made, version: made.version, ref: made.ref };
+        },
+        async stage_module_get(me, a) {
+            ready();
+            const owner = a.owner ? String(a.owner).replace(/^@/, '').toLowerCase() : await usernameOf(me);
+            const name = String(a.name || '');
+            const versions = await domain.stage.moduleVersions(owner, name);
+            if (!versions.length) throw new BotError(404, 'bot.module_not_found', `module @${owner}/${name} not found`);
+            const wanted = a.version != null ? Number(a.version) : Number(versions[0].version);
+            const row = await domain.stage.moduleVersion(owner, name, wanted);
+            if (!row) throw new BotError(404, 'bot.module_not_found', `module @${owner}/${name}@${wanted} not found`);
+            return { owner, name, versions, version: row.version, ref: row.ref, about: row.about, created_at: row.created_at, size: row.size, code: row.code };
         },
         async stage_gallery(me, a) {
             if (!stageGallery) throw new BotError(503, 'bot.unavailable', 'The gallery is not available here.');

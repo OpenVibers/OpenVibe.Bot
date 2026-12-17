@@ -130,7 +130,7 @@ const AI_KIND = 'ai';
  */
 const WATCH_LINK_SERVICES = new Set(['svc:actor']);
 
-function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null, stageGallery = null }) {
+function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null, stageGallery = null, identity = null }) {
     const r = express.Router();
     // Run mirrors every open job's state from GET /jobs/:id once a second by design (its poller, RUN_POLL_MS), and only
     // the job dispatcher may read it (requireJobDispatch). Counted in every GET's bucket (3,000 an hour), one job
@@ -426,6 +426,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     }));
     // ── The stage (server/stage/api.js): elements, a game, pictures; the owner, their service or their agent ─────────
     require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery });
+    require('../stage/api').stageModuleRoutes(r, { domain, wrap, limit: manage, requireManage: (req, extra) => requireManage(req, extra), identity });
     r.post('/robots/:id/crowd-mixers/:mid/use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
         const m = await crowdManage.useMixer(robot, req.params.mid);

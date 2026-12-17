@@ -70,6 +70,7 @@ function createStageGallery({ config, fetchImpl = globalThis.fetch, log = consol
                 listings: r.out.listings.filter(isGame).slice(0, 60).map((l) => ({
                     id: l.id, slug: l.slug, name: l.name, summary: l.summary || '', by: (l.author && l.author.name) || 'A maker',
                     installs: Number(l.installs) || 0, remix_of: l.remix_of || null, url: url(l),
+                    modules: Array.isArray(l.document && l.document.modules) ? l.document.modules : (Array.isArray(l.modules) ? l.modules : []),
                 })),
             };
         } catch (e) {
@@ -112,7 +113,8 @@ async function shareGame({ gallery, store, stageGames, robot, el, code, token, n
     for (const k of SHARED_PROPS) if (el.props && el.props[k] != null) props[k] = el.props[k];
     const doc = {
         name: String(name || el.name || 'A game').trim().slice(0, 80), description: String(description || '').trim().slice(0, 500),
-        source: code, props, assets: kept.map((a) => ({ id: a.id, ext: EXT[a.mime] || 'png', name: String(a.name || '').slice(0, 80) })),
+        source: code, modules: Array.isArray(el.modules) ? el.modules : [], props,
+        assets: kept.map((a) => ({ id: a.id, ext: EXT[a.mime] || 'png', name: String(a.name || '').slice(0, 80) })),
     };
     const out = await gallery.share({ token, doc, sourceId: el.id, remixOf: el.remix_of || null });
     if (out.ok) await store.shared(robot.id, el.id, out.listing.id);
@@ -133,8 +135,9 @@ async function useListing({ store, stageGames, robot, subject, listing }) {
     for (const k of SHARED_PROPS) if (doc.props && doc.props[k] != null) props[k] = doc.props[k];
     const name = String(listing.name || doc.name || 'From the gallery').slice(0, 60);
     const had = (await store.list(robot.id)).find((e) => e.kind === 'game');
-    const el = had ? await store.update(robot.id, had.id, { name, props, code: doc.source, enabled: true }, subject)
-        : await store.create(robot.id, subject, { kind: 'game', name, props, code: doc.source });
+    const modules = Array.isArray(c.modules) ? c.modules : [];
+    const el = had ? await store.update(robot.id, had.id, { name, props, code: doc.source, modules, enabled: true }, subject)
+        : await store.create(robot.id, subject, { kind: 'game', name, props, code: doc.source, modules });
     await store.remixed(robot.id, el.id, listing.id);
     await stageGames.changed(robot.id);
     return { element: await store.get(robot.id, el.id), files, replaced: !!had };

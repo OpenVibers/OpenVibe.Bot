@@ -52,14 +52,19 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
 
     async function checkGame(body, had) {
         const kind = had ? had.kind : body.kind;
-        if (kind !== 'game') return;
+        if (kind !== 'game') return [];
         const template = body.props && body.props.template !== undefined ? body.props.template : had && had.props && had.props.template;
         const code = body.code !== undefined ? body.code : null;
         if (code == null && !(had && had.code) && !TEMPLATES[template]) fail(422, 'bot.invalid_element', `a game needs code or a template (${Object.keys(TEMPLATES).join(', ')})`);
         if (typeof code === 'string' && code.trim()) {
             const c = await stageGames.check(code);
             if (!c.ok) fail(422, 'bot.game_failed', c.error);
+            return Array.isArray(c.modules) ? c.modules : [];
         }
+        // Back to the template (code: null): no own code, so no modules. A props-only change keeps the saved game's.
+        if (body.code !== undefined && (body.code === null || body.code === '')) return [];
+        if (had && had.code && code == null) return Array.isArray(had.modules) ? had.modules : [];
+        return Array.isArray(had && had.modules) ? had.modules : [];
     }
 
     /** The stage's game's meta (its options' schema, its characters), for the editor and agents. */
@@ -95,8 +100,8 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
         ready();
         const robot = await owner(req, req.params.id);
         const body = req.body || {};
-        await checkGame(body, null);
-        const made = await store.create(robot.id, me(req), body);
+        const modules = await checkGame(body, null);
+        const made = await store.create(robot.id, me(req), { ...body, modules });
         await stageGames.changed(robot.id);
         res.status(201).json({ element: present(made, { code: true }) });
     }));
@@ -105,8 +110,9 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
         const robot = await owner(req, req.params.id);
         const had = await store.get(robot.id, req.params.eid);
         if (!had) fail(404, 'bot.element_not_found', 'no such element on this robot\'s stage');
-        await checkGame(req.body || {}, had);
-        const updated = await store.update(robot.id, had.id, req.body || {}, me(req));
+        const body = req.body || {};
+        const modules = await checkGame(body, had);
+        const updated = await store.update(robot.id, had.id, { ...body, modules }, me(req));
         await stageGames.changed(robot.id);
         res.json({ element: present(updated, { code: true }) });
     }));
@@ -135,7 +141,7 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
         if (!v) fail(404, 'bot.not_found', 'no such version');
         const c = await stageGames.check(v.code);
         if (!c.ok) fail(422, 'bot.game_failed', c.error);
-        const saved = await store.update(robot.id, el.id, { code: v.code }, me(req));
+        const saved = await store.update(robot.id, el.id, { code: v.code, modules: c.modules || [] }, me(req));
         await stageGames.changed(robot.id, { reset: true });
         res.json({ element: present(saved, { code: true }), restored: v.revision });
     }));
@@ -295,6 +301,93 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
 }
 
 /**
+ * People's own Stage modules (Task G, 12-16): publish the next version of @<you>/<name>, list its versions and read
+ * one version's code. Publishing has the same auth as saving a game (a signed-in person, or a service with
+ * bot.robot.manage acting for them); nobody can publish under someone else's name. Reads are public: a game on any
+ * stage may require them.
+ */
+function stageModuleRoutes(r, { domain, wrap, limit = null, requireManage = null, identity = null }) {
+    const store = domain && domain.stage;
+    const ready = () => { if (!store || typeof store.publishModule !== 'function') fail(503, 'bot.stage_unavailable', 'the stage is not available here'); };
+    const mods = limit ? [limit] : [];
+    const badName = (name) => !/^[a-z0-9-]{2,40}$/.test(String(name || ''));
+    const badOwner = (owner) => !/^[a-z0-9_.-]{1,40}$/.test(String(owner || ''));
+
+    async function authorOf(req) {
+        const p = req.principal || { kind: 'anonymous' };
+        if (p.kind === 'user') {
+            let username = p.username;
+            if (!username && identity) {
+                try { const names = await identity.names([p.subject]); username = names.get(p.subject) && names.get(p.subject).username; } catch { /* Network identity needed only when token has no username */ }
+            }
+            if (!username) fail(403, 'bot.forbidden', 'your OpenVibe account has no username to publish a module under');
+            return { subject: p.subject, username: String(username).toLowerCase() };
+        }
+        if (p.kind === 'service') {
+            if (!requireManage) fail(403, 'bot.forbidden', 'this token may not publish a module');
+            const subject = requireManage(req);
+            let username = null;
+            if (identity) {
+                try { const names = await identity.names([subject]); username = names.get(subject) && names.get(subject).username; }
+                catch (err) { fail(503, 'bot.network_unavailable', (err && err.message) || 'OpenVibe.Network did not answer'); }
+            }
+            if (!username) fail(403, 'bot.forbidden', 'that account has no username to publish a module under');
+            return { subject, username: String(username).toLowerCase() };
+        }
+        fail(401, 'bot.sign_in', 'sign in to publish a module');
+        return null;
+    }
+
+    r.post('/stage/modules', ...mods, wrap(async (req, res) => {
+        ready();
+        const author = await authorOf(req);
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        for (const k of ['owner', 'owner_username', 'username', 'author']) {
+            if (body[k] != null && body[k] !== '' && String(body[k]).toLowerCase().replace(/^@/, '') !== author.username) {
+                fail(403, 'bot.forbidden', 'you may only publish under your own name');
+            }
+        }
+        let name = typeof body.name === 'string' ? body.name.trim() : '';
+        let askedOwner = null;
+        if (name.startsWith('@')) {
+            const m = /^@([^/]+)\/(.+)$/.exec(name);
+            if (!m) fail(422, 'bot.invalid_module', 'a module is named @owner/name');
+            askedOwner = m[1].toLowerCase();
+            name = m[2];
+        } else if (body.module != null && typeof body.module === 'string' && body.module.startsWith('@')) {
+            const m = /^@([^/]+)\/(.+)$/.exec(body.module.trim());
+            if (!m) fail(422, 'bot.invalid_module', 'a module is named @owner/name');
+            askedOwner = m[1].toLowerCase();
+            if (!name) name = m[2];
+        }
+        if (askedOwner && askedOwner !== author.username) fail(403, 'bot.forbidden', 'you may only publish under your own name');
+        if (badName(name)) fail(422, 'bot.invalid_module', 'a module name is lowercase letters, digits and dashes, 2 to 40 characters');
+        if (typeof body.code !== 'string' || !body.code.trim()) fail(422, 'bot.invalid_module', 'a module needs code');
+        const made = await store.publishModule(author.username, { name, code: body.code, about: body.about });
+        res.status(201).json({ module: made, owner: made.owner, name: made.name, version: made.version, ref: made.ref, about: made.about, created_at: made.created_at });
+    }));
+    r.get('/stage/modules/@:owner/:name', wrap(async (req, res) => {
+        ready();
+        const owner = String(req.params.owner || '').toLowerCase();
+        const name = String(req.params.name || '');
+        if (badOwner(owner) || badName(name)) fail(404, 'bot.module_not_found', `module @${owner}/${name} not found`);
+        const versions = await store.moduleVersions(owner, name);
+        if (!versions.length) fail(404, 'bot.module_not_found', `module @${owner}/${name} not found`);
+        res.json({ owner, name, versions });
+    }));
+    r.get('/stage/modules/@:owner/:name/:version', wrap(async (req, res) => {
+        ready();
+        const owner = String(req.params.owner || '').toLowerCase();
+        const name = String(req.params.name || '');
+        if (badOwner(owner) || badName(name)) fail(404, 'bot.module_not_found', `module @${owner}/${name} not found`);
+        const version = /^[1-9]\d*$/.test(String(req.params.version || '')) ? Number(req.params.version) : null;
+        const row = version ? await store.moduleVersion(owner, name, version) : null;
+        if (!row) fail(404, 'bot.module_not_found', `module @${owner}/${name}${version ? `@${version}` : ''} not found`);
+        res.json({ owner: row.owner, name: row.name, version: row.version, ref: row.ref, about: row.about, created_at: row.created_at, size: row.size, code: row.code });
+    }));
+}
+
+/**
  * Check a file by its bytes and keep it on a robot's stage: a PNG, WebP or GIF picture (at most MAX_SIDE a side) or an
  * MP3, OGG or WAV sound (at most MAX_SOUND). The upload, a link and the agents' tools all come here. → the asset
  */
@@ -314,4 +407,4 @@ async function keepAsset(store, robotId, subject, bytes, name) {
     return store.putAsset(robotId, subject, { name: clean(name, 'picture'), mime: kind.mime, bytes, width: kind.width, height: kind.height });
 }
 
-module.exports = { stageRoutes, keepAsset, MAX_ASSET, MAX_SOUND };
+module.exports = { stageRoutes, stageModuleRoutes, keepAsset, MAX_ASSET, MAX_SOUND };

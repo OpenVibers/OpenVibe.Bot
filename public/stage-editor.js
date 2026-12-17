@@ -76,12 +76,21 @@
   // stage.press('feed') presses a game action, when you allow it below.
 </script>`;
     const TIMER_WORDS = { countdown: 'Countdown', stopwatch: 'Stopwatch', clock: 'Clock' };
+    /** 'Uses @maticus/schools v2' for a game's resolved modules (Task G). */
+    const usesText = (modules) => {
+        const list = (Array.isArray(modules) ? modules : []).map((r) => {
+            const m = /^(@[^@]+)@(\d+)$/.exec(String(r));
+            return m ? `${m[1]} v${m[2]}` : String(r);
+        }).filter(Boolean);
+        return list.length ? `Uses ${list.join(', ')}` : '';
+    };
     function summary(e) {
         const p = e.props || {};
         if (e.kind === 'game') {
             const g = state.game;
             const how = e.code ? 'Your own code' : ((state.templates.find((t) => t.id === p.template) || {}).name || 'A template');
-            return `${how}${g && g.element === e.id ? ` · ${g.error ? 'stopped' : `${g.players} playing`}` : ''}`;
+            const uses = usesText(e.modules);
+            return `${how}${g && g.element === e.id ? ` · ${g.error ? 'stopped' : `${g.players} playing`}` : ''}${uses ? ` · ${uses}` : ''}`;
         }
         if (e.kind === 'text') return p.text;
         if (e.kind === 'stat' || e.kind === 'meter') return `${p.label || ''} ${p.value ? `· ${p.value}` : ''}`.trim();
@@ -467,6 +476,8 @@
         const text = el('div', 'se-g-text');
         text.append(el('strong', '', { text: l.name }), el('span', 'se-g-by', { text: `${l.by}${l.remix_of ? ' · a remix' : ''}` }));
         if (l.summary) text.append(el('span', 'se-g-line', { text: l.summary }));
+        const uses = usesText(l.modules);
+        if (uses) text.append(el('span', 'se-g-uses', { text: uses }));
         const box = el('div', 'se-replay');
         box.hidden = true;
         const watch = el('button', 'se-btn is-quiet', { type: 'button', text: 'Watch', 'aria-expanded': 'false' });
@@ -1237,7 +1248,8 @@
         // The recording, what happened and Try sit together above the code (UI note #467, 12-10: on a phone the result was
         // under a tall editor, below the fold after a try).
         if (e.firstSave && !codeNote.textContent) codeNote.textContent = 'Not on your stream yet: Try it, then Save to put it on.';
-        panes.code.append(replay, codeNote, codeActions, code, ...(e.id ? [hist] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        const uses = usesText(e.modules);
+        panes.code.append(replay, codeNote, codeActions, code, ...(e.id ? [hist] : []), ...(uses ? [el('p', 'se-sub se-uses', { text: uses })] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
         // Share: the saved game on OpenVibe.Design's gallery, as you; pretend viewers play it first.
         if (panes.share) {
             const listingUrl = (id) => `${state.gallery.listing_base}${encodeURIComponent(id)}`;

@@ -22,9 +22,25 @@ const MAX_ASSETS = 60;
 const MAX_CODE = 120000;
 const MAX_SAVE = 4096;
 const VERSIONS = 20;   // a game's earlier code versions kept
+const MAX_ABOUT = 280;
+const MODULE_NAME = /^[a-z0-9-]{2,40}$/;
+const MODULE_OWNER = /^[a-z0-9_.-]{1,40}$/;
+const MODULE_REF = /^@[a-z0-9_.-]{1,40}\/[a-z0-9-]{2,40}@[1-9]\d*$/;
 const MAX_WORLD = 256 * 1024;
 const ELEMENT_ID = /^stg_[0-9A-Za-z_-]{6,64}$/;
 const ASSET_ID = /^[0-9a-f]{64}$/;
+
+function cleanModules(raw) {
+    if (raw == null) return [];
+    if (!Array.isArray(raw)) throw new BotError(422, 'bot.invalid_module', 'a game\'s modules is a list of module refs');
+    const out = [];
+    for (const x of raw.slice(0, 100)) {
+        const ref = String(x || '');
+        if (!MODULE_REF.test(ref)) throw new BotError(422, 'bot.invalid_module', `not a module ref: ${ref}`);
+        if (!out.includes(ref)) out.push(ref);
+    }
+    return out;
+}
 
 function createStageStore({ db, now = () => Date.now() }) {
     const list = (robotId) => db.many('SELECT * FROM stage_elements WHERE robot_id = $1 ORDER BY created_at, id', [robotId]);
@@ -49,11 +65,12 @@ function createStageStore({ db, now = () => Date.now() }) {
             if (games && games.n >= 1) throw new BotError(409, 'bot.one_game', 'a stage plays one game at a time: change or remove the one it has');
         }
         const code = codeOf(body, c.kind);
+        const modules = c.kind === 'game' ? cleanModules(body.modules) : [];
         const id = prefixedId('stg', now());
         const at = iso(now());
-        await db.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, created_by, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
-        [id, robotId, c.kind, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, code === undefined ? null : code, subject || null, at]);
+        await db.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, modules, created_by, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
+        [id, robotId, c.kind, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, code === undefined ? null : code, JSON.stringify(modules), subject || null, at]);
         return get(robotId, id);
     }
 
@@ -71,12 +88,15 @@ function createStageStore({ db, now = () => Date.now() }) {
             await db.query(`DELETE FROM stage_code_versions WHERE element_id = $1 AND revision NOT IN
                 (SELECT revision FROM stage_code_versions WHERE element_id = $1 ORDER BY revision DESC LIMIT ${VERSIONS})`, [id]);
         }
+        const modules = body.modules !== undefined ? cleanModules(body.modules) : [];
         // New code is no longer what was shared: sharing again shares it (gallery_listing_id cleared).
         await db.query(`UPDATE stage_elements SET name = $3, props = $4, place = $5, visible = $6, enabled = $7,
-            code = CASE WHEN $8 THEN $9 ELSE code END, revision = revision + CASE WHEN $8 THEN 1 ELSE 0 END, updated_at = $10,
+            code = CASE WHEN $8 THEN $9 ELSE code END,
+            modules = CASE WHEN $8 THEN $10::jsonb ELSE modules END,
+            revision = revision + CASE WHEN $8 THEN 1 ELSE 0 END, updated_at = $11,
             gallery_listing_id = CASE WHEN $8 THEN NULL ELSE gallery_listing_id END
             WHERE id = $1 AND robot_id = $2`,
-        [id, robotId, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, codeChanged, code === undefined ? null : code, iso(now())]);
+        [id, robotId, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, codeChanged, code === undefined ? null : code, JSON.stringify(modules), iso(now())]);
         return get(robotId, id);
     }
 
@@ -109,9 +129,9 @@ function createStageStore({ db, now = () => Date.now() }) {
             };
             const at = iso(now());
             for (const e of src) {
-                await q.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, created_by, created_at, updated_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
-                [ids.get(e.id), toRobot, e.kind, e.name, JSON.stringify(move(e.props || {})), JSON.stringify(move(e.place || {})), e.visible, e.enabled, e.code || null, subject || null, at]);
+                await q.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, modules, created_by, created_at, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
+                [ids.get(e.id), toRobot, e.kind, e.name, JSON.stringify(move(e.props || {})), JSON.stringify(move(e.place || {})), e.visible, e.enabled, e.code || null, JSON.stringify(Array.isArray(e.modules) ? e.modules : []), subject || null, at]);
             }
             const before = await q.maybe('SELECT count(*)::int AS n FROM stage_assets WHERE robot_id = $1', [toRobot]);
             const room = Math.max(0, MAX_ASSETS - (before ? before.n : 0));
@@ -218,7 +238,95 @@ function createStageStore({ db, now = () => Date.now() }) {
         return true;
     }
 
-    return { shared, remixed, keepFiles, takeFiles, copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState };
+    // ── People's own modules (migration 0051, Task G): published as @owner/name@version, immutable ─────────────────
+    function checkModuleOwner(owner) {
+        const o = String(owner || '').toLowerCase();
+        if (!MODULE_OWNER.test(o)) throw new BotError(422, 'bot.invalid_module', 'the owner name is lowercase letters, digits, _ . or -, at most 40 characters');
+        return o;
+    }
+    function checkModuleName(name) {
+        const n = String(name || '');
+        if (!MODULE_NAME.test(n)) throw new BotError(422, 'bot.invalid_module', 'a module name is lowercase letters, digits and dashes, 2 to 40 characters');
+        return n;
+    }
+    function checkModuleAbout(about) {
+        if (about == null || about === '') return null;
+        if (typeof about !== 'string') throw new BotError(422, 'bot.invalid_module', 'a module\'s about must be text');
+        const text = about.replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim();
+        if (text.length > MAX_ABOUT) throw new BotError(422, 'bot.invalid_module', `a module's about is at most ${MAX_ABOUT} characters`);
+        return text || null;
+    }
+    function moduleWire(row, { code = false } = {}) {
+        if (!row) return null;
+        const version = Number(row.version);
+        const owner = String(row.owner_username);
+        const name = String(row.name);
+        return {
+            owner, name, version, ref: `@${owner}/${name}@${version}`,
+            about: row.about || '', created_at: iso(new Date(row.created_at).getTime()),
+            size: row.code != null ? String(row.code).length : Number(row.size) || 0,
+            ...(code ? { code: String(row.code) } : {}),
+        };
+    }
+    /** Publish the next version of @owner/name (never reuses a version). → the module wire with code. */
+    async function publishModule(ownerUsername, { name, code, about } = {}) {
+        const owner = checkModuleOwner(ownerUsername);
+        const mod = checkModuleName(name);
+        if (typeof code !== 'string' || !code.trim()) throw new BotError(422, 'bot.invalid_module', 'a module needs code');
+        if (code.length > MAX_CODE) throw new BotError(422, 'bot.invalid_module', `a module is at most ${MAX_CODE} characters`);
+        const aboutText = checkModuleAbout(about);
+        const at = iso(now());
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                const made = await db.tx(async (q) => {
+                    const max = await q.maybe('SELECT COALESCE(MAX(version), 0)::int AS v FROM stage_modules WHERE owner_username = $1 AND name = $2', [owner, mod]);
+                    const version = (Number(max && max.v) || 0) + 1;
+                    const row = await q.query(`INSERT INTO stage_modules (owner_username, name, version, code, about, created_at)
+                        VALUES ($1, $2, $3, $4, $5, $6) RETURNING owner_username, name, version, code, about, created_at`,
+                    [owner, mod, version, code, aboutText, at]);
+                    return row.rows ? row.rows[0] : row;
+                });
+                if (made && made.owner_username) return moduleWire(made, { code: true });
+            } catch (err) {
+                const codeName = err && (err.code || (err.cause && err.cause.code));
+                if (codeName === '23505' && attempt < 2) continue;
+                throw err;
+            }
+        }
+        throw new BotError(503, 'bot.busy', 'could not publish the module just now; try again');
+    }
+    /** One module's versions, newest first: [{ owner, name, version, ref, about, created_at, size }]. */
+    async function moduleVersions(ownerUsername, name) {
+        const owner = checkModuleOwner(ownerUsername);
+        const mod = checkModuleName(name);
+        const rows = await db.many('SELECT owner_username, name, version, about, created_at, length(code) AS size FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version DESC', [owner, mod]);
+        return rows.map((r) => moduleWire(r));
+    }
+    /** One exact version with its code, or null. */
+    async function moduleVersion(ownerUsername, name, version) {
+        const owner = checkModuleOwner(ownerUsername);
+        const mod = checkModuleName(name);
+        const v = Number(version);
+        if (!Number.isInteger(v) || v < 1) return null;
+        const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, mod, v]);
+        return row ? moduleWire(row, { code: true }) : null;
+    }
+    /** Resolution for require(): exact version when given, else the newest; null when missing. */
+    async function moduleResolve(ownerUsername, name, version = null) {
+        const owner = String(ownerUsername || '').toLowerCase();
+        if (!MODULE_OWNER.test(owner) || !MODULE_NAME.test(String(name || ''))) return null;
+        if (version != null) {
+            const v = Number(version);
+            if (!Number.isInteger(v) || v < 1) return null;
+            const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, String(name), v]);
+            return row ? moduleWire(row, { code: true }) : null;
+        }
+        const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 ORDER BY version DESC LIMIT 1', [owner, String(name)]);
+        return row ? moduleWire(row, { code: true }) : null;
+    }
+
+    return { shared, remixed, keepFiles, takeFiles, copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState,
+        publishModule, moduleVersions, moduleVersion, moduleResolve };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };
@@ -232,6 +340,7 @@ function present(e, { code = false } = {}) {
     return {
         id: e.id, kind: e.kind, name: e.name, props: e.props || {}, place: e.place || {}, visible: e.visible, enabled: e.enabled,
         revision: e.revision, updated_at: iso(new Date(e.updated_at).getTime()),
+        ...(e.kind === 'game' ? { modules: Array.isArray(e.modules) ? e.modules : [] } : {}),
         ...(e.kind === 'game' && code ? { code: e.code || null, gallery_listing_id: e.gallery_listing_id || null, remix_of: e.remix_of || null } : {}),
         ...(e.kind === 'mod' && code ? { code: e.code || null } : {}),
     };
@@ -264,4 +373,4 @@ function sniffAudio(buf) {
     return null;
 }
 
-module.exports = { sniffAudio, createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_CODE, EXT };
+module.exports = { sniffAudio, createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_CODE, MAX_ABOUT, EXT };
