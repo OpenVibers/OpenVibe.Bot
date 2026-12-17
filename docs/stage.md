@@ -72,6 +72,7 @@ Read a complete game first. Each is plain JavaScript, served as text:
 - https://openvibe.bot/docs/stage/templates/shrimp-quest.js : growth, food, upgrades kept per account, auto-feeding.
 - https://openvibe.bot/docs/stage/templates/shrimp-race.js : rounds, a countdown, a winner, wins kept.
 - https://openvibe.bot/docs/stage/templates/pixel-board.js : a shared board of dots, a wait between moves.
+- https://openvibe.bot/docs/stage/templates/cockpit.js : Cockpit, a display-only robot dashboard drawing `ctx.robot` (battery and link gauges, status lamp, drive stick and throttles, head dial, sensors).
 
 ## A whole game in 60 lines
 
@@ -252,6 +253,8 @@ of `telemetry` (`battery.percent`, `sensors.p7_battery.at`, …), so top-level `
 `battery_percent`, `ready`, `drive` and `head` resolve even on a robot that sends telemetry. The drive values are zeroed
 after 500 ms without input; the head keeps its last value. Neither carries a person, id or subject, and updates reach
 the stage at most 20 times a second.
+
+Cockpit is a complete display-only example of drawing all of these with the view's shapes: https://openvibe.bot/docs/stage/templates/cockpit.js (or `stage_template cockpit`).
 
 **Never on a stage:**
 - the robot's queue;
@@ -684,7 +687,7 @@ can be shared, remixed and loaded on another robot.
 }
 ```
 
-- `game`: the game's code (else `template`: `star-catch`, `shrimp-quest`, `shrimp-race` or `pixel-board`).
+- `game`: the game's code (else `template`: `star-catch`, `shrimp-quest`, `shrimp-race`, `pixel-board` or `cockpit`).
 - `characters` become the game's (its characters option, or `?mode=merge` adds to them): a sheet, or drawn (any
   field of [Drawn characters](#drawn-characters)).
 - `sounds`: one per event type (MP3, OGG or WAV, 512 KB each).

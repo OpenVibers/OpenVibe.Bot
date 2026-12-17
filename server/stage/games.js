@@ -58,6 +58,7 @@ const TEMPLATES = Object.freeze({
     'shrimp-race': { name: 'Shrimp Race', file: path.join(__dirname, 'templates', 'shrimp-race.js'), words: 'Viewers pick a racer and tap to swim it across; the first over the line wins the round. Wins are kept.' },
     'pixel-board': { name: 'Pixel Board', file: path.join(__dirname, 'templates', 'pixel-board.js'), words: 'Everyone paints a board of lights over the stream together, one dot at a time.' },
     'star-catch': { name: 'Star Catch', file: path.join(__dirname, 'templates', 'star-catch.js'), words: 'Viewers pick a critter, steer it by tap or arrow keys, and catch the stars you drop. The kit\'s example: start your own game from it.' },
+    'cockpit': { name: 'Cockpit', backdrop: 'plain', file: path.join(__dirname, 'templates', 'cockpit.js'), words: 'A display-only robot cockpit: battery and link gauges, status lamp, drive stick and throttles, head dial and sensors, built on ctx.robot.' },
 });
 const templateCode = (name) => { const t = TEMPLATES[name]; return t ? fs.readFileSync(t.file, 'utf8') : null; };
 
