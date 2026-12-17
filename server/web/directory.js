@@ -166,12 +166,12 @@ ${listed.length ? '' : '<p class="muted">Owners list their robots from the panel
 <ul class="dir-grid">${sortModels(models).map(modelCard).join('')}</ul></section>
 <section class="dir-sec" aria-labelledby="byo-h"><h2 id="byo-h">Something else?</h2>
 <p class="muted">Any robot with a computer on it or next to it can join: a Raspberry Pi or other Linux board, an ESP32, a ROS 2 robot (it has its own models above), an ONVIF camera. Describe it with a profile and the panel draws itself; write a driver in any language for the hardware, then submit it so anyone can add one.</p>
-<p class="dir-actions">${link('/robots/submit', 'Submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
+<p class="dir-actions">${link('/robots/submit', signedIn ? 'Submit a robot' : 'Sign in to submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
     return shell({ config, path: '/robots', title: 'Robots', description: 'Robots on OpenVibe.Bot: watch the ones people list live, see every model it drives, and add your own.', body });
 }
 
 // ── GET /models ─────────────────────────────────────────────────────────────────────────────────────
-function renderModels({ config, models = [] }) {
+function renderModels({ config, models = [], signedIn = false }) {
     const official = models.filter((m) => !m.community);
     const community = sortModels(models.filter((m) => m.community));
     const groups = ['browser', 'phone', 'onboard', 'bridge', 'server'].map((k) => [k, sortModels(official).filter((m) => m.connect === k)]).filter(([, ms]) => ms.length);
@@ -181,7 +181,7 @@ ${groups.map(([k, ms]) => `<section class="dir-sec" aria-labelledby="g-${esc(k)}
 ${community.length ? `<section class="dir-sec" aria-labelledby="g-community"><h2 id="g-community">From the community</h2><p class="muted">Profiles people submitted and an OpenVibe admin reviewed. Each one is signed by OpenVibe.Bot; its driver is the submitter's.</p>
 <ul class="dir-grid">${community.map(modelCard).join('')}</ul></section>` : ''}
 <section class="dir-sec"><h2>Not here?</h2><p class="muted">Write a profile for it and check it with the validator, then submit it: once it is reviewed, anyone can add a robot with it. A driver for its hardware runs under the OpenVibe Link.</p>
-<p class="dir-actions">${link('/robots/submit', 'Submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
+<p class="dir-actions">${link('/robots/submit', signedIn ? 'Submit a robot' : 'Sign in to submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
     return shell({ config, path: '/models', title: 'Models', description: 'The robots OpenVibe.Bot drives: kits, bridged robots like Cozmo and LOOI, ONVIF cameras and a simulated rover.', body });
 }
 

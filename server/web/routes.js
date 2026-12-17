@@ -548,8 +548,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         res.type('html').send(renderDirectory({ config, listed, mine, models, signedIn: !!req.viewer }));
     }));
     r.get('/models', frameCsp, page(async (req, res) => {
-        res.setHeader('Cache-Control', 'public, max-age=300');
-        res.type('html').send(renderModels({ config, models: await catalogue() }));
+        res.setHeader('Cache-Control', 'private, no-cache');
+        res.setHeader('Vary', 'Cookie');
+        res.type('html').send(renderModels({ config, models: await catalogue(), signedIn: !!req.viewer }));
     }));
     // 11-18: each model's picture, drawn from its profile (web/robot-art.js), for the cards that showed a gamepad.
     r.get('/models/:id/art.svg', async (req, res, next) => {

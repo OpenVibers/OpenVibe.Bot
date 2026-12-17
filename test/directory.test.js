@@ -109,7 +109,8 @@ const { loadProfiles } = require('../server/profiles');
     await check('/models and /models/:id: every model by how it connects, its setup and its panel', async () => {
         const r = await get('/models');
         assert.strictEqual(r.status, 200);
-        assert.match(r.headers.get('cache-control'), /^public/);
+        assert.strictEqual(r.headers.get('cache-control'), 'private, no-cache');
+        assert.match(r.headers.get('vary') || '', /Cookie/i);
         const html = await r.text();
         for (const label of ['Simulated', 'On-board', 'Bridge', 'Server-side']) assert.ok(html.includes(`>${label}</h2>`), label);
         const cozmo = await (await get('/models/cozmo')).text();
