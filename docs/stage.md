@@ -680,6 +680,7 @@ When no kind draws what you want, write it: a `mod` element's `code` is HTML wit
 | `GET /api/v1/robots/<id>/stage/pack` | the stage as a pack |
 | `POST /api/v1/robots/<id>/stage/actions { action, args }` | use one of the game's tools as the owner |
 | `GET …/elements/<element id>/versions`, `POST …/versions/<n>/restore` | the game's earlier code (the last 20) |
+| `GET /api/v1/stage/modules?q=&limit=` | published modules, newest first, with version, author, about and `used_by` (saved games using it); `q` searches name or author |
 | `POST /api/v1/stage/modules { name, code, about? }` | publish the next version of `@<you>/<name>` (immutable) |
 | `GET /api/v1/stage/modules/@<owner>/<name>` | list a module's versions, newest first |
 | `GET /api/v1/stage/modules/@<owner>/<name>/<version>` | one version's code |

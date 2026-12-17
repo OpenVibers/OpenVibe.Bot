@@ -146,6 +146,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     // Run's sessions lease one desk each (contracts 0.223.0, bot.desk.session): desk hosts, leases and their commands.
     r.use(deskLeases.router({ domain, apiAuth, hub, config, limit: limits('bot.desk_session', { minute: 600, hour: 6000 }) }));
     const manage = limits('bot.robot.manage', { minute: 30, hour: 300 });
+    const modulePublish = limits('bot.stage.module', { minute: 120, hour: 1200 });
     const control = limits('bot.control', { minute: 120, hour: 1200 });
     const machineScreen = createMachineScreen({ domain, hub });
     // The share links themselves (server/screen-shares.js): the web page makes them for the owner, this route for the
@@ -426,7 +427,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     }));
     // ── The stage (server/stage/api.js): elements, a game, pictures; the owner, their service or their agent ─────────
     require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery });
-    require('../stage/api').stageModuleRoutes(r, { domain, wrap, limit: manage, requireManage: (req, extra) => requireManage(req, extra), identity });
+    require('../stage/api').stageModuleRoutes(r, { domain, wrap, limit: modulePublish, requireManage: (req, extra) => requireManage(req, extra), identity });
     r.post('/robots/:id/crowd-mixers/:mid/use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);
         const m = await crowdManage.useMixer(robot, req.params.mid);

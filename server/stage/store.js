@@ -318,6 +318,39 @@ function createStageStore({ db, now = () => Date.now() }) {
         const row = await db.maybe('SELECT owner_username, name, version, code, about, created_at FROM stage_modules WHERE owner_username = $1 AND name = $2 AND version = $3', [owner, mod, v]);
         return row ? moduleWire(row, { code: true }) : null;
     }
+    /**
+     * Published modules for the Modules browser: one entry per @owner/name at its newest version, newest first, with
+     * q matching name or author and used_by counting saved games whose modules list contains that module (any version).
+     */
+    async function listModules({ q = '', limit = 50 } = {}) {
+        const query = String(q == null ? '' : q).trim().slice(0, 80).toLowerCase();
+        const lim = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+        const rows = await db.many(`SELECT m.owner_username, m.name, m.version, m.about, m.created_at, length(m.code) AS size
+            FROM stage_modules m
+            JOIN (SELECT owner_username, name, MAX(version) AS version FROM stage_modules GROUP BY owner_username, name) latest
+              ON latest.owner_username = m.owner_username AND latest.name = m.name AND latest.version = m.version
+            WHERE $1 = ''
+               OR POSITION(LOWER($1) IN LOWER(m.owner_username)) > 0
+               OR POSITION(LOWER($1) IN LOWER(m.name)) > 0
+               OR POSITION(LOWER($1) IN LOWER('@' || m.owner_username || '/' || m.name)) > 0
+            ORDER BY m.created_at DESC, m.owner_username ASC, m.name ASC
+            LIMIT $2`, [query, lim]);
+        const games = await db.many("SELECT modules FROM stage_elements WHERE kind = 'game' AND jsonb_array_length(modules) > 0");
+        const used = new Map();
+        for (const g of games) {
+            const seen = new Set();
+            for (const ref of (Array.isArray(g.modules) ? g.modules : [])) {
+                const m = /^(@[^@]+)@[1-9]\d*$/.exec(String(ref || ''));
+                if (m) seen.add(m[1].toLowerCase());
+            }
+            for (const base of seen) used.set(base, (used.get(base) || 0) + 1);
+        }
+        return rows.map((r) => {
+            const base = `@${r.owner_username}/${r.name}`.toLowerCase();
+            return { ...moduleWire(r), author: r.owner_username, used_by: used.get(base) || 0 };
+        });
+    }
+
     /** Resolution for require(): exact version when given, else the newest; null when missing. */
     async function moduleResolve(ownerUsername, name, version = null) {
         const owner = String(ownerUsername || '').toLowerCase();
@@ -333,7 +366,7 @@ function createStageStore({ db, now = () => Date.now() }) {
     }
 
     return { shared, remixed, keepFiles, takeFiles, copyFrom, versions, version, list, get, create, update, remove, putAsset, assets, asset, removeAsset, save, putSaves, world, putWorld, forgetWorld, state, putState,
-        publishModule, moduleVersions, moduleVersion, moduleResolve };
+        publishModule, moduleVersions, moduleVersion, moduleResolve, listModules };
 }
 
 const EXT = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg', 'audio/wav': 'wav' };

@@ -14,10 +14,14 @@
     const root = document.querySelector('[data-stage-editor]');
     if (!root) return;
     const ID = root.dataset.robot;
+    const YOU = (root.dataset.user || '').toLowerCase();
     const API = `/panel/${encodeURIComponent(ID)}/stage/api`;
     const $ = (s, el = root) => el.querySelector(s);
     const el = (tag, cls, attrs = {}) => { const e = document.createElement(tag); if (cls) e.className = cls; for (const [k, v] of Object.entries(attrs)) { if (k === 'text') e.textContent = v; else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v); } return e; };
     let state = null;
+    let modulesQuery = '';
+    let modulesMounted = false;
+    let refreshModules = null;
 
     async function call(method, path = '', body, raw) {
         const opts = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
@@ -29,7 +33,14 @@
         return j;
     }
     async function load() {
-        try { state = await call('GET'); render(); } catch (e) { $('[data-se-list]').textContent = e.message; }
+        try {
+            state = await call('GET'); render();
+            if (!modulesMounted) {
+                modulesMounted = true;
+                const box = $('[data-se-modules]');
+                if (box) mountModules(box, true);
+            } else if (refreshModules) refreshModules();
+        } catch (e) { $('[data-se-list]').textContent = e.message; }
     }
     const reloadPreview = () => { const f = $('.se-screen iframe'); if (f) f.src = f.src; };
     /** What pretend viewers did with a game (games.play's tally), in a sentence or two. */
@@ -502,6 +513,189 @@
         acts.append(watch, use);
         row.append(text, acts, box);
         return row;
+    }
+
+    // ── Modules (Task H, 12-16): people's own versioned Stage modules ────────────────────────────────────────────
+    const modulePath = (owner, name, version) => `/modules/@${encodeURIComponent(owner)}/${encodeURIComponent(name)}${version != null ? `/${encodeURIComponent(version)}` : ''}`;
+    const moduleReq = (owner, name, version) => `require('@${owner}/${name}@${version}')`;
+    function copyButton(text, label = 'Copy') {
+        const b = el('button', 'se-btn is-quiet', { type: 'button', text: label });
+        const value = () => (typeof text === 'function' ? text() : text);
+        b.addEventListener('click', () => {
+            const said = (word) => { b.textContent = word; setTimeout(() => { b.textContent = label; }, 1600); };
+            const fallback = () => {
+                const ta = el('textarea', '', { 'aria-hidden': 'true' });
+                ta.value = value();
+                ta.style.position = 'fixed'; ta.style.opacity = '0';
+                document.body.append(ta); ta.select();
+                try { document.execCommand('copy'); said('Copied'); } catch { said('Copy failed'); }
+                ta.remove();
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(value()).then(() => said('Copied'), fallback);
+            else fallback();
+        });
+        return b;
+    }
+    const moduleUsedText = (n) => { const k = Number(n) || 0; return `Used by ${k} saved game${k === 1 ? '' : 's'}`; };
+    function moduleRow(m) {
+        const row = el('button', 'se-module-row', { type: 'button', 'aria-label': `Open @${m.owner}/${m.name}` });
+        const top = el('span', 'se-module-top');
+        top.append(el('span', 'se-module-ref', { text: `@${m.owner}/${m.name}` }), el('span', 'se-module-ver', { text: `v${m.version}` }));
+        row.append(top, el('span', 'se-module-meta', { text: `by @${m.author || m.owner} · ${moduleUsedText(m.used_by)}` }));
+        if (m.about) row.append(el('span', 'se-module-about', { text: m.about }));
+        row.addEventListener('click', () => openModule(m));
+        return row;
+    }
+    function mountModules(box, inline = false) {
+        box.textContent = '';
+        const search = textInput(modulesQuery, { type: 'search', placeholder: 'Search modules by name or author', 'aria-label': 'Search modules' });
+        search.classList.add('se-modules-search');
+        const status = el('p', 'se-hint', { role: 'status' });
+        const list = el('div', 'se-modules-list');
+        box.append(search, status, list);
+        let seq = 0; let timer = 0;
+        const refresh = async (q) => {
+            const mine = ++seq;
+            status.textContent = 'Looking…';
+            try {
+                const r = await call('GET', `/modules?limit=50${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+                if (mine !== seq) return;
+                const mods = r.modules || [];
+                status.textContent = mods.length ? '' : (q ? 'No module matches that.' : 'No modules published yet.');
+                list.textContent = '';
+                for (const m of mods) list.append(moduleRow(m));
+            } catch (e) { if (mine === seq) { status.textContent = e.message; list.textContent = ''; } }
+        };
+        search.addEventListener('input', () => {
+            modulesQuery = search.value.trim();
+            clearTimeout(timer);
+            timer = setTimeout(() => refresh(modulesQuery), 250);
+        });
+        if (inline) refreshModules = () => refresh(modulesQuery);
+        refresh(modulesQuery);
+    }
+    function openModulesSheet() {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Modules' });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: 'Modules' }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        card.append(head, body);
+        show(card);
+        mountModules(body, false);
+    }
+    function openPublishModule() {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Publish a module' });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: 'Publish a module' }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        body.append(el('p', 'se-sub', { text: 'Publish versioned game code under your own name: any game can then require it with require(\'@you/name@N\') for that exact version, or without @N for the newest. Versions never change once published.' }));
+        const name = textInput('', { placeholder: 'schools', maxlength: '40', pattern: '[a-z0-9-]{2,40}', spellcheck: 'false', autocapitalize: 'off' });
+        const about = textInput('', { maxlength: '280', placeholder: 'What it does' });
+        const code = el('textarea', 'se-input se-code', { rows: '14', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Module code' });
+        const err = el('p', 'se-error', { role: 'alert' }); err.hidden = true;
+        const note = el('p', 'se-hint', { role: 'status' });
+        const actions = el('div', 'se-actions');
+        const go = el('button', 'se-btn is-primary', { type: 'button', text: 'Publish' });
+        go.addEventListener('click', async () => {
+            err.hidden = true;
+            const nm = name.value.trim();
+            if (!/^[a-z0-9-]{2,40}$/.test(nm)) { err.textContent = 'A module name is lowercase letters, digits and dashes, 2 to 40 characters.'; err.hidden = false; return; }
+            go.disabled = true; note.textContent = 'Publishing…';
+            try {
+                const r = await call('POST', '/modules', { name: nm, code: code.value, about: about.value });
+                flash(`Published ${r.module.ref}.`);
+                closeSheet();
+                if (refreshModules) refreshModules();
+            } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; note.textContent = ''; }
+        });
+        actions.append(go);
+        body.append(field('Name', name, 'Lowercase letters, digits and dashes, 2 to 40 characters; your module is @' + (YOU || 'you') + '/name.'), field('About', about), field('Code', code), note, err);
+        card.append(head, body, actions);
+        show(card);
+    }
+    function openModule(m) {
+        closeSheet();
+        sheet = el('div', 'se-sheet', { role: 'dialog', 'aria-modal': 'true', 'aria-label': `Module @${m.owner}/${m.name}` });
+        const card = el('div', 'se-sheet-card');
+        const head = el('div', 'se-sheet-head');
+        head.append(el('h2', '', { text: `@${m.owner}/${m.name}` }));
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        x.addEventListener('click', closeSheet);
+        head.append(x);
+        const body = el('div', 'se-sheet-body');
+        const err = el('p', 'se-error', { role: 'alert' }); err.hidden = true;
+        if (m.about) body.append(el('p', 'se-sub', { text: m.about }));
+        body.append(el('p', 'se-module-sheet-meta', { text: `by @${m.author || m.owner} · latest v${m.version} · ${moduleUsedText(m.used_by)}` }));
+        const versionsBox = el('div', 'se-module-versions', { role: 'radiogroup', 'aria-label': 'Versions' });
+        const reqCode = el('code', 'se-module-req');
+        const reqRow = el('div', 'se-module-req-row');
+        reqRow.append(reqCode, copyButton(() => reqCode.textContent, 'Copy'));
+        const codeBox = el('pre', 'se-module-code');
+        const codeEl = el('code');
+        codeBox.append(codeEl);
+        body.append(field('Versions', versionsBox), field('Use it in a game', reqRow), field('Code (read-only)', codeBox));
+        let selected = m.version;
+        let codeInput = null;
+        let aboutInput = null;
+        let publishArea = null;
+        const selectVersion = async (v) => {
+            selected = Number(v);
+            for (const b of versionsBox.children) b.setAttribute('aria-checked', String(Number(b.dataset.version) === selected));
+            reqCode.textContent = moduleReq(m.owner, m.name, selected);
+            codeEl.textContent = 'Loading…';
+            try {
+                const r = await call('GET', modulePath(m.owner, m.name, selected));
+                codeEl.textContent = r.code || '';
+                if (selected === Number(m.version) && codeInput && !codeInput.value) codeInput.value = r.code || '';
+            } catch (e) { codeEl.textContent = e.message; }
+        };
+        if (YOU && String(m.owner).toLowerCase() === YOU) {
+            publishArea = el('div', 'se-module-publish');
+            publishArea.append(el('h3', '', { text: 'Publish a new version' }));
+            aboutInput = textInput(m.about || '', { maxlength: '280', placeholder: 'What it does or what changed' });
+            codeInput = el('textarea', 'se-input se-code', { rows: '14', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'New version code' });
+            const note = el('p', 'se-hint', { role: 'status' });
+            const go = el('button', 'se-btn is-primary', { type: 'button', text: 'Publish a new version' });
+            go.addEventListener('click', async () => {
+                go.disabled = true; note.textContent = 'Publishing…'; err.hidden = true;
+                try {
+                    const r = await call('POST', '/modules', { name: m.name, code: codeInput.value, about: aboutInput.value });
+                    const made = r.module;
+                    flash(`Published ${made.ref}.`);
+                    if (refreshModules) refreshModules();
+                    openModule({ ...m, version: made.version, about: made.about, ref: made.ref, author: made.owner });
+                } catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; note.textContent = ''; }
+            });
+            publishArea.append(field('About', aboutInput), field('New version\'s code', codeInput), note, go);
+            body.append(publishArea);
+        }
+        card.append(head, body, err);
+        show(card);
+        (async () => {
+            try {
+                const r = await call('GET', modulePath(m.owner, m.name));
+                const list = Array.isArray(r.versions) && r.versions.length ? r.versions : [{ version: m.version, about: m.about }];
+                const newest = list.reduce((a, b) => (Number(b.version) > Number(a.version) ? b : a), list[0]);
+                if (publishArea && newest && newest.about) aboutInput.value = newest.about;
+                for (const v of list) {
+                    const b = el('button', 'se-chip is-small', { type: 'button', role: 'radio', 'aria-checked': 'false', text: `v${v.version}` });
+                    b.dataset.version = String(v.version);
+                    b.addEventListener('click', () => selectVersion(v.version));
+                    versionsBox.append(b);
+                }
+                await selectVersion(m.version);
+            } catch (e) { err.textContent = e.message; err.hidden = false; }
+        })();
     }
 
     /** A pack (one .zip: pack.json and the files it names): load one here, or download this stage as one. */
@@ -1627,6 +1821,11 @@
         clearTimeout(flashTimer);
         flashTimer = setTimeout(() => t.remove(), 3500);
     }
+
+    const modulesNew = $('[data-se-modules-new]');
+    if (modulesNew && YOU) { modulesNew.hidden = false; modulesNew.addEventListener('click', openPublishModule); }
+    const modulesBrowse = $('[data-se-modules-browse]');
+    if (modulesBrowse) modulesBrowse.addEventListener('click', openModulesSheet);
 
     load();
 })();
