@@ -40,6 +40,7 @@ const GAME = `module.exports = {
         const watch = await open('/watch', { 'X-Forwarded-For': '10.4.0.3' });
         watch.send({ type: 'join', robot_id: robot.id });
         await watch.waitFor((m) => m.type === 'joined');
+        await watch.waitFor((m) => m.type === 'stage');   // watch's own stage attach read is done before the frames
 
         // The joins cached the profile; let that cache age out so the first frame's broadcast reads robot_profiles.
         t.clock.offset += 61_000;
