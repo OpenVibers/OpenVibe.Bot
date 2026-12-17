@@ -265,6 +265,43 @@ module.exports = {
             assert.strictEqual(after.json.modules[0].used_by, 0);
         });
 
+        await check('stage_module_uses index matches the modules lists across saves, changes, copies and deletes', async () => {
+            const owner = t.network.newUser('indexuser');
+            const made = await pub(owner, { name: 'indexed', code: 'module.exports = { n: 1 };' });
+            assert.strictEqual(made.status, 201, made.text);
+            const uses = async (ownerName, name) => Number((await t.db.maybe('SELECT COUNT(*)::int AS n FROM stage_module_uses WHERE owner_username = $1 AND name = $2', [ownerName, name])).n);
+            const listEntry = async () => (await t.call('GET', '/api/v1/stage/modules?q=indexed', { token: null })).json.modules.find((m) => m.owner === 'indexuser' && m.name === 'indexed');
+            const code = (spec) => `const m = require('${spec}'); module.exports = { meta: { name: 'Indexed' }, view() { return { hud: { n: m.n } }; } };`;
+            const r1 = await t.robot(owner, { name: 'Index one', profile_id: 'stream.stage' });
+            const r2 = await t.robot(owner, { name: 'Index two', profile_id: 'stream.stage' });
+            const r3 = await t.robot(owner, { name: 'Index three', profile_id: 'stream.stage' });
+            const g1 = await t.call('POST', `/api/v1/robots/${r1.robot.id}/stage/elements`, { user: owner, body: { kind: 'game', name: 'Indexed', code: code('@indexuser/indexed@1') } });
+            assert.strictEqual(g1.status, 201, g1.text);
+            assert.deepStrictEqual([await uses('indexuser', 'indexed'), (await listEntry()).used_by], [1, 1], 'created game indexed');
+            const g2 = await t.call('POST', `/api/v1/robots/${r2.robot.id}/stage/elements`, { user: owner, body: { kind: 'game', name: 'Indexed two', code: code('@indexuser/indexed') } });
+            assert.strictEqual(g2.status, 201, g2.text);
+            assert.deepStrictEqual([await uses('indexuser', 'indexed'), (await listEntry()).used_by], [2, 2], 'a second game uses it');
+            assert.strictEqual((await pub(owner, { name: 'indexed', code: 'module.exports = { n: 2 };' })).status, 201);
+            const changed = await t.call('PATCH', `/api/v1/robots/${r1.robot.id}/stage/elements/${g1.json.element.id}`, { user: owner, body: { code: code('@indexuser/indexed') } });
+            assert.strictEqual(changed.status, 200, changed.text);
+            assert.deepStrictEqual(changed.json.element.modules, ['@indexuser/indexed@2']);
+            assert.deepStrictEqual([await uses('indexuser', 'indexed'), (await listEntry()).used_by], [2, 2], 'changing version keeps one use for that game');
+            const plain = await t.call('PATCH', `/api/v1/robots/${r2.robot.id}/stage/elements/${g2.json.element.id}`, { user: owner, body: { code: "module.exports = { meta: { name: 'Plain' }, view() { return { hud: { n: 0 } }; } };" } });
+            assert.strictEqual(plain.status, 200, plain.text);
+            assert.deepStrictEqual([await uses('indexuser', 'indexed'), (await listEntry()).used_by], [1, 1], 'a game saved without modules leaves the index');
+            const copied = await t.call('POST', `/api/v1/robots/${r3.robot.id}/stage/copy`, { user: owner, body: { from: r1.robot.id } });
+            assert.strictEqual(copied.status, 200, copied.text);
+            assert.deepStrictEqual([await uses('indexuser', 'indexed'), (await listEntry()).used_by], [2, 2], 'copying a stage copies its module uses');
+            const copiedGame = (await t.call('GET', `/api/v1/robots/${r3.robot.id}/stage`, { user: owner })).json.elements.find((e) => e.kind === 'game');
+            assert.deepStrictEqual(copiedGame.modules, ['@indexuser/indexed@2']);
+            assert.strictEqual((await t.call('DELETE', `/api/v1/robots/${r3.robot.id}/stage/elements/${copiedGame.id}`, { user: owner })).status, 204);
+            assert.deepStrictEqual([await uses('indexuser', 'indexed'), (await listEntry()).used_by], [1, 1], 'deleting the game removes its use');
+            const all = await t.call('GET', '/api/v1/stage/modules?limit=100', { token: null });
+            const rows = await t.db.many('SELECT owner_username, name, COUNT(*)::int AS n FROM stage_module_uses GROUP BY owner_username, name');
+            const counts = new Map(rows.map((r) => [`@${r.owner_username}/${r.name}`.toLowerCase(), Number(r.n)]));
+            for (const m of all.json.modules) assert.strictEqual(m.used_by, counts.get(`@${m.owner}/${m.name}`.toLowerCase()) || 0, `${m.owner}/${m.name} count matches the index`);
+        });
+
         await check('the Stage editor page and panel API expose the Modules browser and publish with the owner\'s session', async () => {
             const { robot: uiRobot } = await t.robot(alex, { name: 'UI', profile_id: 'stream.stage' });
             const cookie = { Cookie: `ov_token=${t.network.signUser(alex)}` };
