@@ -42,8 +42,27 @@ function cleanModules(raw) {
     return out;
 }
 
+function moduleBases(raw) {
+    const out = [];
+    for (const x of Array.isArray(raw) ? raw : []) {
+        const m = /^@([^/]+)\/([^@]+)@[1-9]\d*$/.exec(String(x || ''));
+        if (!m) continue;
+        const key = `${m[1].toLowerCase()}/${m[2].toLowerCase()}`;
+        if (!out.includes(key)) out.push(key);
+    }
+    return out.map((k) => k.split('/'));
+}
+
 function createStageStore({ db, now = () => Date.now() }) {
     const list = (robotId) => db.many('SELECT * FROM stage_elements WHERE robot_id = $1 ORDER BY created_at, id', [robotId]);
+    /** Keep stage_module_uses in step with one game's modules list; `runner` is db or a transaction. */
+    async function replaceModuleUses(runner, elementId, modules) {
+        await runner.query('DELETE FROM stage_module_uses WHERE element_id = $1', [elementId]);
+        for (const [owner, name] of moduleBases(modules)) {
+            await runner.query(`INSERT INTO stage_module_uses (owner_username, name, element_id) VALUES ($1, $2, $3)
+                ON CONFLICT (owner_username, name, element_id) DO NOTHING`, [owner, name, elementId]);
+        }
+    }
     const get = (robotId, id) => (ELEMENT_ID.test(String(id || '')) ? db.maybe('SELECT * FROM stage_elements WHERE id = $1 AND robot_id = $2', [id, robotId]) : Promise.resolve(null));
 
     // A game's code (run by Bot) or a custom element's (HTML drawn in a sealed frame, server/stage/mod.js).
@@ -71,6 +90,7 @@ function createStageStore({ db, now = () => Date.now() }) {
         await db.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, modules, created_by, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
         [id, robotId, c.kind, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, code === undefined ? null : code, JSON.stringify(modules), subject || null, at]);
+        if (c.kind === 'game' && modules.length) await replaceModuleUses(db, id, modules);
         return get(robotId, id);
     }
 
@@ -97,6 +117,7 @@ function createStageStore({ db, now = () => Date.now() }) {
             gallery_listing_id = CASE WHEN $8 THEN NULL ELSE gallery_listing_id END
             WHERE id = $1 AND robot_id = $2`,
         [id, robotId, c.name, JSON.stringify(c.props), JSON.stringify(c.place), c.visible, c.enabled, codeChanged, code === undefined ? null : code, JSON.stringify(modules), iso(now())]);
+        if (had.kind === 'game' && codeChanged) await replaceModuleUses(db, id, modules);
         return get(robotId, id);
     }
 
@@ -132,6 +153,7 @@ function createStageStore({ db, now = () => Date.now() }) {
                 await q.query(`INSERT INTO stage_elements (id, robot_id, kind, name, props, place, visible, enabled, code, modules, created_by, created_at, updated_at)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)`,
                 [ids.get(e.id), toRobot, e.kind, e.name, JSON.stringify(move(e.props || {})), JSON.stringify(move(e.place || {})), e.visible, e.enabled, e.code || null, JSON.stringify(Array.isArray(e.modules) ? e.modules : []), subject || null, at]);
+                if (e.kind === 'game' && Array.isArray(e.modules) && e.modules.length) await replaceModuleUses(q, ids.get(e.id), e.modules);
             }
             const before = await q.maybe('SELECT count(*)::int AS n FROM stage_assets WHERE robot_id = $1', [toRobot]);
             const room = Math.max(0, MAX_ASSETS - (before ? before.n : 0));
@@ -335,16 +357,9 @@ function createStageStore({ db, now = () => Date.now() }) {
                OR POSITION(LOWER($1) IN LOWER('@' || m.owner_username || '/' || m.name)) > 0
             ORDER BY m.created_at DESC, m.owner_username ASC, m.name ASC
             LIMIT $2`, [query, lim]);
-        const games = await db.many("SELECT modules FROM stage_elements WHERE kind = 'game' AND jsonb_array_length(modules) > 0");
+        const usedRows = await db.many('SELECT owner_username, name, COUNT(*)::int AS n FROM stage_module_uses GROUP BY owner_username, name');
         const used = new Map();
-        for (const g of games) {
-            const seen = new Set();
-            for (const ref of (Array.isArray(g.modules) ? g.modules : [])) {
-                const m = /^(@[^@]+)@[1-9]\d*$/.exec(String(ref || ''));
-                if (m) seen.add(m[1].toLowerCase());
-            }
-            for (const base of seen) used.set(base, (used.get(base) || 0) + 1);
-        }
+        for (const row of usedRows) used.set(`@${row.owner_username}/${row.name}`.toLowerCase(), Number(row.n) || 0);
         return rows.map((r) => {
             const base = `@${r.owner_username}/${r.name}`.toLowerCase();
             return { ...moduleWire(r), author: r.owner_username, used_by: used.get(base) || 0 };
