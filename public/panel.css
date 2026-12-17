@@ -1631,6 +1631,40 @@ html[data-ov-motion="off"] .stage-ticker-text { overflow: hidden; text-overflow:
 @media (prefers-reduced-motion: reduce) { .stage-anim-pulse, .stage-anim-float, .stage-anim-glow::after { animation-duration: 6s; } .stage-ticker-run { animation-duration: calc(var(--stage-ticker-s, 12s) * 1.6); } }
 
 /* The Stage page, stage 5: Style folded away, the phone's own box, show-when, poll answers. */
+/* Robot data in the Stage editor (12-16): a bottom sheet on a phone, a popover by its button on a computer. */
+.se-robot-pick { align-self: flex-start; }
+.se-chips .se-robot-pick { min-height: 34px; padding: 0 12px; font-size: 13px; }
+@media (pointer: coarse) { .se-chips .se-robot-pick { min-height: 44px; } }
+.se-robot-layer { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.se-robot-veil { display: none; }
+.se-robot-picker { box-sizing: border-box; pointer-events: auto; position: fixed; z-index: 61; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 24px)); max-height: min(480px, calc(100vh - 24px)); padding: 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.6); outline: none; }
+.se-robot-picker-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.se-robot-picker-head h2 { margin: 0; font-size: 17px; }
+.se-robot-picker-head .se-x { flex: none; }
+.se-robot-picker > .se-hint { flex: none; }
+.se-robot-picker-list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.se-robot-picker-sec { margin: 8px 8px 2px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.se-robot-picker-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.se-robot-picker-row:hover { border-color: transparent; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.se-robot-picker-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.se-robot-picker-words { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.se-robot-picker-path { font: 600 13px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.se-robot-picker-words small { color: var(--muted); font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
+.se-robot-picker-value { justify-self: end; max-width: 20ch; padding: 2px 8px; border-radius: 999px; background: var(--raised, var(--surface)); color: var(--text); font: 600 12px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 640px), (pointer: coarse) and (max-width: 900px) {
+  .se-robot-veil { display: block; pointer-events: auto; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); }
+  .se-robot-picker { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: min(78vh, 640px); border-radius: 20px 20px 0 0; border-left: 0; border-right: 0; border-bottom: 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .se-robot-picker-row { min-height: 48px; }
+}
+
+.se-robot-help { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--raised, var(--surface)); }
+.se-robot-help-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.se-robot-help-head h3 { margin: 0; font-size: 15px; }
+.se-robot-code { display: flex; flex-direction: column; gap: 4px; max-height: 210px; overflow: auto; }
+.se-robot-code-row { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 12.5px; }
+.se-robot-code-row code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.se-robot-code-row small { color: var(--muted); }
+@media (max-width: 560px) { .se-robot-code-row { grid-template-columns: minmax(0, 1fr); gap: 1px; } }
 .se-more { border: 1px solid var(--line); border-radius: 12px; }
 .se-more > summary { min-height: 44px; display: flex; align-items: center; padding: 0 14px; font-weight: 700; cursor: pointer; list-style: none; }
 .se-more > summary::-webkit-details-marker { display: none; }

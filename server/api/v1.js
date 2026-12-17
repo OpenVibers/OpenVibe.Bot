@@ -426,7 +426,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         res.json({ replay, mixer: presentMixer(mixer) });
     }));
     // ── The stage (server/stage/api.js): elements, a game, pictures; the owner, their service or their agent ─────────
-    require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery });
+    require('../stage/api').stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery, robotSnapshot: hub && typeof hub.stageRobot === 'function' ? (id) => hub.stageRobot(id) : null });
     require('../stage/api').stageModuleRoutes(r, { domain, wrap, limit: modulePublish, requireManage: (req, extra) => requireManage(req, extra), identity });
     r.post('/robots/:id/crowd-mixers/:mid/use', manage, wrap(async (req, res) => {
         const robot = await owner(req, req.params.id);

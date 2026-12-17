@@ -4,7 +4,9 @@
  * for them, or their agent (the same calls Bot's MCP stage tools make):
  *
  *   GET    /robots/:id/stage                    the elements (a game with its code), pictures, the catalog, templates,
- *                                               and how the game is running
+ *                                               how the game is running, and the robot data picker's paths + public state
+ *   GET    /robots/:id/stage/robot              the robot data picker's paths (catalog ROBOT_PATHS + declared sensors)
+ *                                               and the same public state a stage view gets, live for the picker
  *   POST   /robots/:id/stage/elements           add one { kind, name, props, place, visible, enabled, code? }
  *   PATCH  /robots/:id/stage/elements/:eid      change one (a game's new code is checked first, and starts a new world)
  *   DELETE /robots/:id/stage/elements/:eid
@@ -24,7 +26,7 @@
  */
 const express = require('express');
 const { fail } = require('../util');
-const { KINDS } = require('./catalog');
+const { KINDS, robotPaths } = require('./catalog');
 const { present, sniffImage, sniffAudio } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
 const packs = require('./pack');
@@ -44,7 +46,7 @@ const PACK_TYPES = ['application/zip', 'application/x-zip-compressed', 'applicat
  * Mounted twice: on /api/v1 (prefix /robots/:id/stage; a token, a service, an agent) and on Bot's own pages (prefix
  * /panel/:id/stage/api; the owner's session cookie, every change from this site only: guard). Same calls, same checks.
  */
-function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery = null, prefix = '/robots/:id/stage', guard = [], fetchUrl = fetchPublic }) {
+function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGallery = null, robotSnapshot = null, prefix = '/robots/:id/stage', guard = [], fetchUrl = fetchPublic }) {
     const P = prefix;
     const m = [...(Array.isArray(manage) ? manage : [manage]), ...guard];
     const store = domain.stage;
@@ -72,6 +74,18 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
         const el = list.find((e) => e.kind === 'game');
         return el ? stageGames.metaFor(el).catch(() => null) : null;
     }
+    /** The Stage editor's Robot data picker: catalog paths + this robot's declared sensors and its public state. */
+    async function robotData(robotId) {
+        let snap = null;
+        if (robotSnapshot) { try { snap = await robotSnapshot(robotId); } catch { snap = null; } }
+        const sensors = [...new Set((Array.isArray(snap && snap.sensors) ? snap.sensors : []).filter((k) => typeof k === 'string'))];
+        return {
+            // The same public state a watcher's robot_state frame carries (server/realtime.js publicState).
+            state: snap && snap.state && typeof snap.state === 'object' ? snap.state : null,
+            sensors,
+            paths: robotPaths(sensors),
+        };
+    }
     r.get(P, wrap(async (req, res) => {
         ready();
         const robot = await owner(req, req.params.id);
@@ -85,9 +99,15 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
             templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, name: t.name, words: t.words })),
             game: stageGames.running(robot.id),
             game_meta: await gameMeta(list),
+            robot: await robotData(robot.id),
             // Each rule's last runs (when, why, what each action answered), for the Stage page and agents.
             rules: Object.fromEntries(await Promise.all(list.filter((e) => e.kind === 'rule').map(async (e) => [e.id, await stageGames.ruleHistory(e.id)]))),
         });
+    }));
+    r.get(`${P}/robot`, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        res.json(await robotData(robot.id));
     }));
     r.get(`${P}/templates/:tid`, wrap(async (req, res) => {
         ready();

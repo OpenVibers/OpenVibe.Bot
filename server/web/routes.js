@@ -1624,6 +1624,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             return next();
         };
         require('../stage/api').stageRoutes(r, { domain, owner: stageOwner, manage, wrap: stageJson, me: (req) => requireUser(req).subject, stageGames, stageGallery,
+            robotSnapshot: hub && typeof hub.stageRobot === 'function' ? (id) => hub.stageRobot(id) : null,
             prefix: '/panel/:id/stage/api', guard: [fromHere, express.json({ limit: '512kb' })] });   // a game's code, up to 120,000 characters
         // The Modules browser in the Stage editor: public list/versions/code, and publishing as the owner's session.
         require('../stage/api').stageModuleRoutes(r, {

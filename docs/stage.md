@@ -256,6 +256,11 @@ the stage at most 20 times a second.
 
 Cockpit is a complete display-only example of drawing all of these with the view's shapes: https://openvibe.bot/docs/stage/templates/cockpit.js (or `stage_template cockpit`).
 
+On the Stage page, a text element's Words and every value binding have a **Robot data** picker: it lists these paths
+and the robot's declared sensor readouts with each one's current public value beside it (`—` when empty), and inserts
+`{robot.<path>}` at the caret (or the path itself in a binding). A game's Code tab lists the same paths as
+`ctx.robot.*` with a copy button.
+
 **Never on a stage:**
 - the robot's queue;
 - who is driving (no person's name, id or subject);
