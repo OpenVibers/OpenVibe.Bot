@@ -7,9 +7,9 @@
  */
 const { page, esc } = require('../web/render');
 
-function renderStageEditor({ robot, liveUrl = null, isPublic = false, baseUrl = '' }) {
+function renderStageEditor({ robot, liveUrl = null, isPublic = false, baseUrl = '', username = '' }) {
     const id = esc(robot.id);
-    const body = `<main id="main" class="stage-editor" data-stage-editor data-robot="${id}"${liveUrl ? ` data-live="${esc(liveUrl)}"` : ''}>
+    const body = `<main id="main" class="stage-editor" data-stage-editor data-robot="${id}" data-user="${esc(username)}"${liveUrl ? ` data-live="${esc(liveUrl)}"` : ''}>
 <header class="se-head">
 <a class="se-back" href="/panel/${id}">${esc(robot.name)}</a>
 <h1>Stage</h1>
@@ -27,6 +27,11 @@ ${isPublic ? `<div class="se-obs"><label for="se-obs-url">In OBS or any restream
 </section>
 <section class="se-block" aria-labelledby="se-on"><h2 id="se-on">On your stage</h2><div class="se-list" data-se-list><p class="se-empty">Loading…</p></div></section>
 <section class="se-block" aria-labelledby="se-add"><h2 id="se-add">Add</h2><div class="se-add" data-se-add></div></section>
+<section class="se-block se-modules-sec" aria-labelledby="se-modules-h">
+<div class="se-modules-head"><div><h2 id="se-modules-h">Modules</h2><p class="se-sub">Versioned pieces of game code people published. Copy <code>require('@owner/name@N')</code> into a game, or publish your own.</p></div>
+<div class="se-modules-actions"><button class="se-btn se-modules-browse" type="button" data-se-modules-browse>Browse modules</button><button class="se-btn is-primary se-modules-new" type="button" data-se-modules-new hidden>Publish a module</button></div></div>
+<div class="se-modules-inline" data-se-modules><p class="se-empty">Loading modules…</p></div>
+</section>
 <section class="se-block" aria-labelledby="se-pics"><h2 id="se-pics">Pictures and sounds</h2><p class="se-sub">Sprite sheets and images (PNG, WebP or GIF, up to 1 MB) and short sounds for the game's moments (MP3, OGG or WAV, up to 512 KB).</p><div class="se-pictures" data-se-pictures></div></section>
 <section class="se-block se-ai" aria-labelledby="se-ai"><h2 id="se-ai">Make it with AI</h2>
 <p>Your agent has the stage as tools: ask it "put a high-score board top right" or "make a game where viewers race crabs". <a href="/docs/stage">How games work</a></p>

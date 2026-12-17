@@ -306,10 +306,10 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
  * bot.robot.manage acting for them); nobody can publish under someone else's name. Reads are public: a game on any
  * stage may require them.
  */
-function stageModuleRoutes(r, { domain, wrap, limit = null, requireManage = null, identity = null }) {
+function stageModuleRoutes(r, { domain, wrap, limit = null, guard = [], requireManage = null, identity = null, base = '/stage/modules', author = null }) {
     const store = domain && domain.stage;
     const ready = () => { if (!store || typeof store.publishModule !== 'function') fail(503, 'bot.stage_unavailable', 'the stage is not available here'); };
-    const mods = limit ? [limit] : [];
+    const mods = [...(Array.isArray(limit) ? limit : limit ? [limit] : []), ...guard];
     const badName = (name) => !/^[a-z0-9-]{2,40}$/.test(String(name || ''));
     const badOwner = (owner) => !/^[a-z0-9_.-]{1,40}$/.test(String(owner || ''));
 
@@ -338,12 +338,19 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, requireManage = null
         return null;
     }
 
-    r.post('/stage/modules', ...mods, wrap(async (req, res) => {
+    // The public Modules browser: one entry per @owner/name at its newest version, newest first, searchable.
+    r.get(base, wrap(async (req, res) => {
         ready();
-        const author = await authorOf(req);
+        const q = String(req.query.q == null ? '' : req.query.q).trim().slice(0, 80);
+        const limit = req.query.limit == null || req.query.limit === '' ? 50 : (parseInt(String(req.query.limit), 10) || 50);
+        res.json({ modules: await store.listModules({ q, limit }) });
+    }));
+    r.post(base, ...mods, wrap(async (req, res) => {
+        ready();
+        const who = author ? await author(req) : await authorOf(req);
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         for (const k of ['owner', 'owner_username', 'username', 'author']) {
-            if (body[k] != null && body[k] !== '' && String(body[k]).toLowerCase().replace(/^@/, '') !== author.username) {
+            if (body[k] != null && body[k] !== '' && String(body[k]).toLowerCase().replace(/^@/, '') !== who.username) {
                 fail(403, 'bot.forbidden', 'you may only publish under your own name');
             }
         }
@@ -360,13 +367,13 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, requireManage = null
             askedOwner = m[1].toLowerCase();
             if (!name) name = m[2];
         }
-        if (askedOwner && askedOwner !== author.username) fail(403, 'bot.forbidden', 'you may only publish under your own name');
+        if (askedOwner && askedOwner !== who.username) fail(403, 'bot.forbidden', 'you may only publish under your own name');
         if (badName(name)) fail(422, 'bot.invalid_module', 'a module name is lowercase letters, digits and dashes, 2 to 40 characters');
         if (typeof body.code !== 'string' || !body.code.trim()) fail(422, 'bot.invalid_module', 'a module needs code');
-        const made = await store.publishModule(author.username, { name, code: body.code, about: body.about, subject: author.subject });
+        const made = await store.publishModule(who.username, { name, code: body.code, about: body.about, subject: who.subject });
         res.status(201).json({ module: made, owner: made.owner, name: made.name, version: made.version, ref: made.ref, about: made.about, created_at: made.created_at });
     }));
-    r.get('/stage/modules/@:owner/:name', wrap(async (req, res) => {
+    r.get(`${base}/@:owner/:name`, wrap(async (req, res) => {
         ready();
         const owner = String(req.params.owner || '').toLowerCase();
         const name = String(req.params.name || '');
@@ -375,7 +382,7 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, requireManage = null
         if (!versions.length) fail(404, 'bot.module_not_found', `module @${owner}/${name} not found`);
         res.json({ owner, name, versions });
     }));
-    r.get('/stage/modules/@:owner/:name/:version', wrap(async (req, res) => {
+    r.get(`${base}/@:owner/:name/:version`, wrap(async (req, res) => {
         ready();
         const owner = String(req.params.owner || '').toLowerCase();
         const name = String(req.params.name || '');

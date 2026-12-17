@@ -251,7 +251,7 @@ function createApp(opts = {}) {
     require('./stage/api').stageModuleRoutes(stageModAlias, {
         domain,
         wrap: (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next),
-        limit: limits('bot.robot.manage', { minute: 30, hour: 300 }),
+        limit: limits('bot.stage.module', { minute: 120, hour: 1200 }),
         requireManage: (req, extra) => {
             const p = req.principal || {};
             if (p.kind !== 'service') fail(403, 'bot.forbidden', 'this token may not act for an owner');

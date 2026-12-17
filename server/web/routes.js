@@ -1606,7 +1606,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         res.setHeader('Content-Security-Policy', ["default-src 'self'", "script-src 'self' https://static.cloudflareinsights.com", "connect-src 'self' https://openvibe.chat https://cloudflareinsights.com",
             "media-src 'self' blob:", "frame-ancestors 'self'", "object-src 'none'", "base-uri 'self'"].join('; '));
         const liveOrigin = (config.embed && config.embed.origins && config.embed.origins[0]) || null;
-        res.type('html').send(require('../stage/page').renderStageEditor({ robot, liveUrl: liveOrigin, isPublic: !!robot.embed_public, baseUrl: config.baseUrl || '' }));
+        res.type('html').send(require('../stage/page').renderStageEditor({ robot, liveUrl: liveOrigin, isPublic: !!robot.embed_public, baseUrl: config.baseUrl || '', username: req.viewer && req.viewer.username ? req.viewer.username : '' }));
     }));
     if (stageGames) {
         const stageJson = (fn) => async (req, res, next) => {
@@ -1625,6 +1625,12 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         };
         require('../stage/api').stageRoutes(r, { domain, owner: stageOwner, manage, wrap: stageJson, me: (req) => requireUser(req).subject, stageGames, stageGallery,
             prefix: '/panel/:id/stage/api', guard: [fromHere, express.json({ limit: '512kb' })] });   // a game's code, up to 120,000 characters
+        // The Modules browser in the Stage editor: public list/versions/code, and publishing as the owner's session.
+        require('../stage/api').stageModuleRoutes(r, {
+            domain, wrap: stageJson, manage, guard: [fromHere, express.json({ limit: '512kb' })],
+            base: '/panel/:id/stage/api/modules',
+            author: async (req) => { await stageOwner(req, req.params.id); const u = requireUser(req); return { subject: u.subject, username: u.username }; },
+        });
     }
 
     // The embed's Drive (server/control-tickets.js): the popup page, first-party, signs in if it must and then mints a

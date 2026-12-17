@@ -229,6 +229,64 @@ module.exports = {
             assert.deepStrictEqual(played.json.frames.find(Boolean).hud, { version: 2, n: 5 });
         });
 
+        await check('GET modules: public list newest first with version, author, about and used-by counts; search and limit', async () => {
+            const { robot: r2 } = await t.robot(alex, { name: 'Second', profile_id: 'stream.stage' });
+            const saved = await t.call('POST', `/api/v1/robots/${r2.id}/stage/elements`, { user: alex, body: { kind: 'game', name: 'Exact uses', code: GAME_EXACT } });
+            assert.strictEqual(saved.status, 201, saved.text);
+            assert.deepStrictEqual(saved.json.element.modules, ['@alex/schools@1']);
+            const { robot: r3 } = await t.robot(alex, { name: 'Plain', profile_id: 'stream.stage' });
+            const plain = await t.call('POST', `/api/v1/robots/${r3.id}/stage/elements`, { user: alex, body: { kind: 'game', name: 'Plain', code: "module.exports = { meta: { name: 'Plain' }, view() { return { hud: { n: 1 } }; } };" } });
+            assert.strictEqual(plain.status, 201, plain.text);
+            const list = await t.call('GET', '/api/stage/modules', { token: null });
+            assert.strictEqual(list.status, 200, list.text);
+            const mods = list.json.modules;
+            assert.ok(Array.isArray(mods) && mods.length >= 4);
+            const schools = mods.find((m) => m.owner === 'alex' && m.name === 'schools');
+            assert.deepStrictEqual([schools.version, schools.author, schools.about, schools.used_by, schools.ref], [2, 'alex', 'Second version', 2, '@alex/schools@2']);
+            assert.strictEqual(mods.filter((m) => m.owner === 'alex' && m.name === 'schools').length, 1, 'one entry per module at its newest version');
+            assert.ok(!JSON.stringify(mods).includes('module.exports'), 'the list carries no code');
+            assert.ok(mods.every((m) => typeof m.used_by === 'number' && m.owner && m.name && m.version >= 1));
+            const byName = await t.call('GET', '/api/v1/stage/modules?q=school', { token: null });
+            assert.deepStrictEqual(byName.json.modules.map((m) => `${m.owner}/${m.name}`).sort(), ['alex/schools', 'bob/schools']);
+            const byAuthor = await t.call('GET', '/api/stage/modules?q=BOB', { token: null });
+            assert.ok(byAuthor.json.modules.length >= 2 && byAuthor.json.modules.every((m) => m.owner === 'bob'));
+            assert.ok(byAuthor.json.modules.some((m) => m.name === 'schools') && byAuthor.json.modules.some((m) => m.name === 'alias'));
+            const none = await t.call('GET', '/api/v1/stage/modules?q=nomatchhere', { token: null });
+            assert.deepStrictEqual(none.json.modules, []);
+            const one = await t.call('GET', '/api/v1/stage/modules?limit=1', { token: null });
+            assert.strictEqual(one.json.modules.length, 1);
+            // Newest first: publishing the newest module makes it first.
+            t.clock.offset += 5000;
+            const newer = await pub(alex, { name: 'newest', code: 'module.exports = { newest: true };' });
+            t.clock.offset -= 5000;
+            assert.strictEqual(newer.status, 201, newer.text);
+            const after = await t.call('GET', '/api/v1/stage/modules?limit=5', { token: null });
+            assert.deepStrictEqual([after.json.modules[0].owner, after.json.modules[0].name], ['alex', 'newest']);
+            assert.strictEqual(after.json.modules[0].used_by, 0);
+        });
+
+        await check('the Stage editor page and panel API expose the Modules browser and publish with the owner\'s session', async () => {
+            const { robot: uiRobot } = await t.robot(alex, { name: 'UI', profile_id: 'stream.stage' });
+            const cookie = { Cookie: `ov_token=${t.network.signUser(alex)}` };
+            const page = await fetch(`${t.base}/panel/${uiRobot.id}/stage`, { headers: cookie });
+            assert.strictEqual(page.status, 200);
+            const html = await page.text();
+            assert.ok(html.includes('data-se-modules') && html.includes('data-se-modules-new') && html.includes('data-user="alex"'));
+            assert.ok(html.includes('id="se-modules-h"') && html.includes('Browse modules'));
+            const js = await (await fetch(`${t.base}/panel/stage-editor.js`)).text();
+            for (const word of ['Search modules by name or author', "Publish a new version", 'se-module-row', "require('@${owner}/${name}@${version}')"]) assert.ok(js.includes(word), word);
+            const panelBase = `/panel/${uiRobot.id}/stage/api/modules`;
+            const list = await fetch(`${t.base}${panelBase}?q=school`, { headers: cookie });
+            assert.strictEqual(list.status, 200);
+            assert.ok((await list.json()).modules.some((m) => m.owner === 'alex' && m.name === 'schools'));
+            const pub = await fetch(`${t.base}${panelBase}`, { method: 'POST', headers: { ...cookie, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ name: 'panelmod', code: 'module.exports = { panel: true };', about: 'From the editor' }) });
+            const text = await pub.text();
+            assert.strictEqual(pub.status, 201, text);
+            assert.strictEqual(JSON.parse(text).module.ref, '@alex/panelmod@1');
+            const cross = await fetch(`${t.base}${panelBase}`, { method: 'POST', headers: { ...cookie, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'cross-site' }, body: JSON.stringify({ name: 'panelno', code: 'module.exports = {};' }) });
+            assert.strictEqual(cross.status, 403, 'another site cannot publish with the cookie');
+        });
+
         await check('a missing module and a cycle are refused with clear words', async () => {
             const { robot: errRobot } = await t.robot(alex, { name: 'Errors', profile_id: 'stream.stage' });
             const sbase = `/api/v1/robots/${errRobot.id}/stage`;
