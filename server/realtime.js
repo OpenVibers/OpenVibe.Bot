@@ -157,6 +157,21 @@ function deviceCredentialFromProtocols(header) {
 const SENSOR_KEYS = { ultrasonic: ['distance_cm'], line: ['line'], cliff: ['cliff', 'picked_up'], pickup: ['picked_up', 'pickup'], signal: ['rssi'] };
 
 /**
+ * The telemetry keys a profile's readout widgets show (`telemetry` widgets, `sensor.<key>` capabilities): the
+ * capability's name, and the keys the Link's drivers report it under (public/panel.js SENSOR_KEYS). Shared by
+ * publicState's filter, stage games' ctx.robot and the Stage editor's Robot data picker (catalog robotPaths).
+ */
+function readoutKeys(profile) {
+    const keys = new Set();
+    for (const w of (profile && profile.widgets) || []) {
+        if (!w || w.type !== 'telemetry' || typeof w.capability !== 'string' || !w.capability) continue;
+        const name = w.capability.replace(/^sensor\./, '');
+        for (const k of [name, ...(SENSOR_KEYS[name] || [])]) keys.add(k);
+    }
+    return [...keys];
+}
+
+/**
  * The owner's caps as the robot holds them (Maticus, LOOI app 0.2.20, 11-23: its status says role_caps_applied, outside
  * manifest 1.1.0): what Bot last sent in config.role_caps, and whether the robot says it holds them. The robot may say
  * `true` / `false`, or the caps it applied in config.role_caps's shape; then each capped setting Bot sent must match.
@@ -2282,19 +2297,6 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return (await robotStateContext(robotId, subjectForQueue)).state;
     }
     /**
-     * The telemetry keys a profile's readout widgets show (`telemetry` widgets, `sensor.<key>` capabilities): the
-     * capability's name, and the keys the Link's drivers report it under (public/panel.js SENSOR_KEYS).
-     */
-    function readoutKeys(profile) {
-        const keys = new Set();
-        for (const w of (profile && profile.widgets) || []) {
-            if (!w || w.type !== 'telemetry' || typeof w.capability !== 'string' || !w.capability) continue;
-            const name = w.capability.replace(/^sensor\./, '');
-            for (const k of [name, ...(SENSOR_KEYS[name] || [])]) keys.add(k);
-        }
-        return [...keys];
-    }
-    /**
      * What a watcher may see: online, latency, battery, readiness, the readouts' sensor values and the display-only
      * drive/head input. Never the queue, a subject, the device's ids, its status or the rest of its telemetry.
      */
@@ -2391,6 +2393,12 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             };
         },
         async stageOpen(robotId) { return !!(stage && await stage.open(robotId)); },
+        /** The Stage editor's Robot data picker: the same public state a stage view gets and the profile's readout keys. */
+        async stageRobot(robotId) {
+            const { state, profile } = await robotStateContext(robotId);
+            const sensors = readoutKeys(profile);
+            return { state: publicState(state, sensors), sensors };
+        },
         handleUpgrade, attachSim, detachSim,
         /**
          * Who has a screen right now (Desks plan D4): whether a person is using it (their input holds agents off it for
@@ -2485,4 +2493,4 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     };
 }
 
-module.exports = { createRealtime, ACCESS_COOKIE, describeAction };
+module.exports = { createRealtime, ACCESS_COOKIE, describeAction, readoutKeys, SENSOR_KEYS };

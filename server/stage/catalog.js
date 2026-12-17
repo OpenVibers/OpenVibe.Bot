@@ -24,6 +24,46 @@ const bad = (msg) => new BotError(422, 'bot.invalid_element', msg);
 // A value an element can show: the game's own numbers, the stage's counts, the robot's telemetry.
 // game.you.* is the viewer's own (each viewer reads their own line of the game's view.players).
 const BINDING = /^(game\.(hud\.[A-Za-z0-9_]{1,32}|you\.[A-Za-z0-9_]{1,32}|board\.[A-Za-z0-9_]{1,32}|players)|stage\.(viewers|players)|poll\.[A-Za-z0-9_]{1,40}\.(total|leader|leader_votes)|robot\.[A-Za-z0-9_.]{1,64})$/;
+// The robot's public-state paths the Stage editor's Robot data picker lists (and its game-code help as ctx.robot.*):
+// core state, readiness, latest drive/head input. Declared sensor readouts (robot.sensors.<key>, from the profile's
+// telemetry widgets through server/realtime.js readoutKeys/SENSOR_KEYS) are added per robot by robotPaths(). ready.why
+// is null when the robot is ready to move; there is no separate ready.ok in the public state.
+const ROBOT_PATHS = Object.freeze([
+    Object.freeze({ path: 'robot.online', group: 'Robot', label: 'Online', words: 'the device is connected (true or false)' }),
+    Object.freeze({ path: 'robot.latency_ms', group: 'Robot', label: 'Link latency', words: 'the round trip to the device, in ms' }),
+    Object.freeze({ path: 'robot.battery', group: 'Robot', label: 'Battery', words: 'the reading, 0 to 1' }),
+    Object.freeze({ path: 'robot.battery_percent', group: 'Robot', label: 'Battery %', words: 'the reading, 0 to 100' }),
+    Object.freeze({ path: 'robot.ready.why', group: 'Robot', label: 'Ready: why', words: 'null when ready, else offline, stop, link_down, not_armed or remote_off' }),
+    Object.freeze({ path: 'robot.ready.armed', group: 'Robot', label: 'Armed', words: 'the robot reports its driver is armed' }),
+    Object.freeze({ path: 'robot.ready.stop', group: 'Robot', label: 'Stop latched', words: 'the robot reports its Stop' }),
+    Object.freeze({ path: 'robot.ready.remote', group: 'Robot', label: 'Remote driving', words: 'the robot reports remote drivers may move it' }),
+    Object.freeze({ path: 'robot.ready.link', group: 'Robot', label: 'Device link', words: 'up, connecting or down' }),
+    Object.freeze({ path: 'robot.ready.reported', group: 'Robot', label: 'Reported', words: 'the robot sent its own report' }),
+    Object.freeze({ path: 'robot.ready.yaw_from_center', group: 'Robot', label: 'Head yaw', words: 'degrees from centre (LOOI)' }),
+    Object.freeze({ path: 'robot.ready.yaw_center_set', group: 'Robot', label: 'Centre set', words: 'whether the head centre is set (LOOI)' }),
+    Object.freeze({ path: 'robot.ready.orientation', group: 'Robot', label: 'Orientation', words: 'portrait or landscape (LOOI)' }),
+    Object.freeze({ path: 'robot.drive.x', group: 'Drive', label: 'Stick sideways', words: 'latest accepted drive, -1 to 1 (right is +)' }),
+    Object.freeze({ path: 'robot.drive.y', group: 'Drive', label: 'Stick forward', words: 'latest accepted drive, -1 to 1 (forward is +)' }),
+    Object.freeze({ path: 'robot.drive.left', group: 'Drive', label: 'Left throttle', words: 'latest accepted drive, -1 to 1' }),
+    Object.freeze({ path: 'robot.drive.right', group: 'Drive', label: 'Right throttle', words: 'latest accepted drive, -1 to 1' }),
+    Object.freeze({ path: 'robot.drive.at', group: 'Drive', label: 'Drive at', words: 'when the latest drive was accepted, or null while zeroed' }),
+    Object.freeze({ path: 'robot.head.value', group: 'Head', label: 'Head tilt', words: 'latest accepted head tilt, -1 down to 1 up' }),
+    Object.freeze({ path: 'robot.head.at', group: 'Head', label: 'Head at', words: 'when that head command was accepted, or null' }),
+]);
+/** Every robot.<path> the Robot data picker lists: ROBOT_PATHS plus one robot.sensors.<key> per declared sensor key. */
+function robotPaths(sensorKeys = []) {
+    const out = [...ROBOT_PATHS];
+    const seen = new Set(out.map((p) => p.path));
+    for (const raw of Array.isArray(sensorKeys) ? sensorKeys : []) {
+        const key = String(raw || '');
+        if (!/^[A-Za-z0-9_]{1,32}$/.test(key)) continue;
+        const path = `robot.sensors.${key}`;
+        if (seen.has(path)) continue;
+        seen.add(path);
+        out.push(Object.freeze({ path, group: 'Sensors', label: key.replace(/_/g, ' '), words: 'readout this robot\'s profile declares' }));
+    }
+    return out;
+}
 // What a button does: a game's own action (owner tools are the owner's and Mods'), or a viewer input to the game.
 const ACTION = /^(game\.owner|game\.input)$/;
 const COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -740,4 +780,4 @@ function stylesFromOptions(schema, options) {
     return (options[f.key] || []).map((r) => ({ key: r.key, label: String(r.label || r.key), ...(typeof r.color === 'string' && COLOR.test(r.color) ? { color: r.color } : {}) }));
 }
 
-module.exports = { MAX_LOOKS, MAX_ANIMS, BACKDROPS, LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };
+module.exports = { MAX_LOOKS, MAX_ANIMS, BACKDROPS, LOOKS, PATTERNS, BODIES, SHAPES, PART_KINDS, PART_COLORS, FX, KEYS, SHAPE_KINDS, MAX_BUTTONS, cleanButtons, cleanCharacter, cleanParts, cleanArt, cleanEffects, cleanTools, cleanInput, cleanShape, cleanControls, CHAT_WORD, chatSlug, KINDS, cleanElement, cleanSettings, cleanView, bindingsOf, BINDING, ROBOT_PATHS, robotPaths, LIMITS, cleanOptionSchema, resolveOptions, stylesFromOptions, cleanStyle, FONTS, ANIMATIONS, OPS };

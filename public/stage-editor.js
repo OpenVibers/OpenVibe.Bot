@@ -300,6 +300,184 @@
         }
         return row;
     }
+    // ── Robot data (12-16): the Robot data picker and the game-code help read the same catalog paths ──────────────
+    const ROBOT_DASH = '—';
+    /** The robot's public value at robot.<path>, resolved as public/stage-view.js valueOf does (top-level, sensors, telemetry). */
+    function robotValue(robotState, path) {
+        if (!robotState || typeof robotState !== 'object') return undefined;
+        const parts = String(path || '').replace(/^robot\./, '').split('.');
+        const t = robotState.telemetry && typeof robotState.telemetry === 'object' ? robotState.telemetry : null;
+        const sensors = t && t.sensors && typeof t.sensors === 'object' ? t.sensors : null;
+        for (const root of [robotState, sensors, t]) {
+            if (!root) continue;
+            let v = root;
+            for (const k of parts) v = v && typeof v === 'object' ? v[k] : undefined;
+            if (v !== undefined) return v;
+        }
+        return undefined;
+    }
+    const robotScalar = (v) => (v == null || v === '' ? ROBOT_DASH : typeof v === 'number' ? (Number.isFinite(v) ? String(Math.round(v * 100) / 100) : ROBOT_DASH) : typeof v === 'boolean' ? String(v) : String(v));
+    /** A robot value as one short line beside its path; empty readings are "—", never a made-up number. */
+    function robotValueText(robotState, path) {
+        const v = robotValue(robotState, path);
+        if (v == null || v === '') return ROBOT_DASH;
+        if (typeof v !== 'object') { const s = robotScalar(v); return s.length > 28 ? `${s.slice(0, 27)}…` : s; }
+        const parts = Object.entries(v).filter(([, x]) => x == null || typeof x !== 'object').slice(0, 4).map(([k, x]) => `${k}: ${robotScalar(x)}`);
+        if (!parts.length) return ROBOT_DASH;
+        const s = parts.join(' · ');
+        return s.length > 32 ? `${s.slice(0, 31)}…` : s;
+    }
+    const robotPathList = () => (state && state.robot && Array.isArray(state.robot.paths) ? state.robot.paths : []);
+    const robotCodePaths = () => robotPathList().map((p) => p.path.replace(/^robot\./, 'ctx.robot.'));
+    /** Whether the picker shows as a bottom sheet (a phone) or a popover anchored to its button (a computer). */
+    const robotPickerPhone = () => !!(window.matchMedia && window.matchMedia('(max-width: 640px), (pointer: coarse) and (max-width: 900px)').matches);
+    let robotPickerOpen = null;
+    let robotPickerSeq = 0;
+    function closeRobotPicker({ focus = true } = {}) {
+        if (!robotPickerOpen) return;
+        const cur = robotPickerOpen;
+        robotPickerOpen = null;
+        document.removeEventListener('keydown', cur.onKey, true);
+        document.removeEventListener('pointerdown', cur.onDown, true);
+        window.removeEventListener('resize', cur.place);
+        cur.layer.remove();
+        cur.anchor.setAttribute('aria-expanded', 'false');
+        if (focus) { try { if (cur.anchor.focus) cur.anchor.focus({ preventScroll: true }); } catch { /* gone */ } }
+    }
+    /** The Robot data picker: a bottom sheet on a phone, a popover by its button on a computer. */
+    async function robotPicker(anchor, onPick) {
+        const seq = ++robotPickerSeq;
+        let data = (state && state.robot) || { state: null, sensors: [], paths: [] };
+        try {
+            const fresh = await call('GET', '/robot');
+            if (fresh && typeof fresh === 'object') { data = fresh; if (state) state.robot = fresh; }
+        } catch { /* use what the page loaded */ }
+        if (seq !== robotPickerSeq) return;
+        closeRobotPicker({ focus: false });
+        const order = ['Robot', 'Drive', 'Head', 'Sensors'];
+        const paths = Array.isArray(data.paths) ? data.paths : [];
+        const groups = order.concat([...new Set(paths.map((p) => p.group || 'Robot'))].filter((g) => !order.includes(g)));
+        const layer = el('div', 'se-robot-layer');
+        const veil = el('div', 'se-robot-veil');
+        const picker = el('div', 'se-robot-picker', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Robot data', tabindex: '-1' });
+        const head = el('div', 'se-robot-picker-head');
+        const x = el('button', 'se-x', { type: 'button', 'aria-label': 'Close', text: '×' });
+        head.append(el('h2', '', { text: 'Robot data' }), x);
+        const list = el('div', 'se-robot-picker-list', { role: 'listbox', 'aria-label': 'Robot data' });
+        for (const title of groups) {
+            const items = paths.filter((p) => (p.group || 'Robot') === title);
+            if (!items.length) continue;
+            list.append(el('div', 'se-robot-picker-sec', { text: title }));
+            for (const p of items) {
+                const value = robotValueText(data.state, p.path);
+                const row = el('button', 'se-robot-picker-row', { type: 'button', role: 'option', 'data-path': p.path, 'aria-label': `${p.path}: ${value}`, title: `${p.path}: ${value}` });
+                const words = el('span', 'se-robot-picker-words');
+                words.append(el('code', 'se-robot-picker-path', { text: p.path }), el('small', '', { text: p.label || p.words || '' }));
+                row.append(words, el('span', 'se-robot-picker-value', { text: value }));
+                row.addEventListener('click', () => { closeRobotPicker({ focus: false }); if (typeof onPick === 'function') onPick(p.path); });
+                list.append(row);
+            }
+        }
+        picker.append(
+            head,
+            el('p', 'se-hint', { text: 'Choose a robot value: the reading beside each path is what the robot reports now, or — when empty. It fills in at the caret.' }),
+            list,
+        );
+        layer.append(veil, picker);
+        const place = () => {
+            if (robotPickerPhone()) { picker.style.left = ''; picker.style.top = ''; return; }
+            const r = anchor.getBoundingClientRect();
+            const w = picker.offsetWidth; const h = picker.offsetHeight;
+            const vw = window.innerWidth; const vh = window.innerHeight;
+            const left = Math.max(12, Math.min(r.left, vw - w - 12));
+            const below = r.bottom + 8 + h <= vh - 12 || r.top < vh / 2;
+            const top = below ? Math.min(r.bottom + 8, vh - h - 12) : Math.max(12, r.top - 8 - h);
+            picker.style.left = `${Math.round(left)}px`;
+            picker.style.top = `${Math.round(top)}px`;
+        };
+        const onKey = (ev) => {
+            if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); closeRobotPicker(); }
+        };
+        const onDown = (ev) => {
+            if (layer.contains(ev.target) || ev.target === anchor) return;
+            closeRobotPicker();
+        };
+        x.addEventListener('click', () => closeRobotPicker());
+        veil.addEventListener('click', () => closeRobotPicker());
+        document.body.append(layer);
+        anchor.setAttribute('aria-expanded', 'true');
+        robotPickerOpen = { layer, anchor, onKey, onDown, place };
+        document.addEventListener('keydown', onKey, true);
+        document.addEventListener('pointerdown', onDown, true);
+        window.addEventListener('resize', place);
+        place();
+        const first = list.querySelector('.se-robot-picker-row');
+        try { (first || picker).focus({ preventScroll: true }); } catch { /* not focusable */ }
+    }
+    /** A "Robot data" button for a text box (braces at the caret), a binding field (one robot.<path>) or a comma list. */
+    function robotPickerButton(target, mode) {
+        const b = el('button', 'se-btn is-quiet se-robot-pick', { type: 'button', text: 'Robot data', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' });
+        let caret = null;
+        const noteCaret = () => {
+            try {
+                const raw = String(target.value == null ? '' : target.value);
+                const a = Number.isInteger(target.selectionStart) ? target.selectionStart : raw.length;
+                const z = Number.isInteger(target.selectionEnd) ? target.selectionEnd : a;
+                caret = [Math.max(0, Math.min(raw.length, a)), Math.max(0, Math.min(raw.length, z))];
+            } catch { /* no selection to keep */ }
+        };
+        for (const ev of ['input', 'keyup', 'select', 'click', 'blur']) target.addEventListener(ev, noteCaret);
+        b.addEventListener('pointerdown', noteCaret);
+        b.addEventListener('mousedown', noteCaret);
+        b.addEventListener('click', () => {
+            if (robotPickerOpen && robotPickerOpen.anchor === b) { closeRobotPicker(); return; }
+            if (document.activeElement === target) noteCaret();
+            robotPicker(b, (path) => {
+                const raw = String(target.value == null ? '' : target.value);
+                if (mode === 'binding') {
+                    target.value = path;
+                    try { target.focus(); target.setSelectionRange(path.length, path.length); } catch { /* not selectable */ }
+                } else {
+                    const at = caret || [raw.length, raw.length];
+                    const a = Math.max(0, Math.min(raw.length, at[0]));
+                    const z = Math.max(a, Math.min(raw.length, at[1]));
+                    const before = raw.slice(0, a);
+                    const after = raw.slice(z);
+                    let insert = mode === 'list' ? path : `{${path}}`;
+                    if (mode === 'list') {
+                        if (before.trim() && !/[\s,]$/.test(before)) insert = `, ${insert}`;
+                        if (after.trim() && !/^[\s,]/.test(after)) insert = `${insert}, `;
+                    }
+                    target.value = before + insert + after;
+                    const pos = a + insert.length;
+                    caret = [pos, pos];
+                    try { target.focus(); target.setSelectionRange(pos, pos); } catch { /* not selectable */ }
+                }
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        });
+        return b;
+    }
+    /** The game-code help in a game's Code tab: the same robot paths as ctx.robot.*, with a copy button. */
+    function robotCodeHelp() {
+        const box = el('div', 'se-robot-help');
+        const head = el('div', 'se-robot-help-head');
+        head.append(el('h3', '', { text: 'Robot data in game code' }), copyButton(() => robotCodePaths().join('\n'), 'Copy'));
+        const list = el('div', 'se-robot-code');
+        const paths = robotPathList();
+        if (!paths.length) list.append(el('p', 'se-hint', { text: 'No robot paths yet: reload the page.' }));
+        for (const p of paths) {
+            const row = el('div', 'se-robot-code-row');
+            row.append(el('code', '', { text: p.path.replace(/^robot\./, 'ctx.robot.') }), el('small', '', { text: p.words || p.label || '' }));
+            list.append(row);
+        }
+        box.append(
+            head,
+            el('p', 'se-hint', { text: 'In a game, ctx.robot is frozen, read-only public state (the same values as {robot.…}), refreshed when the robot changes. Read it in any handler after init; a reading it does not have stays empty.' }),
+            list,
+        );
+        return box;
+    }
     const BINDINGS = [['game.players', 'players'], ['game.hud.shrimp', 'shrimp in the tank'], ['game.hud.food', 'food'], ['game.hud.biggest', 'the biggest'], ['robot.battery', 'battery'], ['robot.battery_percent', 'battery %'], ['robot.drive.y', 'drive'], ['robot.head.value', 'head']];
     function bindingField(label, value, set) {
         const i = textInput(value, { placeholder: 'game.hud.food', spellcheck: 'false', autocapitalize: 'off' });
@@ -308,6 +486,7 @@
         const row = el('div', 'se-chips');
         const polls = ((state && state.elements) || []).filter((x) => x.kind === 'poll').flatMap((x) => [[`poll.${x.id}.total`, `${x.name}: votes`], [`poll.${x.id}.leader`, `${x.name}: winning`]]);
         const yours = Object.entries((state && state.game_meta && state.game_meta.you) || {}).map(([k, w]) => [`game.you.${k}`, `their ${String(w).toLowerCase()}`]);
+        row.append(robotPickerButton(i, 'binding'));
         for (const [b, words] of [...BINDINGS, ...yours, ...polls]) { const c = el('button', 'se-chip is-small', { type: 'button', text: words }); c.addEventListener('click', () => { i.value = b; set(b); }); row.append(c); }
         f.append(row);
         return f;
@@ -334,7 +513,9 @@
         if (e.kind === 'text') {
             const t = el('textarea', 'se-input', { rows: '2', maxlength: '280' }); t.value = p.text || '';
             t.addEventListener('input', () => { p.text = t.value; });
-            bodyBox.append(field('Words', t, 'Live values go in braces: {game.hud.shrimp}, {game.players}, {robot.battery_percent} (0 to 100), {robot.drive.y}.'));
+            const words = field('Words', t, 'Live values go in braces: {game.hud.shrimp}, {game.players}, {robot.battery_percent} (0 to 100), {robot.drive.y}. Or pick Robot data below.');
+            words.append(robotPickerButton(t, 'braces'));
+            bodyBox.append(words);
             bodyBox.append(field('Size', chips([[0.8, 'Small'], [1, 'Medium'], [1.4, 'Large'], [2, 'Huge']], p.size || 1, (v) => { p.size = v; }, 'Size')));
             bodyBox.append(field('Align', chips([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], p.align || 'left', (v) => { p.align = v; }, 'Align')));
             const bg = el('div', 'se-row'); bg.append(el('span', 'se-label', { text: 'Dark backing' }), toggle(p.background !== false, 'Dark backing', (v) => { p.background = v; }));
@@ -778,10 +959,12 @@
         values.addEventListener('input', () => { p.values = list(values.value).slice(0, 12); });
         const presses = textInput((p.presses || []).join(', '), { placeholder: 'feed, jump', spellcheck: 'false', autocapitalize: 'off' });
         presses.addEventListener('input', () => { p.presses = list(presses.value).slice(0, 8); });
+        const valuesField = field('Live values it gets', values, 'Up to 12, as in a text: game.hud.food, game.players, poll.<id>.total, robot.battery_percent, robot.drive.y.');
+        valuesField.append(robotPickerButton(values, 'list'));
         bodyBox.append(
             field('What it shows', title, 'For screen readers, and your list.'),
             field('Its code', code, 'HTML with <style> and <script>, drawn in a sealed box: no network, nothing of the page around it. In the script, stage.on(fn) gets the values below; stage.press(name) presses an action you allow.'),
-            field('Live values it gets', values, 'Up to 12, as in a text: game.hud.food, game.players, poll.<id>.total, robot.battery_percent, robot.drive.y.'),
+            valuesField,
             field('Game actions it may press', presses, 'Up to 8 of your game\'s moves. None: taps pass through it to the video.'),
             el('p', 'se-hint', { text: 'Your agent can write one too: ask it for "a custom element that shows the food as a fish tank gauge".' }),
         );
@@ -849,7 +1032,9 @@
         if (kind === 'ticker') {
             const t = el('textarea', 'se-input', { rows: '2', maxlength: '280' }); t.value = p.text || '';
             t.addEventListener('input', () => { p.text = t.value; });
-            bodyBox.append(field('Words', t, 'They scroll across. Live values go in braces: {game.hud.shrimp}, {poll.<id>.leader}.'));
+            const words = field('Words', t, 'They scroll across. Live values go in braces: {game.hud.shrimp}, {poll.<id>.leader}.');
+            words.append(robotPickerButton(t, 'braces'));
+            bodyBox.append(words);
             bodyBox.append(field('Speed', chips([[0.6, 'Slow'], [1, 'Normal'], [1.6, 'Fast']], p.speed || 1, (v) => { p.speed = v; }, 'Speed')));
         }
         if (kind === 'shape') {
@@ -1443,7 +1628,7 @@
         // under a tall editor, below the fold after a try).
         if (e.firstSave && !codeNote.textContent) codeNote.textContent = 'Not on your stream yet: Try it, then Save to put it on.';
         const uses = usesText(e.modules);
-        panes.code.append(replay, codeNote, codeActions, code, ...(e.id ? [hist] : []), ...(uses ? [el('p', 'se-sub se-uses', { text: uses })] : []), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
+        panes.code.append(replay, codeNote, codeActions, code, ...(e.id ? [hist] : []), ...(uses ? [el('p', 'se-sub se-uses', { text: uses })] : []), robotCodeHelp(), el('p', 'se-sub', { text: 'The game API, the view and sprite sheets: openvibe.bot/docs/stage. Saving new code starts a new world.' }));
         // Share: the saved game on OpenVibe.Design's gallery, as you; pretend viewers play it first.
         if (panes.share) {
             const listingUrl = (id) => `${state.gallery.listing_base}${encodeURIComponent(id)}`;
