@@ -72,7 +72,7 @@ function str(v, field, max, { required = false } = {}) {
 }
 function binding(v, field) {
     const s = str(v, field, 80);
-    if (s && !BINDING.test(s)) throw bad(`${field} must name a value like game.hud.food, game.players, stage.viewers or robot.battery.percent`);
+    if (s && !BINDING.test(s)) throw bad(`${field} must name a value like game.hud.food, game.players, stage.viewers or robot.battery`);
     return s;
 }
 /** The {names} a text uses; each one must be a binding. */

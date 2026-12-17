@@ -639,6 +639,19 @@ the **public state**: `{ robot_id, online, latency_ms, battery, telemetry }`, wh
 (`sensor.ultrasonic` → `ultrasonic`). Never the queue, a subject, the device's ids,
 its `status` or the rest of its telemetry.
 
+**Adding a value watchers and stages can show** (for whoever writes a robot app or driver: a phone's compass, tilt or
+Wi-Fi signal on LOOI):
+1. **The device sends it** in a `telemetry` frame as `sensors.<key>`. Use a number or a small object (`{ "heading": 212 }`),
+   with plain names (`compass`, `tilt`, `rssi`). Telemetry is at most 2 Hz.
+2. **The profile declares it** with a widget `{ "type": "telemetry", "capability": "sensor.<key>", "label": "…" }` in
+   `server/profiles/<robot>.json`. A name whose values live under other keys is mapped in `SENSOR_KEYS`
+   (`server/realtime.js`).
+3. **Watchers then get** `telemetry.sensors.<key>`, and a stage gets `{robot.sensors.<key>}`
+   ([stage guide](stage.md#what-a-game-and-its-elements-can-read)). Nothing undeclared ever leaves Bot.
+
+`robot_state` also always carries `online`, `latency_ms`, `battery` (0 to 1) and `ready` (the report above): a
+device does nothing extra for those.
+
 Frames over 4 KiB close the socket (1009). Over `BOT_WATCH_MAX_PER_IP` open sockets from one client address
 (default 20) or `BOT_WATCH_MAX_PER_ROBOT` watchers on one robot (default 500) the socket closes **4003**; the
 owner turning `embed_public` off closes the robot's watchers with 4003 too.
