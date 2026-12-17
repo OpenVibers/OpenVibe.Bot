@@ -257,13 +257,13 @@ function createIdentity(config, { fetchImpl = globalThis.fetch, now = () => Date
         remember(subject, out);
         return { subject, username: out.username, display_name: out.display_name || out.username };
     }
-    async function names(subjectIds) {
+    async function names(subjectIds, { fresh = false } = {}) {
         const ids = [...new Set((subjectIds || []).filter((s) => typeof s === 'string' && s))];
         const found = new Map();
         const missing = [];
         for (const id of ids) {
             const hit = cache.get(id);
-            if (hit && now() - hit.at < TTL_MS) found.set(id, { username: hit.username, display_name: hit.display_name });
+            if (!fresh && hit && now() - hit.at < TTL_MS) found.set(id, { username: hit.username, display_name: hit.display_name });
             else missing.push(id);
         }
         for (let i = 0; i < missing.length; i += 500) {

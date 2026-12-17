@@ -315,24 +315,10 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, guard = [], requireM
 
     async function authorOf(req) {
         const p = req.principal || { kind: 'anonymous' };
-        if (p.kind === 'user') {
-            let username = p.username;
-            if (!username && identity) {
-                try { const names = await identity.names([p.subject]); username = names.get(p.subject) && names.get(p.subject).username; } catch { /* Network identity needed only when token has no username */ }
-            }
-            if (!username) fail(403, 'bot.forbidden', 'your OpenVibe account has no username to publish a module under');
-            return { subject: p.subject, username: String(username).toLowerCase() };
-        }
+        if (p.kind === 'user') return { subject: p.subject };
         if (p.kind === 'service') {
             if (!requireManage) fail(403, 'bot.forbidden', 'this token may not publish a module');
-            const subject = requireManage(req);
-            let username = null;
-            if (identity) {
-                try { const names = await identity.names([subject]); username = names.get(subject) && names.get(subject).username; }
-                catch (err) { fail(503, 'bot.network_unavailable', (err && err.message) || 'OpenVibe.Network did not answer'); }
-            }
-            if (!username) fail(403, 'bot.forbidden', 'that account has no username to publish a module under');
-            return { subject, username: String(username).toLowerCase() };
+            return { subject: requireManage(req) };
         }
         fail(401, 'bot.sign_in', 'sign in to publish a module');
         return null;
@@ -343,11 +329,25 @@ function stageModuleRoutes(r, { domain, wrap, limit = null, guard = [], requireM
         ready();
         const q = String(req.query.q == null ? '' : req.query.q).trim().slice(0, 80);
         const limit = req.query.limit == null || req.query.limit === '' ? 50 : (parseInt(String(req.query.limit), 10) || 50);
-        res.json({ modules: await store.listModules({ q, limit }) });
+        const modules = await store.listModules({ q, limit });
+        const actors = [...new Set(modules.map(m => m.author_subject).filter(Boolean))];
+        let names = null;
+        if (identity && actors.length) {
+            try { names = await identity.names(actors); } catch { /* old module paths remain usable */ }
+        }
+        res.json({ modules: modules.map(m => {
+            const user = names?.get(m.author_subject);
+            return { ...m, author: user?.display_name || user?.username || m.author };
+        }) });
     }));
     r.post(base, ...mods, wrap(async (req, res) => {
         ready();
-        const who = author ? await author(req) : await authorOf(req);
+        const { subject } = author ? await author(req) : await authorOf(req);
+        let username;
+        try { username = (await identity?.names([subject], { fresh: true }))?.get(subject)?.username; }
+        catch { fail(503, 'bot.network_unavailable', 'OpenVibe.Network did not answer'); }
+        if (!username) fail(403, 'bot.forbidden', 'a current OpenVibe identity is required to publish');
+        const who = { subject, username: String(username).toLowerCase() };
         const body = req.body && typeof req.body === 'object' ? req.body : {};
         for (const k of ['owner', 'owner_username', 'username', 'author']) {
             if (body[k] != null && body[k] !== '' && String(body[k]).toLowerCase().replace(/^@/, '') !== who.username) {
