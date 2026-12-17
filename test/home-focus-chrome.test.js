@@ -23,7 +23,7 @@ const tab = async (p) => {
         const found = new Map();
         for (let i = 0; i < 180 && found.size < wanted.length; i++) {
             await tab(p);
-            const f = JSON.parse(await p.evaluate(`(() => { const e = document.activeElement; const s = getComputedStyle(e); const a = getComputedStyle(e, '::after'); return JSON.stringify({ href: e.getAttribute && e.getAttribute('href'), outline: s.outlineStyle, width: s.outlineWidth, afterOutline: a.outlineStyle, afterWidth: a.outlineWidth, afterOffset: a.outlineOffset }); })()`));
+            const f = JSON.parse(await p.evaluate(`(() => { const e = document.activeElement; const s = getComputedStyle(e); const a = getComputedStyle(e, '::after'); return JSON.stringify({ href: e.getAttribute && e.getAttribute('href'), outline: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor, afterOutline: a.outlineStyle, afterWidth: a.outlineWidth, afterColor: a.outlineColor, afterOffset: a.outlineOffset }); })()`));
             if (wanted.includes(f.href) && !found.has(f.href)) found.set(f.href, f);
         }
         for (const href of wanted) assert.ok(found.has(href), `Tab reaches ${href}`);
@@ -31,6 +31,7 @@ const tab = async (p) => {
             const direct = f.outline !== 'none' && parseFloat(f.width) >= 2;
             const inset = f.afterOutline !== 'none' && parseFloat(f.afterWidth) >= 2;
             assert.ok(direct || inset, `${href} has a visible focus ring`);
+            assert.notStrictEqual(inset ? f.afterColor : f.color, 'rgba(0, 0, 0, 0)', `${href} has a nontransparent focus ring`);
             if (inset) assert.strictEqual(f.afterOffset, '-2px', `${href} keeps the card's inset ring`);
         }
         await p.close();
