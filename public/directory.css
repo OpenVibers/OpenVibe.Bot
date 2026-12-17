@@ -149,3 +149,6 @@
 .bot-owner-note { margin: 6px 0 0; color: var(--accent, #3472d8); }
 .dir-btn.bot-stop-all { background: var(--fill-danger, #c43838); border-color: transparent; color: #fff !important; }
 .dir-btn.bot-stop-all:hover { filter: brightness(1.08); }
+
+/* Task 93 (12-16): resting On-board and Bridge badge borders are softer than the text (#1930, #1957). */
+.dir-badge.dir-onboard, .dir-badge.dir-bridge { border-color: color-mix(in srgb, currentColor 45%, transparent); }
