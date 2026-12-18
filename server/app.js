@@ -314,8 +314,8 @@ function createApp(opts = {}) {
             next();
         });
         app.use((req, res, next) => {
-            // The manifest exactly: the rest of /.well-known/ (security.txt) belongs to the app.
-            if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
+            // The manifest and MCP discovery card: the rest of /.well-known/ (security.txt) belongs to the app.
+            if (req.path === '/.well-known/agent.json' || req.path === '/.well-known/mcp.json' || req.path === '/.well-known/mcp') return agentRouter(req, res, next);
             const p = String(req.path || '');
             if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);

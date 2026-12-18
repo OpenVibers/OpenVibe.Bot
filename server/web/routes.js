@@ -81,6 +81,29 @@ const PUBLIC_PAGES = ['/', '/try', '/robots', '/models', '/setup/sd-card', '/doc
 const LLMS_NAME = 'OpenVibe.Bot';
 const LLMS_SUMMARY = 'An open control panel for robots: pair a robot with one pasted command and drive it from any '
     + 'browser, with roles and limits on every command.';
+const AGENT_GREETING = [
+    '# Hello, crawlers and AI agents: every one of you is welcome on every OpenVibe site.',
+    '# Start at /llms.txt. Every page has a Markdown version: add .md to its address, or send Accept: text/markdown.',
+    '# To act for a person: /.well-known/mcp.json and the network MCP server https://openvibe.services/mcp',
+    '# The whole network, every site: https://openvibe.network/llms.txt',
+].join('\n');
+/** The curl + jq recipes and agent links carried by /llms.txt and /llms-full.txt. */
+function commandLineBlock(base) {
+    return [
+        '## Command line', '',
+        'Public JSON and Markdown with curl and jq:', '',
+        '```sh',
+        `curl -fsS "${base}/api/v1/profiles" | jq ".profiles | length"`,
+        `curl -fsS "${base}/api/v1/kits" | jq ".kits | map(.id)"`,
+        `curl -fsS -H "Accept: text/markdown" "${base}/try" | head -20`,
+        '```', '',
+        `Agent descriptor: ${base}/.well-known/agent.json`,
+        `MCP servers: ${base}/.well-known/mcp.json`,
+        `OpenAPI: ${base}/openapi.json`,
+        'The whole network for agents: https://openvibe.network/agents',
+        '',
+    ].join('\n');
+}
 const LLMS_NO_TWIN = new Set(['/terms', '/privacy', '/dmca']);
 const LLMS_LEGAL = new Set(['/terms', '/privacy', '/dmca']);
 const LLMS_PAGES = [
@@ -186,8 +209,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     });
     const networkReads = createNetworkReads({ searchUrl: config.search && config.search.url, log });
     // The public front page is crawlable; sign-in, the API and every signed-in or per-robot page are not.
-    r.get('/robots.txt', (req, res) => res.type('text/plain').send(['# Content signals: you may use this site\'s content for search, AI answers (ai-input) and AI training.', 'Content-Signal: search=yes, ai-input=yes, ai-train=yes', '', 'User-agent: *', 'Allow: /$', 'Disallow: /auth/', 'Disallow: /api/',
-        'Disallow: /robots/new', 'Disallow: /robots/submit', 'Disallow: /robots/submissions', 'Disallow: /pair/', 'Disallow: /setup/sd-card/keys', 'Disallow: /panel/', 'Disallow: /install', 'Disallow: /link', `Sitemap: ${config.baseUrl}/sitemap.xml`, ''].join('\n')));
+    r.get('/robots.txt', (req, res) => res.type('text/plain').send([AGENT_GREETING, '', '# Content signals: you may use this site\'s content for search, AI answers (ai-input) and AI training.', 'Content-Signal: search=yes, ai-input=yes, ai-train=yes', '', 'User-agent: *', 'Allow: /$', 'Disallow: /auth/', 'Disallow: /api/',
+        'Disallow: /robots/new', 'Disallow: /robots/submit', 'Disallow: /robots/submissions', 'Disallow: /pair/', 'Disallow: /setup/sd-card/keys', 'Disallow: /panel/', 'Disallow: /install', 'Disallow: /link', `Sitemap: ${config.baseUrl}/sitemap.xml`, `# Agent manifest: ${config.baseUrl}/.well-known/agent.json`, `# MCP servers: ${config.baseUrl}/.well-known/mcp.json`, ''].join('\n')));
     // `curl -fsSL` follows the redirect. The target is config only (checked at boot): no query parameter steers it.
     r.get('/install', (req, res) => res.redirect(302, config.installer.sourceUrl));
     // The sitemap lists every public GET page (openvibe-shared/seo); robots.txt already names it.
@@ -210,19 +233,29 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // the SD-card setup and the legal pages have none and are marked HTML. The legal pages, the sitemap and the full text
     // are ## Optional.
     const llmsLink = (p) => ({ title: p.title, url: `${config.baseUrl}${p.path}`, note: p.note, ...(LLMS_NO_TWIN.has(p.path) ? { html: true } : {}) });
-    r.get('/llms.txt', (req, res) => res.type('text/plain').send(seo.llmsTxt({
-        name: LLMS_NAME, summary: LLMS_SUMMARY, markdown: true, base: config.baseUrl,
-        sections: [{ title: 'Pages', links: LLMS_PAGES.filter((p) => !LLMS_LEGAL.has(p.path)).map(llmsLink) }],
-        optional: [
-            ...LLMS_PAGES.filter((p) => LLMS_LEGAL.has(p.path)).map(llmsLink),
-            { title: 'Sitemap', url: `${config.baseUrl}/sitemap.xml` },
-            { title: 'Full text for language models', url: `${config.baseUrl}/llms-full.txt` },
-        ],
-    })));
-    r.get('/llms-full.txt', (req, res) => res.type('text/plain').send(seo.llmsFull({
-        site: LLMS_NAME, summary: LLMS_SUMMARY, base: config.baseUrl,
-        sections: [{ title: 'Pages', pages: LLMS_PAGES.map((p) => ({ title: p.title, url: p.path, text: p.text })) }],
-    })));
+    r.get('/llms.txt', (req, res) => {
+        const txt = seo.llmsTxt({
+            name: LLMS_NAME, summary: LLMS_SUMMARY, markdown: true, base: config.baseUrl,
+            sections: [{ title: 'Pages', links: LLMS_PAGES.filter((p) => !LLMS_LEGAL.has(p.path)).map(llmsLink) }],
+            optional: [
+                ...LLMS_PAGES.filter((p) => LLMS_LEGAL.has(p.path)).map(llmsLink),
+                { title: 'Sitemap', url: `${config.baseUrl}/sitemap.xml` },
+                { title: 'Full text for language models', url: `${config.baseUrl}/llms-full.txt` },
+            ],
+        });
+        const block = commandLineBlock(config.baseUrl);
+        const optionalAt = txt.indexOf('\n## Optional\n');
+        res.type('text/plain').send(optionalAt >= 0 ? txt.slice(0, optionalAt + 1) + block + txt.slice(optionalAt + 1) : txt + '\n' + block);
+    });
+    r.get('/llms-full.txt', (req, res) => {
+        const body = seo.llmsFull({
+            site: LLMS_NAME, summary: LLMS_SUMMARY, base: config.baseUrl,
+            sections: [{ title: 'Pages', pages: LLMS_PAGES.map((p) => ({ title: p.title, url: p.path, text: p.text })) }],
+        });
+        const broader = body.indexOf('\n## ');
+        const block = commandLineBlock(config.baseUrl);
+        res.type('text/plain').send(broader >= 0 ? body.slice(0, broader + 1) + block + body.slice(broader + 1) : block + body);
+    });
     // Browsers ask for /favicon.ico on their own (a 404 page links no icon): the app icon, as SVG.
     r.get('/favicon.ico', (req, res) => res.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(appIcon.favicon({ site: 'bot' })));
     // The web app manifest. Its icons are the shared set (openvibe-shared/app-icons, under /shared/icons): it named
