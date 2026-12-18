@@ -46,7 +46,18 @@ const TITLES = ['OpenVibe.Bot — drive your robot from any browser', 'Build for
             assert.strictEqual(r.status, 200, p);
             assert.match(r.headers.get('content-type') || '', /^text\/markdown/, p);
         }
-        for (const bad of ['/api', '/internal', '/panel/']) assert.ok(!body.includes(bad), `llms.txt does not name ${bad}`);
+        // Agent command line: one block before Optional with real public recipes and agent links.
+        assert.strictEqual((body.match(/^## Command line$/gm) || []).length, 1, 'one Command line section');
+        const cliAt = body.indexOf('## Command line');
+        const optAt = body.indexOf('\n## Optional\n');
+        assert.ok(cliAt > 0 && optAt > cliAt, 'Command line before Optional');
+        const cli = body.slice(cliAt, optAt);
+        assert.ok(cli.includes('curl -fsS "http://bot.test/api/v1/profiles" | jq ".profiles | length"'), 'profiles recipe');
+        assert.ok(cli.includes('curl -fsS "http://bot.test/api/v1/kits" | jq ".kits | map(.id)"'), 'kits recipe');
+        assert.ok(cli.includes('Accept: text/markdown') && cli.includes('http://bot.test/try'), 'Markdown twin recipe');
+        for (const link of ['http://bot.test/.well-known/agent.json', 'http://bot.test/.well-known/mcp.json', 'http://bot.test/openapi.json', 'https://openvibe.network/agents']) assert.ok(cli.includes(link), `${link} linked`);
+        const pagesOnly = body.slice(0, cliAt) + body.slice(optAt);
+        for (const bad of ['/api', '/internal', '/panel/']) assert.ok(!pagesOnly.includes(bad), `llms.txt does not name ${bad}`);
     });
 
     await check("GET /llms-full.txt: each page's full text under its title and absolute URL", async () => {
@@ -64,8 +75,12 @@ const TITLES = ['OpenVibe.Bot — drive your robot from any browser', 'Build for
         TITLES.forEach((title, i) => assert.ok(body.includes(`### ${title}`), `llms-full.txt has ${title}`));
         PATHS.forEach((p) => assert.ok(body.includes(`URL: ${BASE}${p}`), `llms-full.txt has the absolute URL for ${p}`));
         for (const bad of ['/internal', '/panel/']) assert.ok(!body.includes(bad), `llms-full.txt does not name ${bad}`);
-        // The account id and a robot's real limits are named on purpose; no other API path is.
-        assert.ok(!/\/api\/v1\/(?!me\b|robots\b)/.test(body), 'llms-full.txt names no API path but /me and /robots');
+        // Agent command line before the pages: real public read recipes only.
+        assert.strictEqual((body.match(/^## Command line$/gm) || []).length, 1, 'one Command line section in llms-full');
+        const cliAt = body.indexOf('## Command line');
+        assert.ok(cliAt > 0 && cliAt < body.indexOf('### OpenVibe.Bot'), 'recipes come before the pages');
+        // The account id, a robot's real limits and the public profiles/kits recipes are named on purpose; no other API path is.
+        assert.ok(!/\/api\/v1\/(?!me\b|robots\b|profiles\b|kits\b)/.test(body), 'llms-full.txt names no other API path');
     });
 
     await t.close();
