@@ -31,7 +31,11 @@ const tab = async (p) => {
             const direct = f.outline !== 'none' && parseFloat(f.width) >= 2;
             const inset = f.afterOutline !== 'none' && parseFloat(f.afterWidth) >= 2;
             assert.ok(direct || inset, `${href} has a visible focus ring`);
-            assert.notStrictEqual(inset ? f.afterColor : f.color, 'rgba(0, 0, 0, 0)', `${href} has a nontransparent focus ring`);
+            const ringColor = inset ? f.afterColor : f.color;
+            const m = /^rgba?\(\s*\d+[,\s]+\d+[,\s]+\d+(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(String(ringColor).trim());
+            assert.ok(m, `${href} reports an rgb focus-ring color (${ringColor})`);
+            const alpha = m[1] === undefined ? 1 : Number(m[1]);
+            assert.ok(alpha > 0, `${href} has an actually visible focus ring (${ringColor})`);
             if (inset) assert.strictEqual(f.afterOffset, '-2px', `${href} keeps the card's inset ring`);
         }
         await p.close();
