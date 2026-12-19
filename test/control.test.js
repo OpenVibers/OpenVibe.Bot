@@ -539,30 +539,6 @@ const plugins = require('./helpers/plugins');
         assert.strictEqual(r1.json.result, 'ack');
     });
 
-    await check('the command route rate-limits per acted-for person, not per service token', async () => {
-        const setup = await t.domain.robots.create({ owner: alex.subject, name: 'Flood rover', profile_id: 'sim.rover' });
-        const robot = setup.robot;
-        const floodA = t.network.newUser('floodA');
-        const floodB = t.network.newUser('floodB');
-        await t.domain.members.add(robot.id, floodA.subject, 'operator', alex.subject);
-        await t.domain.members.add(robot.id, floodB.subject, 'operator', alex.subject);
-        // No device: every counted call is refused 409 device_offline. The route allows 120/min per person.
-        const send = (subject) => t.call('POST', `/api/v1/robots/${robot.id}/commands`, { token: svc, headers: { 'X-OV-Subject': subject }, body: { kind: 'drive', value: { throttle: 0.2 } } });
-        // Start well inside a fresh 60 s window so the burst cannot straddle a window boundary.
-        // Jump the app clock to the next window instead of sleeping to it: the limiter reads the
-        // app clock (now() + offset), so both see the same boundary crossing.
-        const into = (Date.now() + t.clock.offset) % 60000;
-        if (into > 30000) t.clock.offset += 60000 - into + 100;
-        const burst = await Promise.all(Array.from({ length: 120 }, () => send(floodA.subject)));
-        assert.ok(burst.every((r) => r.status === 409), 'the first 120 of A\'s calls are counted but not limited');
-        const overA = await send(floodA.subject);
-        assert.strictEqual(overA.status, 429, 'A exhausts their own bucket');
-        assert.strictEqual(overA.json.code, 'rate_limited');
-        const overB = await send(floodB.subject);
-        assert.strictEqual(overB.status, 409, overB.text);   // B's own bucket is untouched
-        assert.notStrictEqual(overB.json.code, 'rate_limited');
-    });
-
     await check('a command the device never acks expires and answers the HTTP route', async () => {
         const pending = hcmd({ id: 'never-1', subject: bob.subject });
         await hdev.waitFor((m) => m.type === 'command' && m.ref === 'never-1');   // the device never acks
@@ -571,7 +547,8 @@ const plugins = require('./helpers/plugins');
         assert.strictEqual(r.json.result, 'expired');
     });
 
-    // Last: hub.close() stops the hub for good, so this runs after every other check.
+    // Last on this hub: hub.close() stops it for good, so this runs after every check that uses it
+    // (the two checks below boot apps of their own and never touch this hub or its device).
     await check('hub.close() settles a pending command as expired so its HTTP request never hangs', async () => {
         const pending = hcmd({ id: 'closing-1', subject: bob.subject });
         await hdev.waitFor((m) => m.type === 'command' && m.ref === 'closing-1');   // in flight; the device never acks
@@ -581,6 +558,42 @@ const plugins = require('./helpers/plugins');
         assert.strictEqual(r.status, 200, r.text);
         assert.strictEqual(r.json.result, 'expired');
     });
+
+    await check('the command route rate-limits per acted-for person, not per service token', async () => {
+        // In an app of its own, after the shared hub is closed (like the rotation check below):
+        // aligning to a fresh limiter window jumps this app's clock, and on the shared app that jump
+        // can mark the connected device fixture offline — a latched transition restoring the clock
+        // does not undo — breaking later device checks. An extra boot here would also starve the
+        // shared device's 100 ms heartbeats (liveness is 400 ms) while it runs. Here no device is
+        // connected and none is needed afterwards, so the jump is free.
+        const u = await boot();
+        try {
+            const owner = u.network.newUser('floodOwner');
+            const svc = u.network.signService({ sub: 'svc:live', cap: ['bot.robot.control'], aud: ['openvibe.bot'] });
+            const setup = await u.domain.robots.create({ owner: owner.subject, name: 'Flood rover', profile_id: 'sim.rover' });
+            const robot = setup.robot;
+            const floodA = u.network.newUser('floodA');
+            const floodB = u.network.newUser('floodB');
+            await u.domain.members.add(robot.id, floodA.subject, 'operator', owner.subject);
+            await u.domain.members.add(robot.id, floodB.subject, 'operator', owner.subject);
+            // No device: every counted call is refused 409 device_offline. The route allows 120/min per person.
+            const send = (subject) => u.call('POST', `/api/v1/robots/${robot.id}/commands`, { token: svc, headers: { 'X-OV-Subject': subject }, body: { kind: 'drive', value: { throttle: 0.2 } } });
+            // Start well inside a fresh 60 s window so the burst cannot straddle a window boundary.
+            // Jump the app clock to the next window instead of sleeping to it: the limiter reads the
+            // app clock (now() + offset), so both see the same boundary crossing.
+            const into = (Date.now() + u.clock.offset) % 60000;
+            if (into > 30000) u.clock.offset += 60000 - into + 100;
+            const burst = await Promise.all(Array.from({ length: 120 }, () => send(floodA.subject)));
+            assert.ok(burst.every((r) => r.status === 409), 'the first 120 of A\'s calls are counted but not limited');
+            const overA = await send(floodA.subject);
+            assert.strictEqual(overA.status, 429, 'A exhausts their own bucket');
+            assert.strictEqual(overA.json.code, 'rate_limited');
+            const overB = await send(floodB.subject);
+            assert.strictEqual(overB.status, 409, overB.text);   // B's own bucket is untouched
+            assert.notStrictEqual(overB.json.code, 'rate_limited');
+        } finally { await u.close(); }
+    });
+
 
     // After the shared hub is closed, and in an app of its own so the extra boot's work can disturb no other
     // check. A small per-service cap (the default is 1200/min) tests the rotation without a 1200-request burst:
