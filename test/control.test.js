@@ -549,8 +549,10 @@ const plugins = require('./helpers/plugins');
         // No device: every counted call is refused 409 device_offline. The route allows 120/min per person.
         const send = (subject) => t.call('POST', `/api/v1/robots/${robot.id}/commands`, { token: svc, headers: { 'X-OV-Subject': subject }, body: { kind: 'drive', value: { throttle: 0.2 } } });
         // Start well inside a fresh 60 s window so the burst cannot straddle a window boundary.
-        const into = Date.now() % 60000;
-        if (into > 30000) await t.wait(60000 - into + 100);
+        // Jump the app clock to the next window instead of sleeping to it: the limiter reads the
+        // app clock (now() + offset), so both see the same boundary crossing.
+        const into = (Date.now() + t.clock.offset) % 60000;
+        if (into > 30000) t.clock.offset += 60000 - into + 100;
         const burst = await Promise.all(Array.from({ length: 120 }, () => send(floodA.subject)));
         assert.ok(burst.every((r) => r.status === 409), 'the first 120 of A\'s calls are counted but not limited');
         const overA = await send(floodA.subject);
