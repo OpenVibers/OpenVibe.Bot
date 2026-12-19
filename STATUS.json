@@ -7,11 +7,11 @@
   "domain": "openvibe.bot (www -> apex; /device and /control WebSockets; /install)",
   "contracts": "openvibe-contracts v0.477.0",
   "sdk": "openvibe-sdk v0.227.0",
-  "shared": "openvibe-shared v4.470.0",
+  "shared": "openvibe-shared v4.472.0",
   "packages": [
     "openvibe-contracts v0.477.0",
     "openvibe-sdk v0.227.0",
-    "openvibe-shared v4.470.0"
+    "openvibe-shared v4.472.0"
   ],
   "capabilities": [
     "bot.robot.read",
