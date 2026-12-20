@@ -119,7 +119,7 @@ async function ownerOfDevice(db, device) {
  * (else it goes out when the device connects). The same job again is idempotent; another body under the same
  * id is refused. → { job: row, sent }
  */
-async function dispatch(db, nodeId, job, { link, project = null, subject = null, provider = null, now = () => Date.now() } = {}) {
+async function dispatch(db, nodeId, job, { link, project = null, subject = null, provider = null, publicWork = false, now = () => Date.now() } = {}) {
     const v = validate(JOB, job);
     if (!v.valid) fail(422, 'bot.invalid_job', `the job is not a valid ${JOB}: ${brief(v.errors)}`);
     // The attribution every reading of the job will carry, checked now so a reading is never refused later.
@@ -140,7 +140,9 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
-    const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
+    // The public-work attestation (item 172) is the dispatching service's word, recorded verbatim:
+    // only an explicit true counts, and only the producer reads it — success and lend-consent do not.
+    const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, publicWork: publicWork === true, at: now() });
     if (!created && (row.node_id !== nodeId || canonical(row.job) !== canonical(job)
         || row.project_id !== project || row.subject !== subject || row.provider !== provider)) {
         fail(409, 'bot.job_id_reused', 'this job id already names another job');
@@ -303,8 +305,9 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
             const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
             await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
-            // AI at work (item 172): the first succeeded exit counts once, anonymously, in this transaction.
-            await emitActivity(outbox, t, { state: store.stateOfExit(msg.reason, msg.code), wallMs, atMs: now(), jobId: row.id });
+            // AI at work (item 172): the first succeeded exit of a PUBLIC-attested job counts once,
+            // anonymously, in this transaction. Private/unknown work names nothing.
+            await emitActivity(outbox, t, { state: store.stateOfExit(msg.reason, msg.code), wallMs, atMs: now(), publicWork: row.public_work === true });
             return true;
         });
         if (!known) return unknown(link, msg.id);

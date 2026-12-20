@@ -1268,6 +1268,8 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         if (project == null || project === '') fail(422, 'bot.invalid_input', 'project_id is required (Run is the payer)');
         res.status(201).json(await jobService.dispatch(req.body?.node_id, req.body?.job, {
             project, subject: req.body?.subject ?? null, provider: req.body?.provider ?? null,
+            // Run (the payer) attests public work at dispatch; anything but explicit true is unknown work.
+            publicWork: req.body?.public_work === true,
         }));
     }));
     r.post('/jobs/:id/cancel', jobs, wrap(async (req, res) => {

@@ -17,11 +17,11 @@ const STATE_OF_EXIT = { cancelled: 'cancelled', ttl: 'expired' };
 const stateOfExit = (reason, code) => (reason === 'exited' && code === 0 ? 'succeeded' : STATE_OF_EXIT[reason] || 'failed');
 
 /** Insert a new job; the same id again is a conflict unless it is the same job for the same device. → { row, created } */
-async function put(db, { job, nodeId, project = null, subject = null, provider = null, at }) {
+async function put(db, { job, nodeId, project = null, subject = null, provider = null, publicWork = false, at }) {
     const row = await db.maybe(
-        `INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8) ON CONFLICT (id) DO NOTHING RETURNING *`,
-        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at]);
+        `INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, public_work, state, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $9) ON CONFLICT (id) DO NOTHING RETURNING *`,
+        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), publicWork === true, at]);
     if (row) return { row, created: true };
     return { row: await get(db, job.id), created: false };
 }
