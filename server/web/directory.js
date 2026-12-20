@@ -167,7 +167,7 @@ ${listed.length ? '' : '<p class="muted">Owners list their robots from the panel
 <section class="dir-sec" aria-labelledby="byo-h"><h2 id="byo-h">Something else?</h2>
 <p class="muted">Any robot with a computer on it or next to it can join: a Raspberry Pi or other Linux board, an ESP32, a ROS 2 robot (it has its own models above), an ONVIF camera. Describe it with a profile and the panel draws itself; write a driver in any language for the hardware, then submit it so anyone can add one.</p>
 <p class="dir-actions">${link('/robots/submit', signedIn ? 'Submit a robot' : 'Sign in to submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
-    return shell({ config, path: '/robots', title: 'Robots', description: 'Robots on OpenVibe.Bot: watch the ones people list live, see every model it drives, and add your own.', body });
+    return shell({ config, path: '/robots', title: 'Robots you can drive live', description: 'Robots on OpenVibe.Bot: watch the ones people list live, see every model it drives, and add your own.', body });
 }
 
 // ── GET /models ─────────────────────────────────────────────────────────────────────────────────────
@@ -182,7 +182,7 @@ ${community.length ? `<section class="dir-sec" aria-labelledby="g-community"><h2
 <ul class="dir-grid">${community.map(modelCard).join('')}</ul></section>` : ''}
 <section class="dir-sec"><h2>Not here?</h2><p class="muted">Write a profile for it and check it with the validator, then submit it: once it is reviewed, anyone can add a robot with it. A driver for its hardware runs under the OpenVibe Link.</p>
 <p class="dir-actions">${link('/robots/submit', signedIn ? 'Submit a robot' : 'Sign in to submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
-    return shell({ config, path: '/models', title: 'Models', description: 'The robots OpenVibe.Bot drives: kits, bridged robots like Cozmo and LOOI, ONVIF cameras and a simulated rover.', body });
+    return shell({ config, path: '/models', title: 'Every robot model OpenVibe.Bot drives', description: 'The robots OpenVibe.Bot drives: kits, bridged robots like Cozmo and LOOI, ONVIF cameras and a simulated rover.', body });
 }
 
 // ── GET /models/:id ─────────────────────────────────────────────────────────────────────────────────
@@ -222,7 +222,7 @@ ${model.community ? `<section class="dir-sec card"><h2>From the community</h2><p
 <li>Check it on your machine before you install the driver (OpenVibe Link v0.6.0 or later): <code>openvibe-link profile verify ${esc(model.id)}${model.community.key_id ? ` --key-id ${esc(model.community.key_id)}` : ''}</code></li></ul>
 <p class="muted">Install the driver from its source on the robot's computer; OpenVibe.Bot never runs it.</p></section>` : ''}
 <section class="dir-sec card"><h2>Safety</h2><p class="muted">Every command passes Bot's gate: roles, the owner's limits and cooldowns. A Stop is one optional button that sends the robot's own stop command; the tray's own Stop stays local. The device stops the motors by itself when commands stop arriving, without asking the network.</p></section>`;
-    return shell({ config, path: `/models/${model.id}`, title: model.name, description: `${model.name} on OpenVibe.Bot: how it connects, the panel it gets and how to set it up.`, body });
+    return shell({ config, path: `/models/${model.id}`, title: `${model.name} robot profile`, description: `${model.name} on OpenVibe.Bot: how it connects, the panel it gets and how to set it up.`, body });
 }
 
 // ── GET /r/:id ──────────────────────────────────────────────────────────────────────────────────────
@@ -283,7 +283,7 @@ ${groups.map(([title, ms]) => `<p class="dir-group">${esc(title)}</p><div class=
 <label class="dir-field"><span class="dir-field-label">Who may drive</span><select name="access_policy">${POLICIES.map(([v, l]) => `<option value="${esc(v)}"${v === (values.access_policy || 'private') ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
 <p><button type="submit" class="dir-btn dir-primary">Add robot</button></p>
 </form>`;
-    return shell({ config, path: '/robots/new', title: 'Add a robot', description: 'Add a robot to OpenVibe.Bot.', body });
+    return shell({ config, path: '/robots/new', title: 'Add your robot', description: 'Add a robot to OpenVibe.Bot.', body });
 }
 
 // ── GET /robots/submit, /robots/submissions ────────────────────────────────────────────────────────
