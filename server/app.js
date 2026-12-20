@@ -107,7 +107,7 @@ function createApp(opts = {}) {
     domain.pairing.onPaired((robotId) => claims.afterPair(robotId));
     hub.bindDomain(domain);
     // One jobs service for the device socket and the jobs API, so both see the same stdout rings.
-    const jobs = createJobs({ db: () => domain.db, hub, usage, log, now });
+    const jobs = createJobs({ db: () => domain.db, hub, usage, log, now, outbox });
     hub.bindJobs(jobs);
     // The worker offers of the machines connected here, reported to Network for Run's placement (server/jobs/offers.js);
     // started by server/index.js with the other jobs. Without Network credentials nothing is reported.

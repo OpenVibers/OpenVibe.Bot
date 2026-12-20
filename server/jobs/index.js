@@ -20,8 +20,8 @@ const { dispatch, cancel, stdin, createJobFrames } = require('./dispatch');
 const store = require('./store');
 const { json } = require('../util');
 
-function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now() }) {
-    const frames = createJobFrames({ db: getDb, usage, log, now });
+function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now(), outbox = null }) {
+    const frames = createJobFrames({ db: getDb, usage, log, now, outbox });
     const present = ({ job, sent }) => ({ job: presentJob(job), sent });
     return {
         frames,

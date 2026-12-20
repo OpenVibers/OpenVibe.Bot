@@ -23,6 +23,7 @@ const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
 const store = require('./store');
 const metering = require('./metering');
+const { emitActivity } = require('../events/ai-activity');
 const { fail, json } = require('../util');
 
 const JOB = 'platform.job@1';
@@ -183,7 +184,7 @@ async function cancel(db, jobId, { link, now = () => Date.now() } = {}) {
  * detail) } for the device's socket; a frame naming a job of another device is answered bot.unknown_job and
  * changes nothing.
  */
-function createJobFrames({ db: getDb, usage = null, log = console, now = () => Date.now() }) {
+function createJobFrames({ db: getDb, usage = null, log = console, now = () => Date.now(), outbox = null }) {
     const rings = new Map();   // job id → { nodeId, chunks, bytes, lastSeq, dropped }
     const kick = () => { if (usage) usage.kick(); };
 
@@ -302,6 +303,8 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
             const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
             await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
+            // AI at work (item 172): the first succeeded exit counts once, anonymously, in this transaction.
+            await emitActivity(outbox, t, { state: store.stateOfExit(msg.reason, msg.code), wallMs, atMs: now(), jobId: row.id });
             return true;
         });
         if (!known) return unknown(link, msg.id);
