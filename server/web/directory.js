@@ -126,7 +126,24 @@ const ownerName = (o) => (o && o.username ? `@${o.username}` : 'an OpenVibe memb
 function shell({ config, path, title, description, body }) {
     const parent = path.startsWith('/models/') ? { name: 'Models', url: config.baseUrl + '/models' } : { name: 'Robots', url: config.baseUrl + '/robots' };
     const crumbs = [{ name: 'Home', url: config.baseUrl + '/' }, ...(path !== '/robots' && path !== '/models' ? [parent] : []), { name: title, url: config.baseUrl + path }];
-    return framePage({ jsonLd: require('openvibe-shared/seo').jsonLd.breadcrumbs(crumbs), config, title: `${title} · OpenVibe.Bot`, description, canonicalPath: path, head: '<link rel="stylesheet" href="/directory.css">', body: `<main id="main" class="dir">${body}</main>` });
+    // The suffix is appended only when the whole title still fits the 60-char budget the shared head enforces:
+    // a long model or robot name keeps its full name and label instead of losing the site name to the clip.
+    const full = `${title} · OpenVibe.Bot`;
+    return framePage({ jsonLd: require('openvibe-shared/seo').jsonLd.breadcrumbs(crumbs), config, title: full.length <= 60 ? full : title, description, canonicalPath: path, head: '<link rel="stylesheet" href="/directory.css">', body: `<main id="main" class="dir">${body}</main>` });
+}
+
+/** A model page title that keeps the full model name and a meaningful label inside 60 chars including the site
+ * suffix where it fits: "robot profile" for short names, "profile" when the suffix needs the room (the stock
+ * Adeept mecanum name fills the budget exactly), and no suffix for long community names. */
+function modelTitle(name) {
+    const suffix = ' · OpenVibe.Bot';
+    for (const label of [' robot profile', ' profile']) {
+        if ((name + label + suffix).length <= 60) return name + label;
+    }
+    for (const label of [' robot profile', ' profile']) {
+        if ((name + label).length <= 60) return name + label;
+    }
+    return name;
 }
 
 function modelCard(m) {
@@ -222,7 +239,7 @@ ${model.community ? `<section class="dir-sec card"><h2>From the community</h2><p
 <li>Check it on your machine before you install the driver (OpenVibe Link v0.6.0 or later): <code>openvibe-link profile verify ${esc(model.id)}${model.community.key_id ? ` --key-id ${esc(model.community.key_id)}` : ''}</code></li></ul>
 <p class="muted">Install the driver from its source on the robot's computer; OpenVibe.Bot never runs it.</p></section>` : ''}
 <section class="dir-sec card"><h2>Safety</h2><p class="muted">Every command passes Bot's gate: roles, the owner's limits and cooldowns. A Stop is one optional button that sends the robot's own stop command; the tray's own Stop stays local. The device stops the motors by itself when commands stop arriving, without asking the network.</p></section>`;
-    return shell({ config, path: `/models/${model.id}`, title: `${model.name} robot profile`, description: `${model.name} on OpenVibe.Bot: how it connects, the panel it gets and how to set it up.`, body });
+    return shell({ config, path: `/models/${model.id}`, title: modelTitle(model.name), description: `${model.name} on OpenVibe.Bot: how it connects, the panel it gets and how to set it up.`, body });
 }
 
 // ── GET /r/:id ──────────────────────────────────────────────────────────────────────────────────────
@@ -335,4 +352,4 @@ ${pending.length ? `<ul class="dir-list">${pending.map((s) => submissionRow(s, {
     return shell({ config, path: '/robots/submissions', title: 'Community robots', description: 'Community robot profiles on OpenVibe.Bot.', body });
 }
 
-module.exports = { renderSubmit, renderSubmissions, renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, modelOf, sortModels, MODELS, CONNECT, CAPABILITY_WORDS };
+module.exports = { renderSubmit, renderSubmissions, renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, modelOf, modelTitle, sortModels, MODELS, CONNECT, CAPABILITY_WORDS };
