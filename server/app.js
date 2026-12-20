@@ -132,6 +132,12 @@ function createApp(opts = {}) {
     // nothing mounted, nothing sent.
     const analytics = opts.analytics !== undefined ? opts.analytics : require('./analytics').createAnalyticsCollector({ config, fetchImpl, log });
     if (analytics) app.use(analytics);
+    // ── The one feed (openvibe-shared/feed-source): Bot's newest publicly listed robots at
+    // GET /api/v1/feed/public, before the API routers below (they answer only their own paths).
+    {
+        const { createBotFeed, FEED_PATH } = require('./web/feed-source');
+        app.get(FEED_PATH, createBotFeed({ domain, config, log }));
+    }
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
