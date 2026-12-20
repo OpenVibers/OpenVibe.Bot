@@ -127,6 +127,11 @@ function createApp(opts = {}) {
     const release = require('openvibe-shared/release').createRelease({ service: 'bot', root: path.join(__dirname, '..') });
 
     const app = express();
+    // Server request analytics to Network's P1 ingest (server/analytics.js, plan-analytics-1219 P1):
+    // created once at boot from ANALYTICS_INGEST_URL. Unset (tests, drills, not yet turned on) → null,
+    // nothing mounted, nothing sent.
+    const analytics = opts.analytics !== undefined ? opts.analytics : require('./analytics').createAnalyticsCollector({ config, fetchImpl, log });
+    if (analytics) app.use(analytics);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
@@ -344,7 +349,7 @@ function createApp(opts = {}) {
         return res.status(500).type('text/plain').send('Something went wrong\n');
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape, analytics });
     return app;
 }
 

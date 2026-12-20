@@ -34,7 +34,7 @@ async function main() {
     const valkey = createValkey({ url: config.valkey.url, prefix: config.valkey.prefix });
 
     const app = createApp({ config, db, valkey, registry });
-    const { domain, keys, outbox, usage, meter, hub, offers, sim, onvif, routines, webhooks, claims, setupKeys, stageTape } = app.locals;
+    const { domain, keys, outbox, usage, meter, hub, offers, sim, onvif, routines, webhooks, claims, setupKeys, stageTape, analytics } = app.locals;
     keys.start().catch(() => { /* logged by the JWKS client */ });
 
     const timers = [];
@@ -105,6 +105,7 @@ async function main() {
             () => onvif.stopAll(),
             () => hub.close().catch(() => {}),
             () => outbox.stop(),
+            () => { if (analytics) return analytics.stop(); },
             () => usage.stop(),
             () => meter.close().catch(() => {}),
             () => { if (subscriptions) subscriptions.stop(); },
