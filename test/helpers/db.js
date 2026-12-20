@@ -17,9 +17,15 @@ const pgAvailable = () => !!(process.env.OV_TEST_PG_URL && process.env.OV_TEST_P
 
 async function testDb({ store = process.env.BOT_TEST_STORE || 'pglite', max = 4 } = {}) {
     if (store !== 'pg') {
-        const db = createDb({ pglite: true, service: 'bot-test', log: quiet });
-        await db.migrate({ dir: MIGRATIONS, log: quiet, windowDays: 0 });
-        return { db, store: 'pglite', close: () => db.close().catch(() => {}) };
+        // The SDK snapshot (openvibe-sdk/testing, as Blog/Actor/Billing use): a migrated database is built
+        // once per migration set and loaded from a data-dir snapshot afterwards, instead of re-running every
+        // migration here. Bot has always migrated with windowDays: 0 (contracts run at once, not after the
+        // SDK's default 7-day N-1 window), and createTestDb takes no migrate options, so re-run the (then
+        // already-applied, hence cheap) migrate with Bot's window right after the load.
+        const { createTestDb } = require('openvibe-sdk/testing');
+        const t = await createTestDb({ migrations: MIGRATIONS, store: 'pglite', service: 'bot', max, log: quiet });
+        await t.db.migrate({ dir: MIGRATIONS, log: quiet, windowDays: 0 });
+        return t;
     }
     if (!pgAvailable()) throw new Error('store pg needs OV_TEST_PG_URL and OV_TEST_PG_DIRECT_URL (openvibe-sdk scripts/test-services.sh up)');
     const name = `bot_t${process.pid}_${crypto.randomBytes(4).toString('hex')}`;

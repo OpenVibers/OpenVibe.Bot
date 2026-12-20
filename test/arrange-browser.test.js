@@ -71,7 +71,7 @@ const server = http.createServer((req, res) => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     try {
         const p = await h.openPage(browser, await browser.newContext(), { width: 390, height: 800 });
-        await p.goto(base + '/panel/r1', { maxMs: 8000 });
+        await p.goto(base + '/panel/r1', { quietMs: 150, maxMs: 8000 });
         const until = async (expr) => { const end = Date.now() + 8000; while (Date.now() < end) { const v = await p.evaluate(expr); if (v) return v; await wait(50); } return false; };
         const evalv = (expr) => p.evaluate(expr);
         assert.ok(await until(`!!document.querySelector('[data-arrange]')`), 'the Arrange button is there');
@@ -104,9 +104,9 @@ const server = http.createServer((req, res) => {
         const ctx2 = await browser.newContext();
         const p2 = await h.openPage(browser, ctx2, { width: 390, height: 800 });
         const p2until = async (expr) => { const end = Date.now() + 8000; while (Date.now() < end) { const v = await p2.evaluate(expr); if (v) return v; await wait(50); } return false; };
-        await p2.goto(base + '/panel/r1', { maxMs: 8000 });
+        await p2.goto(base + '/panel/r1', { quietMs: 150, maxMs: 8000 });
         await p2.evaluate(`localStorage.setItem('ov-bot-pad-prefs', JSON.stringify({ hand: 'left', size: 'l', readouts: 'off' }))`);
-        await p2.goto(base + '/panel/r1', { maxMs: 8000 });
+        await p2.goto(base + '/panel/r1', { quietMs: 150, maxMs: 8000 });
         assert.ok(await p2until(`localStorage.getItem('ov-bot-pad-prefs') === null`), 'the old store is retired after one migration');
         const migrated = JSON.parse(await p2.evaluate(`document.getElementById('ov-arrange-data').textContent`));
         assert.strictEqual(migrated.layout.parts.find((p) => p.id === 'stop').visible, false, 'Stop stays off in a migrated layout');
