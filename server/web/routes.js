@@ -58,7 +58,7 @@ const { createScreenShares } = require('../screen-shares');
 const { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage, renderStagePage } = require('./docs');
 const { renderSdCard } = require('./sd-card');
 const { checkProfile } = require('../profiles');
-const { renderHome, renderUpdates, renderNotFound, HOME_CSP } = require('./home');
+const { renderHome, renderUpdates, renderNotFound, framePage, HOME_CSP } = require('./home');
 const { renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, renderSubmit, renderSubmissions, modelOf, sortModels } = require('./directory');
 const { createNetworkReads } = require('./network-reads');
 const { LICENSES } = require('../submissions');
@@ -73,7 +73,7 @@ const SITE_TAGLINE = 'An open control panel for robots';
 // are Disallowed in robots.txt; the API and sign-in are not pages, and neither is /install (a 302 to the installer
 // script: a sitemap that lists a redirect wastes the crawl on it).
 // 12-15: /setup/sd-card (a robot from a blank microSD card) was described to AI crawlers but in no sitemap.
-const PUBLIC_PAGES = ['/', '/try', '/robots', '/models', '/setup/sd-card', '/docs', '/docs/stage', '/docs/drivers', '/docs/profiles', '/docs/automation', '/docs/computers', '/updates', '/terms', '/privacy', '/dmca'];
+const PUBLIC_PAGES = ['/', '/try', '/robots', '/models', '/setup/sd-card', '/docs', '/docs/stage', '/docs/drivers', '/docs/profiles', '/docs/automation', '/docs/computers', '/updates', '/glossary', '/terms', '/privacy', '/dmca'];
 // The public pages an AI crawler can read, for /llms.txt and /llms-full.txt (llmstxt.org). Same pages as the
 // sitemap minus /install (a 302 to the installer script, not a page); no signed-in or per-robot page, nothing
 // under the API or /internal. `note` is the one-line llms.txt entry, `text` the page's full text in llms-full.txt,
@@ -496,6 +496,21 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/docs', frameCsp, (req, res) => res.type('html').send(renderDocsIndex({ config })));
     // What shipped on this site: the shared update log, as on every OpenVibe site.
     r.get('/updates', frameCsp, (req, res) => res.type('html').send(renderUpdates({ config })));
+    // /glossary (plan-link-graph-1218 piece 7): the network term registry rendered as this site's own
+    // glossary page. The client caches by TTL and serves its last good entry on a failed refresh; with
+    // nothing cached a registry outage answers an honest 503 instead of inventing terms.
+    const termsClient = require('./terms').createTermsClient({ networkUrl: config.network.url });
+    r.get('/glossary', frameCsp, async (req, res) => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch { return res.status(503).type('html').send(framePage({ config, title: 'Glossary unavailable', canonicalPath: '/glossary', noindex: true, body: `<main id="main" class="page"><h1>Glossary unavailable</h1><p>The network term registry could not be read just now. Please try again in a few minutes.</p></main>` })); }
+        const jsonLd = [seo.jsonLd.itemList('OpenVibe glossary', data.terms.slice(0, 50).map((term) => ({ name: term.label, url: term.url })), { url: `${String(config.baseUrl).replace(/\/+$/, '')}/glossary` })];
+        return res.type('html').send(framePage({
+            config, title: 'Glossary', description: 'Every term OpenVibe links to, from the network term registry: sites, concepts, products, services and features.',
+            canonicalPath: '/glossary', jsonLd,
+            body: `<main id="main" class="page">${require('./glossary').glossaryBody(data)}</main>`,
+        }));
+    });
     r.get('/docs/drivers', frameCsp, (req, res) => res.type('html').send(renderDriversPage({ config })));
     r.get('/docs/profiles', frameCsp, (req, res) => res.type('html').send(renderProfilesPage({ config })));
     r.get('/docs/automation', frameCsp, (req, res) => res.type('html').send(renderAutomationPage({ config })));
