@@ -56,7 +56,9 @@ assert.strictEqual(`${modelTitle(ADEEPT)} · OpenVibe.Bot`.length, 60, 'stock Ad
 assert.strictEqual(modelTitle(LONG_NAME), `${LONG_NAME} robot profile`);
 assert.ok(modelTitle(LONG_NAME).length <= 60, 'long community title fits without the suffix');
 const HUGE_NAME = 'A very long community robot name that goes on and on and onward';
-assert.strictEqual(modelTitle(HUGE_NAME), HUGE_NAME, 'a name beyond every label keeps the bare name (the shared clip is the last resort)');
+assert.ok(modelTitle(HUGE_NAME).endsWith(' profile'), 'a name beyond every label still reserves the label space');
+assert.ok(modelTitle(HUGE_NAME).length <= 60, `huge-name title within 60 chars (${modelTitle(HUGE_NAME).length})`);
+assert.ok(HUGE_NAME.startsWith(modelTitle(HUGE_NAME).replace(/ profile$/, '')), 'huge-name title clips the name on a word boundary, never mid-word');
 
 function renderedModel(name) {
     return renderModel({
@@ -100,35 +102,57 @@ const { boot, check, done } = require('./helpers/app');
         await t.db.query('INSERT INTO robot_profiles (id, version, profile, created_at) VALUES ($1, 1, $2, $3)',
             [longProfile.id, JSON.stringify(longProfile), new Date().toISOString()]);
 
+        // Boundary lengths (review round 2): 52 fits name + " profile" exactly; 53 and 60 must reserve the
+        // label by clipping the name in the TITLE only; beyond 60 the same. The full name stays in the
+        // heading/body and at the head of the description at every length.
+        const boundary = [
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel zz', 52],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel xyz', 53],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India y zz', 60],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India y zz extra words here x', 79],
+        ];
+        for (const [name, len] of boundary) {
+            assert.strictEqual(name.length, len, `boundary name is ${len} chars: ${name}`);
+            const p = { ...base, id: `community.b${len}`, name };
+            await t.db.query('INSERT INTO robot_profiles (id, version, profile, created_at) VALUES ($1, 1, $2, $3)',
+                [p.id, JSON.stringify(p), new Date().toISOString()]);
+        }
+
         const cases = [
             { path: '/models/sim.rover', name: 'Simulated rover', title: 'Simulated rover robot profile · OpenVibe.Bot' },
             { path: '/models/adeept.adr036.mecanum', name: ADEEPT, title: `${ADEEPT} profile · OpenVibe.Bot` },
             { path: '/models/community.kitchen-rover-deluxe', name: LONG_NAME, title: `${LONG_NAME} robot profile` },
+            ...boundary.map(([name, len]) => ({ path: `/models/community.b${len}`, name, title: null })),
         ];
         for (const c of cases) {
-            await check(`served ${c.path}: title, OG and Twitter keep the full name and label`, async () => {
+            let servedTitle = c.title;
+            await check(`served ${c.path}: title fields keep the label, full name stays in page and description`, async () => {
                 const res = await fetch(t.base + c.path);
                 assert.strictEqual(res.status, 200);
                 const html = await res.text();
-                assert.strictEqual(titleOf(html), c.title);
-                assert.strictEqual(metaOf(html, 'og:title'), c.title);
-                assert.strictEqual(metaOf(html, 'twitter:title'), c.title);
-                assert.ok(titleOf(html).length <= 60, 'served title within 60 chars');
-                assert.ok(titleOf(html).includes(c.name), 'served title keeps the full model name');
-                assert.ok(/profile/.test(titleOf(html)), 'served title keeps a meaningful label');
+                servedTitle = titleOf(html);
+                if (c.title) assert.strictEqual(servedTitle, c.title);
+                // The actual title fields (HTML, OG, X) — not a substring search of the body.
+                assert.strictEqual(metaOf(html, 'og:title'), servedTitle, 'OG title equals the HTML title');
+                assert.strictEqual(metaOf(html, 'twitter:title'), servedTitle, 'Twitter title equals the HTML title');
+                assert.ok(servedTitle.length <= 60, `served title within 60 chars (${servedTitle.length})`);
+                assert.ok(/(^| )profile( · OpenVibe\.Bot)?$/.test(servedTitle), `served title ends with the profile label: ${servedTitle}`);
+                assert.ok(html.includes(c.name), 'full model name survives in the page heading/body');
+                assert.ok(metaOf(html, 'description').startsWith(`${c.name} on OpenVibe.Bot:`), 'full model name survives at the head of the description');
+                if (c.name.length + ' profile'.length <= 60) assert.ok(servedTitle.includes(c.name), 'served title keeps the full name whenever name + label fits');
             });
             for (const [variant, url, headers] of [
                 ['.md', `${c.path}.md`, {}],
                 ['Accept', c.path, { accept: 'text/markdown' }],
                 ['?format=markdown', `${c.path}?format=markdown`, {}],
             ]) {
-                await check(`served ${c.path} via ${variant}: Markdown twin keeps the full name and label`, async () => {
+                await check(`served ${c.path} via ${variant}: Markdown twin carries the title field and full name`, async () => {
                     const res = await fetch(t.base + url, { headers });
                     assert.strictEqual(res.status, 200);
                     assert.match(res.headers.get('content-type') || '', /^text\/markdown/);
                     const md = await res.text();
                     assert.ok(md.includes(c.name), `${variant} twin keeps the full model name`);
-                    assert.ok(md.includes('profile'), `${variant} twin keeps the profile label`);
+                    assert.ok(servedTitle && md.includes(servedTitle), `${variant} twin carries the exact title field (label reserved): ${servedTitle}`);
                 });
             }
         }

@@ -132,9 +132,11 @@ function shell({ config, path, title, description, body }) {
     return framePage({ jsonLd: require('openvibe-shared/seo').jsonLd.breadcrumbs(crumbs), config, title: full.length <= 60 ? full : title, description, canonicalPath: path, head: '<link rel="stylesheet" href="/directory.css">', body: `<main id="main" class="dir">${body}</main>` });
 }
 
-/** A model page title that keeps the full model name and a meaningful label inside 60 chars including the site
- * suffix where it fits: "robot profile" for short names, "profile" when the suffix needs the room (the stock
- * Adeept mecanum name fills the budget exactly), and no suffix for long community names. */
+/** A model page title that keeps a meaningful label inside 60 chars at every name length: "robot profile" plus
+ * the site suffix for short names, "profile" plus suffix when the suffix needs the room (the stock Adeept
+ * mecanum name fills the budget exactly), name + label with no suffix for mid-length names, and for names too
+ * long for any label the name is clipped on a word boundary with the label's space reserved — the full name
+ * always survives in the page heading and at the head of the description. */
 function modelTitle(name) {
     const suffix = ' · OpenVibe.Bot';
     for (const label of [' robot profile', ' profile']) {
@@ -143,7 +145,11 @@ function modelTitle(name) {
     for (const label of [' robot profile', ' profile']) {
         if ((name + label).length <= 60) return name + label;
     }
-    return name;
+    const budget = 60 - ' profile'.length;
+    let cut = String(name).slice(0, budget);
+    const at = cut.lastIndexOf(' ');
+    if (at > 0) cut = cut.slice(0, at);
+    return `${cut.trimEnd()} profile`;
 }
 
 function modelCard(m) {
