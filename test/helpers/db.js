@@ -5,12 +5,12 @@
  * deadlock with another schema's concurrent index build. The SDK's seed callback uses its dedicated owner role.
  */
 const { createTestDb, pgAvailable } = require('openvibe-sdk/testing');
-const { MIGRATIONS, migrateOwner } = require('../../server/db');
+const { MIGRATIONS } = require('../../server/db');
 
 function testDb({ store = process.env.BOT_TEST_STORE || 'pglite', max = 4 } = {}) {
     const options = { service: 'bot', store, max };
     return createTestDb(store === 'pg'
-        ? { ...options, seed: (owner) => migrateOwner(owner, { dir: MIGRATIONS }) }
+        ? { ...options, seed: (owner) => owner.migrate({ dir: MIGRATIONS }) }
         : { ...options, migrations: MIGRATIONS });
 }
 
