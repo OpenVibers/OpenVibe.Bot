@@ -62,7 +62,9 @@ function activityOf(input = {}) {
         kind,
         site: 'bot',
         at,
-        counts: { actions: 1, minutes: Math.round((Number(wallMs) || 0) / MINUTE_MS) },
+        // Every started minute of the work counts (61 s is 2 minutes), as main's producer and Billing's per-second
+        // usage do: rounding to nearest would drop up to half a minute of real work from every job.
+        counts: { actions: 1, minutes: Math.ceil(Math.max(0, Number(wallMs) || 0) / MINUTE_MS) },
         actor: null,
     };
 }

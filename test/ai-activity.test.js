@@ -40,7 +40,13 @@ function eventsAccepts(env, service) {
         assert.strictEqual(kindOf(job), null, `${JSON.stringify(job)} is not labelled: Bot cannot tell what it did`);
     }
     const p = activityOf({ state: 'succeeded', wallMs: 61000, atMs: AT, publicWork: true, kind: 'coding_task' });
-    assert.deepStrictEqual(p, { kind: 'coding_task', site: 'bot', at: '2026-12-20T10:00:00.000Z', counts: { actions: 1, minutes: 1 }, actor: null });
+    assert.deepStrictEqual(p, { kind: 'coding_task', site: 'bot', at: '2026-12-20T10:00:00.000Z', counts: { actions: 1, minutes: 2 }, actor: null },
+        'positive-partial-minute: 61 s of eligible work is 2 started minutes, not 1');
+    for (const [wallMs, minutes] of [[0, 0], [1, 1], [29999, 1], [30000, 1], [60000, 1], [60001, 2], [89999, 2], [90000, 2], [120001, 3], [-5, 0]]) {
+        const counted = activityOf({ state: 'succeeded', wallMs, atMs: AT, publicWork: true, kind: 'agent_work' });
+        assert.strictEqual(counted.counts.minutes, minutes, `${wallMs} ms counts ${minutes} started minutes`);
+        assert.ok(validate('ai.activity@1', counted).valid, `the ${wallMs} ms payload is a valid ai.activity@1`);
+    }
     assert.ok(validate('ai.activity@1', p).valid, 'the pinned ai.activity@1 validator accepts the payload');
     for (const [why, input] of [
         ['unattested work names nothing', { state: 'succeeded', wallMs: 61000, atMs: AT, publicWork: false, kind: 'coding_task' }],
@@ -55,6 +61,18 @@ function eventsAccepts(env, service) {
     assert.strictEqual(ulidTime(env.event_id.slice(4)), Date.parse('2026-12-20T10:00:00.000Z'), 'the event_id ULID carries the minute only');
     assert.match(env.trace_id, /^[0-9a-f]{32}$/);
     assert.strictEqual(eventsAccepts(env, 'bot'), null, 'Events accepts the envelope from Bot');
+
+    // Bot's migrations: one number each, so main's 0054-0056 and the public-work column never share a number (a shared
+    // number orders by name and leaves one of the two unapplied where the other already ran).
+    {
+        const fs = require('fs');
+        const { MIGRATIONS } = require('../server/db');
+        const numbers = fs.readdirSync(MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f)).map((f) => f.slice(0, 4));
+        const twice = numbers.filter((n, i) => numbers.indexOf(n) !== i);
+        assert.deepStrictEqual(twice, [], `each migration number is used once: ${twice.join(', ')}`);
+        const publicWork = fs.readdirSync(MIGRATIONS).filter((f) => /public_work/.test(f));
+        assert.deepStrictEqual(publicWork, ['0057_job_public_work.sql'], 'the public-work column comes after main\'s 0056');
+    }
 
     // The switch is off by default, and an off (or consent-less) producer never asks or queues.
     assert.strictEqual(loadConfig({ NODE_ENV: 'test' }).aiActivity.enabled, false, 'BOT_AI_ACTIVITY is off by default');
@@ -96,6 +114,14 @@ function eventsAccepts(env, service) {
     const activities = () => t.outboxRows('ai.activity');
     const dispatchAs = (sub, body) => t.call('POST', '/api/v1/jobs', { sub, cap: ['bot.job.dispatch'], body });
     const runCall = (method, p, body) => t.call(method, p, { sub: 'svc:run', cap: ['bot.job.dispatch'], body });
+    // The reply checked against the pinned bot.job-dispatch-result@1, apart from main's `args_ended` (#803), which Contracts
+    // 0.487.0 does not name yet; everything this change touches stays strict, and public_work is never in it.
+    const strictReply = (body) => {
+        assert.ok(!JSON.stringify(body).includes('public_work'), 'public_work is never in the reply');
+        if (!body || !body.job || !('args_ended' in body.job)) return validate('bot.job-dispatch-result@1', body);
+        const { args_ended: _ended, ...job } = body.job;
+        return validate('bot.job-dispatch-result@1', { ...body, job });
+    };
     const caps = (serveOthers = false) => ({ worker: { capabilities: ['worker:function', 'worker:code'], runtime_classes: ['function', 'code'], ...(serveOthers ? { serve_others: true } : {}) } });
 
     async function nodeFor(owner, { serveOthers = false } = {}) {
@@ -115,7 +141,7 @@ function eventsAccepts(env, service) {
         const run = async (job, { subject = `user:${owner.subject}`, publicWork } = {}) => {
             const r = await runCall('POST', '/api/v1/jobs', { node_id: deviceId, job, project_id: PROJECT, subject, ...(publicWork === undefined ? {} : { public_work: publicWork }) });
             assert.strictEqual(r.status, 201, r.text);
-            const v = validate('bot.job-dispatch-result@1', r.json);
+            const v = strictReply(r.json);
             assert.ok(v.valid, `the dispatch answer keeps the strict job reply contract: ${JSON.stringify(v.errors)}`);
             await c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
             say('ack', { id: job.id });
@@ -141,7 +167,7 @@ function eventsAccepts(env, service) {
         await owned.run(job, { publicWork: true });
         assert.strictEqual((await row(job.id)).public_work, true, 'Run\'s attestation is recorded on the job row');
         const state = await runCall('GET', `/api/v1/jobs/${job.id}`);
-        assert.ok(validate('bot.job-dispatch-result@1', state.json).valid, 'GET /api/v1/jobs/:id keeps the contract too');
+        assert.ok(strictReply(state.json).valid, 'GET /api/v1/jobs/:id keeps the contract too');
         assert.ok(!('public_work' in state.json.job), 'public_work is never in the reply');
         // The same job id again with another answer is another job.
         const flip = await runCall('POST', '/api/v1/jobs', { ...body, public_work: false });
@@ -156,6 +182,7 @@ function eventsAccepts(env, service) {
     await check('the owned public coding job counts once, minute-rounded everywhere, and Events accepts it', async () => {
         const [ev] = await activities();
         assert.strictEqual(ev.payload.kind, 'coding_task');
+        assert.deepStrictEqual(ev.payload.counts, { actions: 1, minutes: 2 }, 'positive-partial-minute: the 61 s job counts 2 started minutes');
         assert.ok(validate('ai.activity@1', ev.payload).valid);
         assert.strictEqual(ev.visibility, 'internal');
         assert.deepStrictEqual(ev.subject, { type: 'service', id: 'bot' });
