@@ -62,18 +62,24 @@ const servesOthers = (device) => !!(device && device.shared_jobs && (json(device
 /** Is the stored row this request? Its typed identity (./ended-args): a long text by its hash, even after it left the row. */
 const sameRequest = (row, job) => canonical(identity(json(row.job, {}), json(row.args_ended, null))) === canonical(identity(job));
 /**
- * Send a stored job that is still queued and uncancelled, and mark it sent, under the row's lock: a cancel or refusal
- * waits for it, or comes first and nothing goes out. So a job that ends with sent_at unset was never sent and can never
- * run, and its long arguments may leave the row (migrations/0054_job_args_end.sql). What goes out is the stored job,
- * framed by frameOf(row); emit(frame) says whether it left. → sent
+ * Send a stored job that is still queued and uncancelled. First the send begins, durably (store.beginSend, committed on
+ * its own): from then on the row says the frame may be at the Link. Then, under the row's lock, the job goes out only if
+ * it is still queued and uncancelled, and the outcome is recorded in the same transaction (store.settleSend: sent_at when
+ * it left). A cancel or refusal waits for that, or comes first and nothing goes out. If emit throws, or the record rolls
+ * back, the send stays unsettled: a cancel still asks the Link to stop the job, and its long arguments stay until the
+ * Link's own end. So only a job that ends with sent_at unset and no send unsettled was never sent and can never run
+ * (migrations/0054_job_args_end.sql). What goes out is the stored job, framed by frameOf(row); emit(frame) says whether
+ * it left (false: nothing was written to the socket). Called outside a transaction, so the beginning commits first. → sent
  */
-const sendQueued = (db, id, nodeId, frameOf, emit, at) => db.tx(async (t) => {
-    const row = await store.ofNode(t, id, nodeId, { lock: true });
-    if (!row || row.state !== 'queued' || row.cancel_requested) return false;
-    if (!emit(frameOf(row))) return false;
-    await store.markSent(t, row.id, at());
-    return true;
-});
+async function sendQueued(db, id, nodeId, frameOf, emit, at) {
+    if (!await store.beginSend(db, id, nodeId)) return false;
+    return db.tx(async (t) => {
+        const row = await store.ofNode(t, id, nodeId, { lock: true });
+        const sent = !!row && row.state === 'queued' && !row.cancel_requested && !!emit(frameOf(row));
+        await store.settleSend(t, id, at(), sent);
+        return sent;
+    });
+}
 
 /** The person a job is for (`user:usr_…` → usr_…), or null for a service's or nobody's. */
 const personOf = (subject) => (typeof subject === 'string' && /^user:usr_/.test(subject) ? subject.slice('user:'.length) : null);
@@ -192,7 +198,8 @@ async function cancel(db, jobId, { link, now = () => Date.now() } = {}) {
     const row = await store.requestCancel(db, String(jobId), now());
     if (!row) fail(404, 'bot.job_not_found', 'no such job');
     let sent = false;
-    if (row.sent_at != null && row.exit_reason == null && row.finished_at == null) sent = !!(link && link.sendToDevice(row.node_id, { type: 'job_cancel', id: row.id }));
+    // Sent, or maybe sent (a send whose outcome was never recorded): the Link may hold it.
+    if (store.maybeSent(row) && row.exit_reason == null && row.finished_at == null) sent = !!(link && link.sendToDevice(row.node_id, { type: 'job_cancel', id: row.id }));
     return { job: row, sent };
 }
 

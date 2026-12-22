@@ -9,11 +9,20 @@
 -- Surely ended, and only then:
 --   exit_reason set           the Link's job_exit, its own last word; also when it changes no state (a cancelled job's
 --                             cancelled exit)
---   args_ended set            the Link refused it (nack; server/jobs/store.js markNacked sets '{}')
---   ended, never sent         a cancel or refusal before the job frame ever went out: it can never run (the send is
---                             claimed under the row's lock, server/jobs/dispatch.js)
--- Not a cancel or Bot's own refusal of a job already sent: the Link may hold it and start it (job_started → running).
+--   args_ended set            the Link refused it (a nack; server/jobs/store.js markRefused { nacked } sets '{}')
+--   ended, never sent         a cancel or refusal while no job frame can have gone out: sent_at unset and no send
+--                             unsettled (sends_unsettled = 0), so it can never run
+-- Not a cancel or Bot's own refusal of a job that was, or may have been, sent: the Link may hold it and start it
+-- (job_started → running). A later nack still ends it (markRefused { nacked } on a row Bot already refused).
+--
+-- sends_unsettled counts the job frames whose send began and whose outcome is not recorded yet. server/jobs/dispatch.js
+-- sendQueued commits +1 before the frame can go out, then, under the row's lock, sends or not and records it with -1 (and
+-- sent_at when it went out) in one transaction. A send that raised, or whose record rolled back, leaves the count up: the
+-- frame may be at the Link, so a cancel still asks it to stop and the text stays until the Link's own end. Rows from
+-- before this column have it NULL, unknown, and never take the never-sent branch; new rows start at 0.
 ALTER TABLE run_jobs ADD COLUMN IF NOT EXISTS args_ended jsonb;
+ALTER TABLE run_jobs ADD COLUMN IF NOT EXISTS sends_unsettled integer;
+ALTER TABLE run_jobs ALTER COLUMN sends_unsettled SET DEFAULT 0;
 
 CREATE FUNCTION run_job_ended() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE gone jsonb;
@@ -31,5 +40,5 @@ BEGIN
 END $$;
 CREATE TRIGGER run_job_ended BEFORE UPDATE ON run_jobs FOR EACH ROW
     WHEN (jsonb_typeof(NEW.job->'args') = 'object' AND (NEW.exit_reason IS NOT NULL OR NEW.args_ended IS NOT NULL
-        OR (NEW.sent_at IS NULL AND NEW.state IN ('succeeded', 'failed', 'cancelled', 'expired'))))
+        OR (NEW.sent_at IS NULL AND NEW.sends_unsettled = 0 AND NEW.state IN ('succeeded', 'failed', 'cancelled', 'expired'))))
     EXECUTE FUNCTION run_job_ended();

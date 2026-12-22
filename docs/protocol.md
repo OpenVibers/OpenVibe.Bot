@@ -427,7 +427,7 @@ against `platform.job-frame@1` from the pinned openvibe-contracts; an invalid on
 | direction | type | fields | Bot's part |
 |---|---|---|---|
 | server → device | `job` | `job` (platform.job@1) | sent by `dispatch` when the device is connected, and resent on every reconnect while unacked. Never sent for a `class` missing from the device's stored `capabilities.worker.runtime_classes` (dispatch answers `409 bot.class_unadvertised`; a queued job whose class is no longer advertised fails with `fault_code` `bot.class_unadvertised`) |
-| server → device | `job_cancel` | `id` | sent by `cancel` if the job was sent and has not ended; resent on a reconnect and when a `job_started` or `ack` crosses it. A job not yet started is `cancelled` at once; a cancelled job is never sent again |
+| server → device | `job_cancel` | `id` | sent by `cancel` if the job was sent, or may have been (a send that began and whose outcome was never recorded), and has not ended; resent on a reconnect and when a `job_started` or `ack` crosses it. A job not yet started is `cancelled` at once; a cancelled job is never sent again |
 | server → device | `job_exit_ack` | `id` | after every reading of the job is committed to `run_usage_outbox`; the Link then forgets the job and stops resending its `job_exit` |
 | device → server | `ack` / `nack` | `id`, `fault_code` | the Link accepted (`placed`) or refused (`failed`, `fault_code` kept) the job |
 | device → server | `job_started` | `id, started_ms` | `running`; the first `started_ms` anchors every second and never changes |

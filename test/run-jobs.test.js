@@ -194,6 +194,92 @@ const PROJECT = `prj_${ids.ulid()}`;
         assert.deepStrictEqual((await row(job.id)).job.args, job.args, 'whole: the Link holds it and may start it');
     });
 
+    await check('a send that raised, or whose record rolled back, stays maybe sent: a cancel still reaches the Link and the text stays', async () => {
+        const n = await node();
+        const args = { audio_b64: longText('G') };
+        // The frame left, then the socket write raised.
+        const raised = newJob({ args });
+        const throwing = { sendToDevice: (id, f) => { t.hub.sendToDevice(id, f); throw new Error('the socket write raised'); } };
+        await assert.rejects(dispatch(t.db, n.deviceId, raised, { link: throwing, project: PROJECT, subject: SUBJECT }), /raised/);
+        // The frame left, then recording it rolled back.
+        const lost = newJob({ args });
+        const failing = new Proxy(t.db, { get: (db, k) => (k !== 'tx' ? db[k] : (fn, o) => db.tx((tx) => fn(new Proxy(tx, {
+            get: (x, m) => (m !== 'exec' ? x[m] : (sql, v) => (/sent_at/.test(sql) ? Promise.reject(new Error('the record rolled back')) : x.exec(sql, v))),
+        })), o)) });
+        await assert.rejects(dispatch(failing, n.deviceId, lost, { link: t.hub, project: PROJECT, subject: SUBJECT }), /rolled back/);
+        for (const job of [raised, lost]) {
+            await n.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
+            assert.strictEqual((await row(job.id)).sent_at, null, 'no record that it went out');
+            const { job: cancelled, sent } = await cancel(t.db, job.id, { link: t.hub });
+            assert.strictEqual(cancelled.state, 'cancelled');
+            assert.strictEqual(sent, true, 'the Link may hold it, so it is asked to stop it');
+            await n.c.waitFor((m) => m.type === 'job_cancel' && m.id === job.id);
+            assert.deepStrictEqual((await row(job.id)).job.args, args, 'whole while the Link may start it');
+            assert.strictEqual((await row(job.id)).args_ended, null);
+        }
+        // A reconnect asks again; the Link's own job_exit ends each, and only then the text goes.
+        n.c.close(); await n.c.waitForClose();
+        await n.connect();
+        for (const job of [raised, lost]) {
+            await n.c.waitFor((m) => m.type === 'job_cancel' && m.id === job.id);
+            await n.exit(job.id, { reason: 'cancelled', usage: { wall_ms: 0 } });
+            assert.deepStrictEqual((await row(job.id)).job.args, {});
+            assert.strictEqual((await row(job.id)).args_ended.audio_b64.sha256, sha(args.audio_b64));
+        }
+    });
+
+    await check('a cancel between the start of a send and the send: nothing goes out, and the text goes once that send settles', async () => {
+        const n = await node();
+        const job = newJob({ args: { audio_b64: longText('H') } });
+        // The send's transaction opens only after the cancel committed.
+        const between = new Proxy(t.db, { get: (db, k) => (k !== 'tx' ? db[k] : async (fn, o) => { await cancel(t.db, job.id, { link: t.hub }); return db.tx(fn, o); }) });
+        assert.strictEqual((await dispatch(between, n.deviceId, job, { link: t.hub, project: PROJECT, subject: SUBJECT })).sent, false);
+        assert.ok(!sawJob(n.c, job.id), 'no job frame');
+        const r = await row(job.id);
+        assert.strictEqual(r.state, 'cancelled');
+        assert.strictEqual(r.sent_at, null);
+        assert.strictEqual(r.sends_unsettled, 0);
+        assert.deepStrictEqual(r.job.args, {});
+        assert.strictEqual(r.args_ended.audio_b64.bytes, 5000);
+    });
+
+    await check('a nack after Bot\'s own refusal settles the text and keeps that refusal; after job_exit or a start it changes nothing', async () => {
+        const store = require('../server/jobs/store');
+        const n = await node();
+        const args = { audio_b64: longText('I') };
+        // Sent, refused by Bot (provisional: the Link may hold it), then the Link's nack confirms it.
+        const job = newJob({ args });
+        await send(n.deviceId, job);
+        await n.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
+        await store.markRefused(t.db, job.id, 'bot.not_owner', Date.now() - 1000);
+        const refused = await row(job.id);
+        assert.deepStrictEqual(refused.job.args, args);
+        n.say('nack', { id: job.id, fault_code: 'busy' });
+        await poll(async () => (await row(job.id)).args_ended != null);
+        const settled = await row(job.id);
+        assert.deepStrictEqual(settled.job.args, {});
+        assert.deepStrictEqual(settled.args_ended, { audio_b64: { sha256: sha(args.audio_b64), bytes: 5000 } });
+        assert.deepStrictEqual([settled.state, settled.fault_code, settled.finished_at, settled.exit_reason],
+            [refused.state, refused.fault_code, refused.finished_at, null], 'Bot\'s refusal stays as it was');
+        // job_exit came first: its end is proven, and a later nack rewrites nothing.
+        const exited = await n.running(Date.now() - 200, { args });
+        await n.exit(exited.id, { reason: 'exited', code: 3, usage: { wall_ms: 200, started_ms: Date.now() - 200 } });
+        const proven = await row(exited.id);
+        await store.markRefused(t.db, exited.id, 'busy', Date.now(), { nacked: true });
+        assert.deepStrictEqual(await row(exited.id), proven);
+        // Refused by Bot, then started after all: only its job_exit ends it.
+        const late = newJob({ args });
+        await send(n.deviceId, late);
+        await n.c.waitFor((m) => m.type === 'job' && m.job.id === late.id);
+        await store.markRefused(t.db, late.id, 'bot.not_owner', Date.now());
+        n.say('job_started', { id: late.id, started_ms: Date.now() - 100 });
+        await poll(async () => (await row(late.id)).state === 'running');
+        await store.markRefused(t.db, late.id, 'busy', Date.now(), { nacked: true });
+        assert.strictEqual((await row(late.id)).state, 'running');
+        assert.deepStrictEqual((await row(late.id)).job.args, args);
+        assert.strictEqual((await row(late.id)).args_ended, null);
+    });
+
     await check('the trigger and the helper agree on a text\'s bytes, hash and the 4096-byte limit', async () => {
         const { identity, digest, LONG_BYTES } = require('../server/jobs/ended-args');
         assert.strictEqual(LONG_BYTES, 4096);
