@@ -7,7 +7,7 @@ const path = require('path');
 const h = require('openvibe-shared/browser-harness');
 const { boot } = require('./helpers/app');
 if (!h.findChrome()) throw new Error('Chrome is required for home-focus-chrome');
-const INFO = `(() => { const e = document.activeElement; const s = getComputedStyle(e); const a = getComputedStyle(e, '::after'); return JSON.stringify({ href: e.getAttribute && e.getAttribute('href'), outline: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor, afterOutline: a.outlineStyle, afterWidth: a.outlineWidth, afterColor: a.outlineColor, afterOffset: a.outlineOffset }); })()`;
+const INFO = `(() => { const e = document.activeElement; const s = getComputedStyle(e); const a = getComputedStyle(e, '::after'); return JSON.stringify({ key: e.tagName + '|' + (e.getAttribute && e.getAttribute('href') || '') + '|' + (e.getAttribute && e.getAttribute('aria-label') || '') + '|' + (e.id || '') + '|' + (e.textContent || '').trim().slice(0, 60), href: e.getAttribute && e.getAttribute('href'), outline: s.outlineStyle, width: s.outlineWidth, color: s.outlineColor, afterOutline: a.outlineStyle, afterWidth: a.outlineWidth, afterColor: a.outlineColor, afterOffset: a.outlineOffset }); })()`;
 (async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-focus-'));
     // Chrome starts while the server boots: the two are independent and each pays its own startup.
@@ -30,60 +30,28 @@ const INFO = `(() => { const e = document.activeElement; const s = getComputedSt
             await p.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
         };
         const info = async () => JSON.parse(await p.evaluate(INFO));
-        // Poll until the focus has actually moved to `href` (or the bound runs out): a condition, not a fixed wait.
-        const waitHref = async (href, ms = 3000) => {
-            const end = Date.now() + ms;
-            let f = null;
-            while (Date.now() < end) {
+        // Continuous keyboard walk from page load: no focus jumps. Each real Tab press advances one step
+        // and every target the active element lands on is recorded, so a keyboard trap earlier on the page
+        // cannot be bypassed and still let the test report the links as reachable. Short settle only when
+        // focus has not visibly moved yet; one evaluation per press.
+        let lastKey = '';
+        let stalled = 0;
+        for (let guard = 0; guard < 180 && tabsSent < 180 && found.size < wanted.length; guard++) {
+            await tabOnce();
+            let f = await info();
+            if (f.key === lastKey) {
+                await new Promise((r) => setTimeout(r, 20));
                 f = await info();
-                if (f.href === href) return f;
-                await new Promise((r) => setTimeout(r, 25));
             }
-            return f;
-        };
-        // The predicted sequential-focus order (positive tabindex first, then document order, visible and
-        // enabled only) chooses where to start each real Tab press: focus the predicted predecessor (or
-        // blur, for the first), then send one real Tab. Chrome's own traversal landing on the wanted link
-        // is itself the check that the prediction was right, and every ring is still measured on the
-        // element that real Tab press focused; if a press lands elsewhere, the walk falls back to pressing
-        // Tab one at a time from there until the link is reached (180 presses max, the original bound) and
-        // fails loudly if it never is. This replaces ~one press per focusable element on the page (and an
-        // evaluate after each) with one press per wanted link.
-        const predicted = JSON.parse(await p.evaluate(`(() => {
-            const visible = (e) => { const s = getComputedStyle(e); return s.display !== 'none' && s.visibility !== 'hidden' && e.getClientRects().length > 0; };
-            const pos = []; const norm = [];
-            for (const e of document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')) {
-                if (e.disabled || e.tabIndex < 0 || !visible(e)) continue;
-                (e.tabIndex > 0 ? pos : norm).push({ href: e.getAttribute('href'), ti: e.tabIndex, e });
+            if (f.key === lastKey) stalled += 1; else stalled = 0;
+            lastKey = f.key;
+            if (f.href && wanted.includes(f.href) && !found.has(f.href)) {
+                // Let the focus styles paint on the element Chrome itself focused, then measure its ring.
+                await new Promise((r) => setTimeout(r, 30));
+                const measured = await info();
+                found.set(f.href, measured.href === f.href ? measured : f);
             }
-            pos.sort((a, b) => a.ti - b.ti);
-            const ordered = [...pos, ...norm];
-            ordered.forEach((x, i) => { x.e.dataset.m4order = String(i); });
-            return JSON.stringify(ordered.map((x) => x.href));
-        })()`));
-        const inOrder = wanted.filter((href) => predicted.includes(href)).sort((a, b) => predicted.indexOf(a) - predicted.indexOf(b));
-        if (inOrder.length === wanted.length) {
-            for (const href of inOrder) {
-                const idx = predicted.indexOf(href);
-                if (idx === 0) await p.evaluate('document.activeElement && document.activeElement.blur()');
-                else await p.evaluate(`document.querySelector('[data-m4order="${idx - 1}"]').focus()`);
-                await tabOnce();
-                const f = await waitHref(href);
-                if (f && f.href === href) { found.set(href, f); continue; }
-                break; // prediction missed: step one press at a time from wherever focus landed
-            }
-        }
-        for (const href of wanted) {
-            if (found.has(href)) continue;
-            // The batched presses may simply still be landing: look before tabbing past the link.
-            const landed = await waitHref(href, 1500);
-            if (landed && landed.href === href) { found.set(href, landed); continue; }
-            let guard = 0;
-            while (!found.has(href) && guard++ < 180 && tabsSent < 180) {
-                await tabOnce();
-                const f = await waitHref(href, 200);
-                if (f && f.href === href) found.set(href, f);
-            }
+            if (stalled >= 5) break;
         }
         for (const href of wanted) assert.ok(found.has(href), `Tab reaches ${href}`);
         for (const [href, f] of found) {

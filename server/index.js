@@ -46,6 +46,7 @@ async function main() {
         every(6 * 3600 * 1000, () => setupKeys.prune());   // card setup keys a month past their time (server/setup-keys.js)
         every(6 * 3600 * 1000, () => stageTape.prune());   // the stage's tape after 30 days (server/stage/tape.js)
         every(1000, async () => { for (const robotId of await domain.queue.sweep()) hub.broadcast(robotId); });
+        timers.push(require('./jobs/args-end').start(db));   // ended jobs' long arguments leave their rows
         outbox.start();
         usage.start();
         routines.start();   // scheduled routines (server/routines.js)

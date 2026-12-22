@@ -162,3 +162,20 @@ html[data-ov-motion="off"] .hm-fold-block > summary::after { transition: none; }
 /* Task 67 (12-16): keyboard stops on the numbers and model cards must show where they are (#1956). */
 .hm-stats a:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; }
 .hm-card-link:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: -2px; border-radius: 12px; }
+
+/* Plan 135 (Bot #2563, a half-empty "Drive one now" grid on a tablet): the shared wrap grid fills every column that
+   fits, whatever the count, so the rover alone took a third of a tablet's row. The page says how many columns fit the
+   real count (home.js driveColumns: the fewest rows, then the fewest empty places): up to 3 on a tablet, 4 above.
+   Phones keep the swipe row. */
+#now[data-cols-t="1"] { --hm-now-t: 1; } #now[data-cols-t="2"] { --hm-now-t: 2; } #now[data-cols-t="3"] { --hm-now-t: 3; }
+#now[data-cols-w="1"] { --hm-now-w: 1; } #now[data-cols-w="2"] { --hm-now-w: 2; } #now[data-cols-w="3"] { --hm-now-w: 3; } #now[data-cols-w="4"] { --hm-now-w: 4; }
+@media (min-width: 760px) {
+  .hm #now[data-cards] .ovk-rail-track { grid-template-columns: repeat(var(--hm-now-t, 3), minmax(0, 1fr)); }
+  /* One card fills the row as a wide card: its picture beside its words, not a 16:9 picture the page's full width. */
+  .hm #now[data-cards="1"] .ovk-card { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: 12px 24px; }
+  .hm #now[data-cards="1"] .ovk-card .ovk-card-title { font-size: 1.15rem; }
+  .hm #now[data-cards="1"] .ovk-card-sub { white-space: normal; }
+}
+@media (min-width: 1100px) {
+  .hm #now[data-cards] .ovk-rail-track { grid-template-columns: repeat(var(--hm-now-w, 4), minmax(0, 1fr)); }
+}

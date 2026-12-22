@@ -21,8 +21,10 @@
  */
 const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
+const { identity } = require('./args-end');
 const store = require('./store');
 const metering = require('./metering');
+const { emitActivityIn } = require('../events/outbox');
 const { fail, json } = require('../util');
 
 const JOB = 'platform.job@1';
@@ -54,6 +56,8 @@ function advertisedClasses(capabilities) {
     return worker && Array.isArray(worker.runtime_classes) ? worker.runtime_classes.filter((c) => typeof c === 'string') : [];
 }
 const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
+/** Is the stored row this request? Its args by identity: an ended job may keep only a long text's hash (./args-end). */
+const sameRequest = (row, job) => canonical({ ...row.job, args: identity(row.job.args, row.args_ended) }) === canonical({ ...job, args: identity(job.args) });
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
@@ -140,7 +144,7 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
     const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
-    if (!created && (row.node_id !== nodeId || canonical(row.job) !== canonical(job)
+    if (!created && (row.node_id !== nodeId || !sameRequest(row, job)
         || row.project_id !== project || row.subject !== subject || row.provider !== provider)) {
         fail(409, 'bot.job_id_reused', 'this job id already names another job');
     }
@@ -302,6 +306,18 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
             const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
             await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
+            // AI at work (plan-ai-activity-1217): a succeeded job on a machine serving other people's
+            // work is one anonymous agent_work count for Network's rollups, minutes lent included.
+            // The owner's own-work jobs and failed/limited exits emit nothing, and nobody is named:
+            // Bot cannot verify Network's consent switches, so actor stays null.
+            if (store.stateOfExit(msg.reason, msg.code) === 'succeeded' && servesOthers(await liveDevice(t, row.node_id))) {
+                await emitActivityIn(t, { type: 'job', id: row.id }, {
+                    kind: 'agent_work', site: 'bot',
+                    at: new Date(Math.floor(now() / 60000) * 60000).toISOString(),
+                    counts: { actions: 1, minutes: Math.ceil(wallMs / 60000) },
+                    actor: null,
+                });
+            }
             return true;
         });
         if (!known) return unknown(link, msg.id);
