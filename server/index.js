@@ -17,6 +17,7 @@ const { loadConfig } = require('./config');
 const { openDb, migrate } = require('./db');
 const { seedProfiles } = require('./profiles');
 const { createApp } = require('./app');
+const { stopWithin } = require('./analytics');
 const { createValkey } = require('openvibe-sdk/valkey');
 const { gracefulStop, telemetry } = require('openvibe-sdk/service');
 const { createPgTelemetrySink, startTelemetryRetention } = require('openvibe-sdk/telemetry');
@@ -105,7 +106,6 @@ async function main() {
             () => onvif.stopAll(),
             () => hub.close().catch(() => {}),
             () => outbox.stop(),
-            () => { if (analytics) return analytics.stop(); },
             () => usage.stop(),
             () => meter.close().catch(() => {}),
             () => { if (subscriptions) subscriptions.stop(); },
@@ -114,6 +114,9 @@ async function main() {
             async () => { if (telemetryRetention) await telemetryRetention.stop(); await telemetry.stop(); },
             () => db.close().catch(() => {}),
             () => valkey && valkey.close().catch(() => {}),
+            // Last, and held to its own short limit (server/analytics.js stopWithin): the final batch may wait on a send
+            // in flight and then a flush, 3 s each, which must never eat the deadline the steps above need.
+            () => stopWithin(analytics),
         ],
     });
     return { app, server, shutdown };
