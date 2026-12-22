@@ -10,7 +10,7 @@
  */
 const crypto = require('crypto');
 const { createDb } = require('openvibe-sdk/db');
-const { MIGRATIONS } = require('../../server/db');
+const { MIGRATIONS, migrateOwner } = require('../../server/db');
 
 const quiet = { log() {}, warn() {}, error: (...a) => console.error(...a) };
 const pgAvailable = () => !!(process.env.OV_TEST_PG_URL && process.env.OV_TEST_PG_DIRECT_URL);
@@ -68,7 +68,7 @@ async function testDb({ store = process.env.BOT_TEST_STORE || 'pglite', max = 4 
     let db;
     try {
         const ownerDb = createDb({ url: as(process.env.OV_TEST_PG_DIRECT_URL, owner), service: 'bot-test-migrate', max: 1, log: quiet });
-        try { await ownerDb.migrate({ dir: MIGRATIONS, log: quiet, windowDays: 0 }); } finally { await ownerDb.close(); }
+        try { await migrateOwner(ownerDb, { dir: MIGRATIONS, log: quiet, windowDays: 0 }); } finally { await ownerDb.close(); }
         db = createDb({ url: as(process.env.OV_TEST_PG_URL, name), service: 'bot-test', max, log: quiet });
     } catch (e) { await drop().catch(() => {}); throw e; }
     return {
