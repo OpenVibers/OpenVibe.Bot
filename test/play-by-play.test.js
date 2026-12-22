@@ -37,8 +37,10 @@ const { describeAction } = require('../server/realtime');
         dev = await t.ws('/device', { headers: { Authorization: `Bearer ${paired.json.credential}` } });
         await dev.waitFor((m) => m.type === 'config');
         dev.send({ type: 'status', firmware: 'link', agent_version: '0.88.0', device_kind: 'onboard', drivers: [], faults: [], capabilities: {} });
-        // A Link beats; without it the device goes offline under a slow test host.
-        beat = setInterval(() => { try { dev.send({ type: 'heartbeat', t: Date.now() }); } catch { /* closed */ } }, 400);
+        // A Link beats; without it the device goes offline under a slow test host. The test boot
+        // sets the heartbeat to 200 ms (offline after 2 missed beats + 0 ms grace), so beat well inside
+        // that window: a 400 ms beat was exactly on the offline edge and flaked when CI was loaded.
+        beat = setInterval(() => { try { dev.send({ type: 'heartbeat', t: Date.now() }); } catch { /* closed */ } }, 100);
         owner = await t.ws('/control', { headers: { Authorization: `Bearer ${t.network.signUser(alex)}` } });
         owner.send({ type: 'join', robot_id: robot.id });
         await owner.waitFor((m) => m.type === 'joined');
