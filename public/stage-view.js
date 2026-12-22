@@ -115,6 +115,7 @@
         chrome = el('div', 'stage-chrome');
         layer.append(canvas, hit, elsBox, chrome);
         if (overlayMode) h.insertBefore(layer, h.firstChild); else h.append(layer);
+        keepAbove();   // the page may have said it before there was a layer
         g = canvas.getContext('2d');
         canvas.addEventListener('pointerdown', onTap);
         canvas.addEventListener('pointermove', onAim);
@@ -1081,6 +1082,8 @@
     }
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
     let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px
+    /** The page says it once, often before the stage has loaded (a refresh, a change of view): the layer takes it when it is made. */
+    function keepAbove() { if (layer) layer.style.setProperty('--stage-safe-b', `${safeB}px`); }
     function placeAt(node, pt) {
         node.classList.add('is-placed');
         const L = layer.getBoundingClientRect();
@@ -1496,8 +1499,7 @@
             // cockpit" Join sat under Live's scrub bar and could not be pressed): sheets, chips and the pad stay above it.
             if (d.type === 'ov-bot-safe') {
                 const px = Math.max(0, Math.min(240, Math.round(Number(d.bottom) || 0)));
-                if (layer) layer.style.setProperty('--stage-safe-b', `${px}px`);
-                if (px !== safeB) { safeB = px; placeChrome(); }   // placed pieces keep above it too
+                if (px !== safeB) { safeB = px; keepAbove(); placeChrome(); }   // placed pieces keep above it too
                 return;
             }   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
             if (d.type !== 'ov-bot-video') return;
