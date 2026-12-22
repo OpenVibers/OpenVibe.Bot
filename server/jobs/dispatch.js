@@ -140,9 +140,15 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
-    const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
-    if (!created && (row.node_id !== nodeId || canonical(row.job) !== canonical(job)
-        || row.project_id !== project || row.subject !== subject || row.provider !== provider)) {
+    let { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
+    const sameWork = !created && canonical(row.job) === canonical(job) && row.project_id === project && row.subject === subject && row.provider === provider;
+    // The same work again after a Link refused it as busy before it started (nack not_ready or shutting_down): Run
+    // asks again once a slot may be free, on this device or another, and the job is queued and sent rather than
+    // answered with the refusal forever (plan 51). A job that started, ended otherwise or was cancelled is not.
+    if (sameWork && row.state === 'failed' && store.BUSY_FAULTS.includes(row.fault_code)) {
+        row = (await store.requeueBusy(db, job.id, nodeId, now())) || await store.get(db, job.id);
+    }
+    if (!created && (row.node_id !== nodeId || !sameWork)) {
         fail(409, 'bot.job_id_reused', 'this job id already names another job');
     }
     let sent = false;

@@ -41,6 +41,20 @@ const markPlaced = (db, id, at) => db.exec(`UPDATE run_jobs SET state = 'placed'
 const markRefused = (db, id, faultCode, at) => db.exec(
     `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3
      WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL`, [id, faultCode, at]);
+/**
+ * The Link faults that refuse a job before it is admitted and say "not now": `not_ready` (its worker.caps.max_jobs
+ * are running, "worker busy", or its config has not arrived) and `shutting_down`. Nothing of such a job ever ran.
+ */
+const BUSY_FAULTS = ['not_ready', 'shutting_down'];
+/**
+ * A job a Link refused as busy, never started and never cancelled, taken back to `queued` for `nodeId` (the same
+ * device or another one Run chose now). One conditional write, so of two dispatches racing only one requeues it, and
+ * a job that started, ended or was cancelled in between is left as it is. → the row, or null when it was not requeued.
+ */
+const requeueBusy = (db, id, nodeId, at) => db.maybe(
+    `UPDATE run_jobs SET node_id = $2, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL, finished_at = NULL, updated_at = $3
+     WHERE id = $1 AND state = 'failed' AND fault_code IN (${BUSY_FAULTS.map((f) => `'${f}'`).join(', ')}) AND NOT cancel_requested
+       AND started_ms IS NULL AND exit_reason IS NULL AND usage_read = 0 RETURNING *`, [id, nodeId, at]);
 /** job_started: the first started_ms is kept (it anchors every second); running unless job_exit already came. */
 const markStarted = (db, id, startedMs, at) => db.exec(
     `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL THEN 'running' ELSE state END, updated_at = $3
@@ -59,4 +73,4 @@ const finish = (db, id, { reason, code, result, wallMs, startedMs, detail = null
     [id, stateOfExit(reason, code), reason, code, result === undefined || result === null ? null : JSON.stringify(result), wallMs, startedMs, at,
         detail]);
 
-module.exports = { put, get, ofNode, unacked, cancelPending, markSent, markPlaced, markRefused, markStarted, requestCancel, advanceUsage, finish, stateOfExit };
+module.exports = { put, get, ofNode, unacked, cancelPending, markSent, markPlaced, markRefused, BUSY_FAULTS, requeueBusy, markStarted, requestCancel, advanceUsage, finish, stateOfExit };
