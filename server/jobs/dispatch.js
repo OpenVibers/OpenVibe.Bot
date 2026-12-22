@@ -145,15 +145,16 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     }
     let { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
     const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider;
-    // The same work again after a Link refused it as busy before it started (nack not_ready or shutting_down): Run
-    // asks again once a slot may be free, on this device or another, and the job is queued and sent rather than
-    // answered with the refusal forever (plan 51). A job that started, ended otherwise or was cancelled is not.
-    if (sameWork && row.state === 'failed' && store.BUSY_FAULTS.includes(row.fault_code)) {
-        row = (await store.requeueBusy(db, job.id, nodeId, now())) || await store.get(db, job.id);
+    // The same work again after the job was refused before it started (plan 51): a Link's busy nack (not_ready or
+    // shutting_down) and Run asks again on another device, or Bot's own refusal on a reconnect. It is queued and sent
+    // where that cannot run it twice or meet the same answer again (store.requeue); elsewhere the job stays as it ended.
+    if (sameWork && row.state === 'failed' && [...store.BUSY_FAULTS, ...store.BOT_FAULTS].includes(row.fault_code)) {
+        row = (await store.requeue(db, job, nodeId, now())) || await store.get(db, job.id);
     }
-    if (!created && (row.node_id !== nodeId || !sameWork)) {
-        fail(409, 'bot.job_id_reused', 'this job id already names another job');
-    }
+    if (!created && !sameWork) fail(409, 'bot.job_id_reused', 'this job id already names another job');
+    // The same job, held by another device (Run's poller adopts that placement on this code): a racing dispatch that
+    // requeued it there first, or a device whose Link already refused it.
+    if (!created && row.node_id !== nodeId) fail(409, 'bot.job_id_reused', 'this job is held by another device');
     let sent = false;
     if (row.state === 'queued' && !row.cancel_requested) {
         // Another person's job is marked so: the Link runs it without the owner's sign-ins (Link v0.65.0).
@@ -203,7 +204,7 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
         const row = await store.ofNode(db, String(msg.id || ''), link.deviceId);
         if (!row) return;
         if (msg.type === 'nack') {
-            await store.markRefused(db, row.id, String(msg.fault_code || 'nack').slice(0, 64), now());
+            await store.markRefused(db, row.id, String(msg.fault_code || 'nack').slice(0, 64), now(), link.deviceId);
             return;
         }
         await store.markPlaced(db, row.id, now());

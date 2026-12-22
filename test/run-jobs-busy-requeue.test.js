@@ -1,13 +1,19 @@
 'use strict';
-// A busy refusal is not the end of a job (plan 51): a Link whose job slots are all taken nacks a job `not_ready`
-// ("worker busy") before it starts it, and Bot marks the job failed. When Run asks again with the same work, on the
-// same device or another, Bot queues the job again and sends it, instead of answering the old refusal forever. A job
-// refused for any other reason, cancelled, or that ever started is never taken back.
+// A refusal before a job started is not always the end of it (plan 51). A Link whose job slots are all taken nacks a
+// job `not_ready` ("worker busy"), and Bot marks it failed; when Run asks again with the same work on another device,
+// Bot queues the job there and sends it. The Link that refused it remembers its answer to that id and gives it again
+// (OpenVibe.Link internal/agent/jobs.go), so that device is never asked again. A job Bot itself refused on a reconnect
+// goes out again to the same device, or to another one if it never left Bot. A job refused for any other reason,
+// cancelled, or that ever started is never taken back.
+//
+// The Links here answer like the real one: each remembers its answer to every job id and replays it.
 const assert = require('assert');
+const crypto = require('crypto');
 const { ids } = require('openvibe-contracts');
 const { boot, check, done } = require('./helpers/app');
 
 const PROJECT = `prj_${ids.ulid()}`;
+const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['function'] } };
 
 (async () => {
     const t = await boot();
@@ -24,92 +30,206 @@ const PROJECT = `prj_${ids.ulid()}`;
     });
     const row = (id) => t.db.maybe('SELECT * FROM run_jobs WHERE id = $1', [id]);
     const send = (deviceId, job, opts = {}) => dispatch(t.db, deviceId, job, { link: t.hub, project: PROJECT, subject: SUBJECT, ...opts });
-    const jobFrames = (n, id) => n.c.messages.filter((m) => m.type === 'job' && m.job.id === id).length;
+    const reused = (detail) => (e) => e.code === 'bot.job_id_reused' && (!detail || e.detail === detail || e.message === detail);
+    const HELD = 'this job is held by another device';
 
-    /** A paired Link advertising the function class, connected. */
+    /**
+     * A paired Link advertising the function class. Like OpenVibe.Link's agent it answers a job frame once and gives
+     * the same answer to the same id again: a nack `not_ready` while `busy`, else an ack (nothing while `silent`).
+     */
     async function node() {
         const { robot } = await t.robot(alex);
-        const principal = t.network.addNode({ owner: alex.subject, ref: robot.id });
-        const n = {};
-        n.c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(principal)}` } });
-        n.deviceId = (await n.c.waitFor((m) => m.type === 'hello')).device_id;
-        await n.c.waitFor((m) => m.type === 'config');
-        n.c.send(frame('status', { capabilities: { worker: { capabilities: ['worker:function'], runtime_classes: ['function'] } } }));
-        await poll(async () => { const d = await t.db.maybe('SELECT capabilities FROM devices WHERE id = $1', [n.deviceId]); return d && d.capabilities.worker; });
+        const n = { principal: t.network.addNode({ owner: alex.subject, ref: robot.id }), busy: false, silent: false, answers: new Map(), got: [] };
         n.say = (type, fields) => n.c.send(frame(type, fields));
+        n.connect = async ({ caps = CAPS } = {}) => {
+            n.c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(n.principal)}` } });
+            n.c.ws.on('message', (raw) => {
+                const m = JSON.parse(String(raw));
+                if (m.type !== 'job') return;
+                n.got.push(m.job.id);
+                if (!n.answers.has(m.job.id)) {
+                    if (n.silent) return;
+                    n.answers.set(m.job.id, n.busy ? ['nack', { id: m.job.id, fault_code: 'not_ready', message: 'worker busy' }] : ['ack', { id: m.job.id }]);
+                }
+                n.say(...n.answers.get(m.job.id));
+            });
+            n.deviceId = (await n.c.waitFor((m) => m.type === 'hello')).device_id;
+            await n.c.waitFor((m) => m.type === 'config');
+            if (caps) await advertise(n, caps);
+        };
+        await n.connect();
         return n;
     }
+    async function advertise(n, caps) {
+        n.say('status', { capabilities: caps });
+        await poll(async () => { const d = await t.db.maybe('SELECT capabilities FROM devices WHERE id = $1', [n.deviceId]); return d && d.capabilities.worker; });
+    }
+    const sentTo = (n, id) => n.got.filter((x) => x === id).length;
+    const settled = (id, state) => poll(async () => (await row(id)).state === state);
 
-    /** Dispatch `job` to `n`, wait for its frame, and have the Link refuse it with `fault`. */
-    async function refusedBy(n, job, fault, message = 'worker busy') {
+    /** Dispatch `job` to a busy `n`: its Link refuses it not_ready. */
+    async function refusedBusy(n, job) {
+        n.busy = true;
         await send(n.deviceId, job);
-        await n.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
-        n.say('nack', { id: job.id, fault_code: fault, message });
-        await poll(async () => (await row(job.id)).state !== 'queued');
-        return row(job.id);
+        await settled(job.id, 'failed');
+        n.busy = false;
+        const r = await row(job.id);
+        assert.deepStrictEqual([r.state, r.fault_code], ['failed', 'not_ready']);
+        return r;
     }
 
-    await check('a job the Link refused as busy is queued and sent again when Run asks again', async () => {
-        const n = await node();
+    await check('a Link that refused a job as busy is not sent it again: it would give the same answer', async () => {
+        const a = await node();
         const job = newJob();
-        const refused = await refusedBy(n, job, 'not_ready');
-        assert.deepStrictEqual([refused.state, refused.fault_code], ['failed', 'not_ready']);
-
-        const again = await send(n.deviceId, job);
-        assert.strictEqual(again.sent, true, 'the job goes out again');
-        assert.deepStrictEqual([again.job.state, again.job.fault_code, again.job.finished_at], ['queued', null, null]);
-        await poll(async () => jobFrames(n, job.id) === 2);
-        n.say('ack', { id: job.id });
-        await poll(async () => (await row(job.id)).state === 'placed');
-        n.say('job_started', { id: job.id, started_ms: Date.now() });
-        await poll(async () => (await row(job.id)).state === 'running');
+        await refusedBusy(a, job);
+        // A slot is free now, but this Link answers this id with its old nack whatever it holds.
+        const again = await send(a.deviceId, job);
+        assert.deepStrictEqual([again.sent, again.job.state, again.job.fault_code], [false, 'failed', 'not_ready']);
+        assert.strictEqual(sentTo(a, job.id), 1, 'the refusing Link gets the job once');
+        assert.deepStrictEqual((await row(job.id)).nacked_by, [a.deviceId]);
     });
 
-    await check('a busy refusal may be sent again to another device, which then holds it', async () => {
-        const full = await node();
-        const free = await node();
+    await check('a busy refusal is queued and sent to another device, which runs it; never back to one that refused', async () => {
+        const a = await node();
+        const b = await node();
+        const c = await node();
         const job = newJob();
-        await refusedBy(full, job, 'shutting_down', 'the Link is stopping');
-        const again = await send(free.deviceId, job);
+        await refusedBusy(a, job);
+
+        // b is busy too: it refuses, and both refusals are kept.
+        b.busy = true;
+        const toB = await send(b.deviceId, job);
+        assert.deepStrictEqual([toB.sent, toB.job.state, toB.job.node_id], [true, 'queued', b.deviceId]);
+        await settled(job.id, 'failed');
+        assert.deepStrictEqual((await row(job.id)).nacked_by, [a.deviceId, b.deviceId]);
+
+        // Back to a: it refused this id already, so the job is not sent there.
+        await assert.rejects(send(a.deviceId, job), reused(HELD));
+        assert.strictEqual(sentTo(a, job.id), 1);
+
+        // c never saw it: it takes it, acks and runs it.
+        const toC = await send(c.deviceId, job);
+        assert.deepStrictEqual([toC.sent, toC.job.state, toC.job.node_id, toC.job.fault_code], [true, 'queued', c.deviceId, null]);
+        await settled(job.id, 'placed');
+        c.say('job_started', { id: job.id, started_ms: Date.now() });
+        await settled(job.id, 'running');
+        assert.deepStrictEqual([sentTo(a, job.id), sentTo(b, job.id), sentTo(c, job.id)], [1, 1, 1]);
+    });
+
+    await check('a requeued job carries the request again, even after its long arguments left the row', async () => {
+        const a = await node();
+        const b = await node();
+        const text = 'x'.repeat(5000);
+        const job = newJob({ args: { prompt: text } });
+        await refusedBusy(a, job);
+        // What server/jobs/args-end.js leaves of an ended row: the long text's hash and size only.
+        const ended = { prompt: { sha256: crypto.createHash('sha256').update(text).digest('hex'), bytes: text.length } };
+        await t.db.query(`UPDATE run_jobs SET job = jsonb_set(job, '{args}', '{}'::jsonb), args_ended = $2 WHERE id = $1`, [job.id, JSON.stringify(ended)]);
+        const again = await send(b.deviceId, job);
         assert.strictEqual(again.sent, true);
-        assert.strictEqual(again.job.node_id, free.deviceId);
-        await free.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
-        assert.strictEqual(jobFrames(full, job.id), 1, 'the busy device is not sent it again');
+        const r = await row(job.id);
+        assert.deepStrictEqual([r.job.args.prompt, r.args_ended], [text, null], 'a resend on a reconnect sends the whole request');
+    });
+
+    await check('two dispatches racing a busy job to two devices: one holds it, the other is told so', async () => {
+        const a = await node();
+        const b = await node();
+        const c = await node();
+        const job = newJob();
+        await refusedBusy(a, job);
+        const [toB, toC] = await Promise.allSettled([send(b.deviceId, job), send(c.deviceId, job)]);
+        const won = [toB, toC].filter((x) => x.status === 'fulfilled');
+        const lost = [toB, toC].filter((x) => x.status === 'rejected');
+        assert.deepStrictEqual([won.length, lost.length], [1, 1]);
+        assert.ok(reused(HELD)(lost[0].reason), `the loser is told the job is held elsewhere: ${lost[0].reason.message}`);
+        const winner = toB.status === 'fulfilled' ? b : c;
+        assert.deepStrictEqual([won[0].value.sent, (await row(job.id)).node_id], [true, winner.deviceId]);
+        await settled(job.id, 'placed');
+        assert.deepStrictEqual([sentTo(winner, job.id), sentTo(winner === b ? c : b, job.id)], [1, 0], 'the job went out once');
+        // Run adopts that placement (409 → GET): asking the winner again is the same job, not a second one.
+        const same = await send(winner.deviceId, job);
+        assert.strictEqual(same.job.node_id, winner.deviceId);
+    });
+
+    await check('a job Bot refused on a reconnect before it was ever sent may go to another device', async () => {
+        const d = await node();
+        const e = await node();
+        d.c.ws.close();
+        await d.c.waitForClose();
+        const job = newJob();
+        const queued = await send(d.deviceId, job);
+        assert.deepStrictEqual([queued.sent, queued.job.sent_at], [false, null]);
+        // d comes back no longer advertising the class: Bot refuses the queued job itself.
+        await t.db.query(`UPDATE devices SET capabilities = '{}'::jsonb WHERE id = $1`, [d.deviceId]);
+        await d.connect({ caps: null });
+        await settled(job.id, 'failed');
+        assert.strictEqual((await row(job.id)).fault_code, 'bot.class_unadvertised');
+
+        const toE = await send(e.deviceId, job);
+        assert.deepStrictEqual([toE.sent, toE.job.state, toE.job.node_id], [true, 'queued', e.deviceId]);
+        await settled(job.id, 'placed');
+        assert.deepStrictEqual([sentTo(d, job.id), sentTo(e, job.id)], [0, 1]);
+    });
+
+    await check('a job Bot refused on a reconnect after it went out goes again only to the same device', async () => {
+        const d = await node();
+        const e = await node();
+        d.silent = true;   // it got the job; its answer never reached Bot
+        const job = newJob();
+        assert.strictEqual((await send(d.deviceId, job)).sent, true);
+        await poll(async () => sentTo(d, job.id) === 1);
+        d.c.ws.close();
+        await d.c.waitForClose();
+        await t.db.query(`UPDATE devices SET capabilities = '{}'::jsonb WHERE id = $1`, [d.deviceId]);
+        await d.connect({ caps: null });
+        await settled(job.id, 'failed');
+        assert.strictEqual((await row(job.id)).fault_code, 'bot.class_unadvertised');
+
+        // d's Link may hold it: another device is not sent it, so it can never run twice.
+        await assert.rejects(send(e.deviceId, job), reused(HELD));
+        assert.strictEqual(sentTo(e, job.id), 0);
+
+        // d advertises the class again: the job goes back to it, and its Link answers from what it holds.
+        await advertise(d, CAPS);
+        d.silent = false;
+        const toD = await send(d.deviceId, job);
+        assert.deepStrictEqual([toD.sent, toD.job.state, toD.job.node_id], [true, 'queued', d.deviceId]);
+        await settled(job.id, 'placed');
     });
 
     await check('another refusal, other work under the id, a cancel or a start keep the job as it ended', async () => {
         const n = await node();
         const other = await node();
 
-        // The owner's stop is not "busy": the same answer, nothing sent, and another device is still a reused id.
+        // The owner's stop is not "busy": the same answer, nothing sent, and another device is told it is held there.
         const stopped = newJob();
-        await refusedBy(n, stopped, 'estopped', 'stopped');
+        n.answers.set(stopped.id, ['nack', { id: stopped.id, fault_code: 'estopped', message: 'stopped' }]);
+        await send(n.deviceId, stopped);
+        await settled(stopped.id, 'failed');
         const same = await send(n.deviceId, stopped);
         assert.deepStrictEqual([same.sent, same.job.state, same.job.fault_code], [false, 'failed', 'estopped']);
-        await assert.rejects(send(other.deviceId, stopped), (e) => e.code === 'bot.job_id_reused');
+        await assert.rejects(send(other.deviceId, stopped), reused(HELD));
 
         // Busy, but the frame under the id changed: still a reused id.
         const changed = newJob();
-        await refusedBy(n, changed, 'not_ready');
-        await assert.rejects(send(n.deviceId, { ...changed, args: { width: 1 } }), (e) => e.code === 'bot.job_id_reused');
+        await refusedBusy(n, changed);
+        await assert.rejects(send(other.deviceId, { ...changed, args: { width: 1 } }), reused('this job id already names another job'));
         assert.strictEqual((await row(changed.id)).state, 'failed');
 
         // Busy, then cancelled: a cancelled job is never sent again.
         const cancelled = newJob();
-        await refusedBy(n, cancelled, 'not_ready');
+        await refusedBusy(n, cancelled);
         await cancel(t.db, cancelled.id, { link: t.hub });
-        const after = await send(n.deviceId, cancelled);
-        assert.strictEqual(after.sent, false);
-        assert.strictEqual(after.job.state, 'failed');
-        assert.strictEqual(jobFrames(n, cancelled.id), 1);
+        await assert.rejects(send(other.deviceId, cancelled), reused(HELD));
+        assert.strictEqual((await row(cancelled.id)).state, 'failed');
+        assert.strictEqual(sentTo(other, cancelled.id), 0);
 
         // Busy on record, but it had started: work may have run, so it is never taken back.
         const started = newJob();
-        await refusedBy(n, started, 'not_ready');
+        await refusedBusy(n, started);
         await t.db.query('UPDATE run_jobs SET started_ms = $2 WHERE id = $1', [started.id, Date.now()]);
-        const kept = await send(n.deviceId, started);
-        assert.deepStrictEqual([kept.sent, kept.job.state, kept.job.fault_code], [false, 'failed', 'not_ready']);
-        assert.strictEqual(jobFrames(n, started.id), 1);
+        await assert.rejects(send(other.deviceId, started), reused(HELD));
+        assert.strictEqual(sentTo(other, started.id), 0);
     });
 
     await t.close();
