@@ -256,6 +256,44 @@ const PROJECT = `prj_${ids.ulid()}`;
         assert.strictEqual(Number((await row(job.id)).wall_ms), 2500);
     });
 
+    await check("an ended job's long text leaves its row hours after the end, and the same job again is still the same job", async () => {
+        const argsEnd = require('../server/jobs/args-end');
+        const HOUR = 3600_000;
+        const sound = 'é'.repeat(3000);   // 6000 bytes: the size counted is the text's own
+        const args = { audio_b64: sound, language: 'en', note: 'n'.repeat(4096) };
+        const n = await node();
+        const S0 = Date.now();
+        const job = await n.running(S0, { args });
+        const open = await n.running(S0, { args });
+        const old = await n.running(S0, { args });
+        await n.exit(job.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
+        await n.exit(old.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
+        const ended = Number((await row(job.id)).updated_at);
+        const since = Number((await row(job.id)).created_at);
+        await t.db.exec('UPDATE run_jobs SET created_at = $2 WHERE id = $1', [old.id, since - 1000]);
+        await cancel(t.db, old.id, { link: t.hub });   // a Stop pressed again after the end: the row changes, the job is as old as it was
+        await argsEnd.sweep(t.db, { since, now: ended + 5 * HOUR });
+        assert.strictEqual((await row(job.id)).job.args.audio_b64, sound, 'not before its hours are over');
+        await argsEnd.sweep(t.db, { since, now: ended + 7 * HOUR, batch: 1 });
+        const after = await row(job.id);
+        assert.deepStrictEqual(after.job.args, { language: 'en', note: args.note }, 'only the long text goes; 4096 bytes is not long');
+        assert.deepStrictEqual(after.args_ended, { audio_b64: { sha256: require('crypto').createHash('sha256').update(sound).digest('hex'), bytes: 6000 } });
+        assert.deepStrictEqual([after.state, after.result, Number(after.updated_at)], ['succeeded', { text: 'hi' }, ended], 'the job itself did not change');
+        assert.strictEqual((await row(open.id)).job.args.audio_b64, sound, 'a running job keeps it');
+        assert.strictEqual((await row(old.id)).job.args.audio_b64, sound, 'one from before the start date is left alone, whatever touched it later');
+        const again = await send(n.deviceId, job);
+        assert.deepStrictEqual([again.job.id, again.sent], [job.id, false]);
+        const shown = require('../server/jobs').presentJob(after);
+        assert.deepStrictEqual([shown.args_ended, 'audio_b64' in shown.job.args], [after.args_ended, false], 'the API says what is gone');
+        await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: `${sound}é` } }), (e) => e.code === 'bot.job_id_reused');
+        await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: after.args_ended.audio_b64 } }), (e) => e.code === 'bot.job_id_reused', 'an object shaped like the record is another request');
+        // The Link reports the end once more: acked, billed no second time, and nothing it needs is gone.
+        const billed = (await readings(job.id)).length;
+        await n.exit(job.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
+        assert.strictEqual((await readings(job.id)).length, billed);
+        await n.exit(open.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 } });
+    });
+
     await check('Billing unset or down keeps readings queued; a later sweep delivers each key once', async () => {
         assert.strictEqual(t.app.locals.usage.enabled, false, 'BOT_BILLING_* unset: no relay');
         const queued = (await t.db.many('SELECT event_id FROM run_usage_outbox ORDER BY id')).map((r) => r.event_id);

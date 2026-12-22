@@ -126,7 +126,50 @@ const ownerName = (o) => (o && o.username ? `@${o.username}` : 'an OpenVibe memb
 function shell({ config, path, title, description, body }) {
     const parent = path.startsWith('/models/') ? { name: 'Models', url: config.baseUrl + '/models' } : { name: 'Robots', url: config.baseUrl + '/robots' };
     const crumbs = [{ name: 'Home', url: config.baseUrl + '/' }, ...(path !== '/robots' && path !== '/models' ? [parent] : []), { name: title, url: config.baseUrl + path }];
-    return framePage({ jsonLd: require('openvibe-shared/seo').jsonLd.breadcrumbs(crumbs), config, title: `${title} · OpenVibe.Bot`, description, canonicalPath: path, head: '<link rel="stylesheet" href="/directory.css">', body: `<main id="main" class="dir">${body}</main>` });
+    // The suffix is appended only when the whole title still fits the 60-char budget the shared head enforces:
+    // a long model or robot name keeps its full name and label instead of losing the site name to the clip.
+    const full = `${title} · OpenVibe.Bot`;
+    return framePage({ jsonLd: require('openvibe-shared/seo').jsonLd.breadcrumbs(crumbs), config, title: full.length <= 60 ? full : title, description, canonicalPath: path, head: '<link rel="stylesheet" href="/directory.css">', body: `<main id="main" class="dir">${body}</main>` });
+}
+
+/** A model page title that keeps a meaningful label inside 60 chars at every name length: "robot profile" plus
+ * the site suffix for short names, "profile" plus suffix when the suffix needs the room (the stock Adeept
+ * mecanum name fills the budget exactly), name + label with no suffix for mid-length names, and for names too
+ * long for any label the name is clipped on a word boundary with the label's space reserved — the full name
+ * always survives in the page heading and at the head of the description.
+ * The clip takes whole characters (grapheme clusters: an emoji, a ZWJ family, a letter with its accents), never
+ * half of a UTF-16 surrogate pair: a plain .slice() left a lone surrogate that every title field (HTML, OG, X and
+ * the Markdown twins) showed as U+FFFD. Lengths stay in UTF-16 units, the measure the shared head clips by. */
+function modelTitle(name) {
+    const suffix = ' · OpenVibe.Bot';
+    for (const label of [' robot profile', ' profile']) {
+        if ((name + label + suffix).length <= 60) return name + label;
+    }
+    for (const label of [' robot profile', ' profile']) {
+        if ((name + label).length <= 60) return name + label;
+    }
+    const budget = 60 - ' profile'.length;
+    let cut = clipWhole(String(name), budget);
+    const at = cut.lastIndexOf(' ');
+    if (at > 0) cut = cut.slice(0, at);
+    return `${cut.trimEnd()} profile`;
+}
+
+/** The longest prefix of `text` made of whole characters that fits `budget` UTF-16 units: grapheme clusters, or
+ * code points for a single cluster longer than the budget (so the name is never clipped to nothing). */
+function clipWhole(text, budget) {
+    const take = (parts) => {
+        let out = '';
+        for (const part of parts) {
+            if (out.length + part.length > budget) break;
+            out += part;
+        }
+        return out;
+    };
+    const graphemes = typeof Intl.Segmenter === 'function'
+        ? Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+        : Array.from(text);
+    return take(graphemes) || take(Array.from(text));
 }
 
 function modelCard(m) {
@@ -167,7 +210,7 @@ ${listed.length ? '' : '<p class="muted">Owners list their robots from the panel
 <section class="dir-sec" aria-labelledby="byo-h"><h2 id="byo-h">Something else?</h2>
 <p class="muted">Any robot with a computer on it or next to it can join: a Raspberry Pi or other Linux board, an ESP32, a ROS 2 robot (it has its own models above), an ONVIF camera. Describe it with a profile and the panel draws itself; write a driver in any language for the hardware, then submit it so anyone can add one.</p>
 <p class="dir-actions">${link('/robots/submit', signedIn ? 'Submit a robot' : 'Sign in to submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
-    return shell({ config, path: '/robots', title: 'Robots', description: 'Robots on OpenVibe.Bot: watch the ones people list live, see every model it drives, and add your own.', body });
+    return shell({ config, path: '/robots', title: 'Robots you can drive live', description: 'Robots on OpenVibe.Bot: watch the ones people list live, see every model it drives, and add your own.', body });
 }
 
 // ── GET /models ─────────────────────────────────────────────────────────────────────────────────────
@@ -182,7 +225,7 @@ ${community.length ? `<section class="dir-sec" aria-labelledby="g-community"><h2
 <ul class="dir-grid">${community.map(modelCard).join('')}</ul></section>` : ''}
 <section class="dir-sec"><h2>Not here?</h2><p class="muted">Write a profile for it and check it with the validator, then submit it: once it is reviewed, anyone can add a robot with it. A driver for its hardware runs under the OpenVibe Link.</p>
 <p class="dir-actions">${link('/robots/submit', signedIn ? 'Submit a robot' : 'Sign in to submit a robot', 'dir-btn dir-primary')} ${link('/docs/profiles', 'Robot profiles', 'dir-btn')} ${link('/docs/drivers', 'Write a driver', 'dir-btn')}</p></section>`;
-    return shell({ config, path: '/models', title: 'Models', description: 'The robots OpenVibe.Bot drives: kits, bridged robots like Cozmo and LOOI, ONVIF cameras and a simulated rover.', body });
+    return shell({ config, path: '/models', title: 'Every robot model OpenVibe.Bot drives', description: 'The robots OpenVibe.Bot drives: kits, bridged robots like Cozmo and LOOI, ONVIF cameras and a simulated rover.', body });
 }
 
 // ── GET /models/:id ─────────────────────────────────────────────────────────────────────────────────
@@ -222,7 +265,7 @@ ${model.community ? `<section class="dir-sec card"><h2>From the community</h2><p
 <li>Check it on your machine before you install the driver (OpenVibe Link v0.6.0 or later): <code>openvibe-link profile verify ${esc(model.id)}${model.community.key_id ? ` --key-id ${esc(model.community.key_id)}` : ''}</code></li></ul>
 <p class="muted">Install the driver from its source on the robot's computer; OpenVibe.Bot never runs it.</p></section>` : ''}
 <section class="dir-sec card"><h2>Safety</h2><p class="muted">Every command passes Bot's gate: roles, the owner's limits and cooldowns. A Stop is one optional button that sends the robot's own stop command; the tray's own Stop stays local. The device stops the motors by itself when commands stop arriving, without asking the network.</p></section>`;
-    return shell({ config, path: `/models/${model.id}`, title: model.name, description: `${model.name} on OpenVibe.Bot: how it connects, the panel it gets and how to set it up.`, body });
+    return shell({ config, path: `/models/${model.id}`, title: modelTitle(model.name), description: `${model.name} on OpenVibe.Bot: how it connects, the panel it gets and how to set it up.`, body });
 }
 
 // ── GET /r/:id ──────────────────────────────────────────────────────────────────────────────────────
@@ -283,7 +326,7 @@ ${groups.map(([title, ms]) => `<p class="dir-group">${esc(title)}</p><div class=
 <label class="dir-field"><span class="dir-field-label">Who may drive</span><select name="access_policy">${POLICIES.map(([v, l]) => `<option value="${esc(v)}"${v === (values.access_policy || 'private') ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
 <p><button type="submit" class="dir-btn dir-primary">Add robot</button></p>
 </form>`;
-    return shell({ config, path: '/robots/new', title: 'Add a robot', description: 'Add a robot to OpenVibe.Bot.', body });
+    return shell({ config, path: '/robots/new', title: 'Add your robot', description: 'Add a robot to OpenVibe.Bot.', body });
 }
 
 // ── GET /robots/submit, /robots/submissions ────────────────────────────────────────────────────────
@@ -335,4 +378,4 @@ ${pending.length ? `<ul class="dir-list">${pending.map((s) => submissionRow(s, {
     return shell({ config, path: '/robots/submissions', title: 'Community robots', description: 'Community robot profiles on OpenVibe.Bot.', body });
 }
 
-module.exports = { renderSubmit, renderSubmissions, renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, modelOf, sortModels, MODELS, CONNECT, CAPABILITY_WORDS };
+module.exports = { renderSubmit, renderSubmissions, renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, modelOf, modelTitle, sortModels, MODELS, CONNECT, CAPABILITY_WORDS };

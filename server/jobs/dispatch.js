@@ -21,6 +21,7 @@
  */
 const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
+const { identity } = require('./args-end');
 const store = require('./store');
 const metering = require('./metering');
 const { emitActivityIn } = require('../events/outbox');
@@ -55,6 +56,8 @@ function advertisedClasses(capabilities) {
     return worker && Array.isArray(worker.runtime_classes) ? worker.runtime_classes.filter((c) => typeof c === 'string') : [];
 }
 const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
+/** Is the stored row this request? Its args by identity: an ended job may keep only a long text's hash (./args-end). */
+const sameRequest = (row, job) => canonical({ ...row.job, args: identity(row.job.args, row.args_ended) }) === canonical({ ...job, args: identity(job.args) });
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
@@ -141,7 +144,7 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
     let { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
-    const sameWork = !created && canonical(row.job) === canonical(job) && row.project_id === project && row.subject === subject && row.provider === provider;
+    const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider;
     // The same work again after a Link refused it as busy before it started (nack not_ready or shutting_down): Run
     // asks again once a slot may be free, on this device or another, and the job is queued and sent rather than
     // answered with the refusal forever (plan 51). A job that started, ended otherwise or was cancelled is not.
