@@ -12,6 +12,9 @@
  * A cancel before job_started marks the row cancelled at once; job_exit, which is authoritative, still sets the
  * final state and is still metered. exit_reason is written once, by the first job_exit: after it no usage frame
  * of the job is metered again. usage_read only moves forward (GREATEST).
+ *
+ * A job's long text arguments leave the row once it has surely ended (migrations/0054_job_args_end.sql: job_exit, a
+ * nack, or an end before anything was sent); args_ended then keeps each one's SHA-256 and size (./ended-args).
  */
 const STATE_OF_EXIT = { cancelled: 'cancelled', ttl: 'expired' };
 const stateOfExit = (reason, code) => (reason === 'exited' && code === 0 ? 'succeeded' : STATE_OF_EXIT[reason] || 'failed');
@@ -37,10 +40,15 @@ const cancelPending = (db, nodeId) => db.many(`SELECT id FROM run_jobs WHERE nod
 
 const markSent = (db, id, at) => db.exec('UPDATE run_jobs SET sent_at = COALESCE(sent_at, $2), updated_at = $2 WHERE id = $1', [id, at]);
 const markPlaced = (db, id, at) => db.exec(`UPDATE run_jobs SET state = 'placed', updated_at = $2 WHERE id = $1 AND state = 'queued'`, [id, at]);
-/** The Link refused it (nack), or Bot stopped sending it: failed, ended, nothing to meter. */
-const markRefused = (db, id, faultCode, at) => db.exec(
-    `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3
-     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL`, [id, faultCode, at]);
+/**
+ * Bot stopped sending it (`nacked` false), or the Link refused it (a nack, `nacked` true): failed, ended, nothing to meter.
+ * Only the Link's own refusal is its end for sure, so only a nack lets a sent job's long arguments go (args_ended '{}',
+ * filled in by the trigger); a Link may still hold a job Bot stopped sending.
+ */
+const markRefused = (db, id, faultCode, at, { nacked = false } = {}) => db.exec(
+    `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3,
+            args_ended = CASE WHEN $4 THEN COALESCE(args_ended, '{}'::jsonb) ELSE args_ended END
+     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL`, [id, faultCode, at, nacked]);
 /** job_started: the first started_ms is kept (it anchors every second); running unless job_exit already came. */
 const markStarted = (db, id, startedMs, at) => db.exec(
     `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL THEN 'running' ELSE state END, updated_at = $3

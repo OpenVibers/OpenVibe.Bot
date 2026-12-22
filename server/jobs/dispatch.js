@@ -21,7 +21,7 @@
  */
 const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
-const { endedArgs } = require('./ended-args');
+const { identity } = require('./ended-args');
 const store = require('./store');
 const metering = require('./metering');
 const { emitActivityIn } = require('../events/outbox');
@@ -55,12 +55,26 @@ function advertisedClasses(capabilities) {
     const worker = json(capabilities, {}).worker;
     return worker && Array.isArray(worker.runtime_classes) ? worker.runtime_classes.filter((c) => typeof c === 'string') : [];
 }
-/** An ended job keeps only a long argument's hash (./ended-args): both sides are compared that way. */
-const comparable = (job) => ({ ...job, args: endedArgs(job.args) });
 const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
+/** Is the stored row this request? Its typed identity (./ended-args): a long text by its hash, even after it left the row. */
+const sameRequest = (row, job) => canonical(identity(json(row.job, {}), json(row.args_ended, null))) === canonical(identity(job));
+/**
+ * Send a stored job that is still queued and uncancelled, and mark it sent, under the row's lock: a cancel or refusal
+ * waits for it, or comes first and nothing goes out. So a job that ends with sent_at unset was never sent and can never
+ * run, and its long arguments may leave the row (migrations/0054_job_args_end.sql). What goes out is the stored job,
+ * framed by frameOf(row); emit(frame) says whether it left. → sent
+ */
+const sendQueued = (db, id, nodeId, frameOf, emit, at) => db.tx(async (t) => {
+    const row = await store.ofNode(t, id, nodeId, { lock: true });
+    if (!row || row.state !== 'queued' || row.cancel_requested) return false;
+    if (!emit(frameOf(row))) return false;
+    await store.markSent(t, row.id, at());
+    return true;
+});
+
 /** The person a job is for (`user:usr_…` → usr_…), or null for a service's or nobody's. */
 const personOf = (subject) => (typeof subject === 'string' && /^user:usr_/.test(subject) ? subject.slice('user:'.length) : null);
 
@@ -144,15 +158,15 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
     const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
-    if (!created && (row.node_id !== nodeId || canonical(comparable(row.job)) !== canonical(comparable(job))
+    if (!created && (row.node_id !== nodeId || !sameRequest(row, job)
         || row.project_id !== project || row.subject !== subject || row.provider !== provider)) {
         fail(409, 'bot.job_id_reused', 'this job id already names another job');
     }
     let sent = false;
-    if (row.state === 'queued' && !row.cancel_requested) {
+    if (link && row.state === 'queued' && !row.cancel_requested) {
         // Another person's job is marked so: the Link runs it without the owner's sign-ins (Link v0.65.0).
-        sent = !!(link && link.sendToDevice(nodeId, jobFrame(job, nodeId, person, person !== owner)));
-        if (sent) await store.markSent(db, job.id, now());
+        sent = await sendQueued(db, job.id, nodeId, (r) => jobFrame(json(r.job, {}), nodeId, person, person !== owner),
+            (f) => !!link.sendToDevice(nodeId, f), now);
     }
     return { job: await store.get(db, job.id), sent };
 }
@@ -197,7 +211,7 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
         const row = await store.ofNode(db, String(msg.id || ''), link.deviceId);
         if (!row) return;
         if (msg.type === 'nack') {
-            await store.markRefused(db, row.id, String(msg.fault_code || 'nack').slice(0, 64), now());
+            await store.markRefused(db, row.id, String(msg.fault_code || 'nack').slice(0, 64), now(), { nacked: true });
             return;
         }
         await store.markPlaced(db, row.id, now());
@@ -216,9 +230,8 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Another person's job goes out marked, and only while the machine still lends itself.
             const other = personOf(row.subject) !== owner;
             if (other && !servesOthers(device)) { await store.markRefused(db, row.id, 'bot.not_owner', now()); continue; }
-            const f = jobFrame(json(row.job, {}), link.deviceId, personOf(row.subject), other);
-            const { type, ...fields } = f;
-            if (link.send(type, fields)) await store.markSent(db, row.id, now());
+            await sendQueued(db, row.id, link.deviceId, (r) => jobFrame(json(r.job, {}), link.deviceId, personOf(r.subject), other),
+                ({ type, ...fields }) => link.send(type, fields), now);
         }
         for (const { id } of await store.cancelPending(db, link.deviceId)) link.send('job_cancel', { id });
     }
