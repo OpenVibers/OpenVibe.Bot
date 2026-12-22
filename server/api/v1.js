@@ -1266,10 +1266,13 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         requireJobDispatch(req);
         const project = req.body?.project_id;
         if (project == null || project === '') fail(422, 'bot.invalid_input', 'project_id is required (Run is the payer)');
+        // AI at work (item 172): public work is OpenVibe.Run's word alone, as a boolean. Another service claiming it is
+        // refused, never recorded; without it the job is unknown work and never counted (server/events/ai-activity.js).
+        const publicWork = req.body?.public_work;
+        if (publicWork != null && typeof publicWork !== 'boolean') fail(422, 'bot.invalid_input', 'public_work is true or false');
+        if (publicWork === true && req.principal.sub !== 'svc:run') fail(403, 'bot.forbidden', 'only OpenVibe.Run attests public work');
         res.status(201).json(await jobService.dispatch(req.body?.node_id, req.body?.job, {
-            project, subject: req.body?.subject ?? null, provider: req.body?.provider ?? null,
-            // Run (the payer) attests public work at dispatch; anything but explicit true is unknown work.
-            publicWork: req.body?.public_work === true,
+            project, subject: req.body?.subject ?? null, provider: req.body?.provider ?? null, publicWork: publicWork === true,
         }));
     }));
     r.post('/jobs/:id/cancel', jobs, wrap(async (req, res) => {

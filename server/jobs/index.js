@@ -20,8 +20,8 @@ const { dispatch, cancel, stdin, createJobFrames } = require('./dispatch');
 const store = require('./store');
 const { json } = require('../util');
 
-function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now(), outbox = null }) {
-    const frames = createJobFrames({ db: getDb, usage, log, now, outbox });
+function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now(), activity = null }) {
+    const frames = createJobFrames({ db: getDb, usage, log, now, activity });
     const present = ({ job, sent }) => ({ job: presentJob(job), sent });
     return {
         frames,
@@ -40,7 +40,7 @@ function createJobs({ db: getDb, hub, usage = null, log = console, now = () => D
 function presentJob(row) {
     return {
         id: row.id, node_id: row.node_id, class: row.class, state: row.state,
-        project_id: row.project_id, subject: row.subject, provider: row.provider, public_work: row.public_work === true,
+        project_id: row.project_id, subject: row.subject, provider: row.provider,
         cancel_requested: row.cancel_requested, fault_code: row.fault_code, fault_detail: row.fault_detail ?? null,
         sent_at: row.sent_at, started_ms: row.started_ms, finished_at: row.finished_at,
         exit_reason: row.exit_reason, exit_code: row.exit_code, wall_ms: row.wall_ms,

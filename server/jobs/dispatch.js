@@ -23,7 +23,6 @@ const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
 const store = require('./store');
 const metering = require('./metering');
-const { emitActivity } = require('../events/ai-activity');
 const { fail, json } = require('../util');
 
 const JOB = 'platform.job@1';
@@ -140,11 +139,12 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
-    // The public-work attestation (item 172) is the dispatching service's word, recorded verbatim:
-    // only an explicit true counts, and only the producer reads it — success and lend-consent do not.
-    const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, publicWork: publicWork === true, at: now() });
+    // Run's public-work attestation (item 172), recorded verbatim: only an explicit true counts, and only the
+    // ai.activity producer reads it. The same job id sent again with another answer is another job, refused.
+    const attested = publicWork === true;
+    const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, publicWork: attested, at: now() });
     if (!created && (row.node_id !== nodeId || canonical(row.job) !== canonical(job)
-        || row.project_id !== project || row.subject !== subject || row.provider !== provider)) {
+        || row.project_id !== project || row.subject !== subject || row.provider !== provider || (row.public_work === true) !== attested)) {
         fail(409, 'bot.job_id_reused', 'this job id already names another job');
     }
     let sent = false;
@@ -186,7 +186,7 @@ async function cancel(db, jobId, { link, now = () => Date.now() } = {}) {
  * detail) } for the device's socket; a frame naming a job of another device is answered bot.unknown_job and
  * changes nothing.
  */
-function createJobFrames({ db: getDb, usage = null, log = console, now = () => Date.now(), outbox = null }) {
+function createJobFrames({ db: getDb, usage = null, log = console, now = () => Date.now(), activity = null }) {
     const rings = new Map();   // job id → { nodeId, chunks, bytes, lastSeq, dropped }
     const kick = () => { if (usage) usage.kick(); };
 
@@ -291,6 +291,7 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
      */
     async function onExit(link, msg) {
         const db = getDb();
+        let counted = null;   // the first succeeded exit of a public-attested job: the ai.activity candidate
         const known = await db.tx(async (t) => {
             const row = await store.ofNode(t, msg.id, link.deviceId, { lock: true });
             if (!row) return false;
@@ -305,13 +306,19 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
             const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
             await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
-            // AI at work (item 172): the first succeeded exit of a PUBLIC-attested job counts once,
-            // anonymously, in this transaction. Private/unknown work names nothing.
-            await emitActivity(outbox, t, { state: store.stateOfExit(msg.reason, msg.code), wallMs, atMs: now(), publicWork: row.public_work === true });
+            // AI at work (item 172): only this first exit hands the job over; whether it counts is decided after the
+            // commit, with the requester's and the machine owner's current choice (server/events/ai-activity.js).
+            const state = store.stateOfExit(msg.reason, msg.code);
+            if (activity && state === 'succeeded' && row.public_work === true) {
+                const device = await liveDevice(t, link.deviceId);
+                counted = { state, wallMs, atMs: now(), publicWork: true, job, requester: personOf(row.subject),
+                    machineOwner: device ? await ownerOfDevice(t, device) : null };
+            }
             return true;
         });
         if (!known) return unknown(link, msg.id);
         kick();
+        if (counted) await activity.afterExit(counted);
         link.send('job_exit_ack', { id: msg.id });
         return undefined;
     }
