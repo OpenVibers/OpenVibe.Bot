@@ -27,8 +27,8 @@ const { pickBlock, foldBlock } = require('./short');
 
 const SITE_NAME = 'OpenVibe.Bot';
 const NETWORK_URL = 'https://openvibe.network';
-const DESCRIPTION = 'An open control panel for robots: pair a robot with one pasted command and drive it from any browser, '
-    + 'with roles and limits on every command.';
+const DESCRIPTION = 'An open control panel for robots: pair a robot with one pasted command and drive it from any '
+    + 'browser, with roles and limits on every command.';
 const esc = showcase.esc;
 
 /** The panel's own pages keep `default-src 'self'`; the front page also runs the OpenVibe Frame. */
@@ -375,7 +375,7 @@ function renderHome({ config, signedIn = false, models = [], robots = [], kit = 
     const body = sections({ signedIn, config, models, robots, kit, jobs, faq });
     return shell.page({
         name: SITE_NAME, service: 'bot', lang: 'en',
-        title: `${SITE_NAME}: drive your robot from any browser`,
+        title: `${SITE_NAME} — drive your robot from any browser`,
         siteName: SITE_NAME,
         description: DESCRIPTION,
         summary: DESCRIPTION,
