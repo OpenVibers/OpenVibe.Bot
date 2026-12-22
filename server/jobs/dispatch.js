@@ -23,6 +23,7 @@ const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
 const store = require('./store');
 const metering = require('./metering');
+const { emitActivityIn } = require('../events/outbox');
 const { fail, json } = require('../util');
 
 const JOB = 'platform.job@1';
@@ -302,6 +303,18 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
             const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
             await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
+            // AI at work (plan-ai-activity-1217): a succeeded job on a machine serving other people's
+            // work is one anonymous agent_work count for Network's rollups, minutes lent included.
+            // The owner's own-work jobs and failed/limited exits emit nothing, and nobody is named:
+            // Bot cannot verify Network's consent switches, so actor stays null.
+            if (store.stateOfExit(msg.reason, msg.code) === 'succeeded' && servesOthers(await liveDevice(t, row.node_id))) {
+                await emitActivityIn(t, { type: 'job', id: row.id }, {
+                    kind: 'agent_work', site: 'bot',
+                    at: new Date(Math.floor(now() / 60000) * 60000).toISOString(),
+                    counts: { actions: 1, minutes: Math.ceil(wallMs / 60000) },
+                    actor: null,
+                });
+            }
             return true;
         });
         if (!known) return unknown(link, msg.id);
