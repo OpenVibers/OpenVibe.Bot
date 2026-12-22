@@ -1083,7 +1083,16 @@
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
     let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px
     /** The page says it once, often before the stage has loaded (a refresh, a change of view): the layer takes it when it is made. */
-    function keepAbove() { if (layer) layer.style.setProperty('--stage-safe-b', `${safeB}px`); }
+    function keepAbove() {
+        if (!layer) return;
+        layer.style.setProperty('--stage-safe-b', `${safeB}px`);
+        fitSheet();
+    }
+    /** A sheet has little height on a phone's player: under 300 px above the page's controls it takes its short layout. */
+    function fitSheet() {
+        const h = layer ? layer.clientHeight : 0;
+        if (h) layer.classList.toggle('is-short', h - (overlayMode ? safeB : 0) < 300);
+    }
     function placeAt(node, pt) {
         node.classList.add('is-placed');
         const L = layer.getBoundingClientRect();
@@ -1175,6 +1184,7 @@
         }
         narrowNow = isNarrow();
         if (layer) layer.classList.toggle('is-narrow', narrowNow);
+        fitSheet();
         if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
         if (overlayMode && !backdropOn && !(playing && narrowNow)) bar.append(lookChip());
         if (bar.childNodes.length) chrome.append(bar);
@@ -1228,7 +1238,8 @@
         const game = frame && frame.game;
         if (!game) return;
         closeSheet();
-        sheet = el('div', 'stage-sheet', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
+        fitSheet();
+        sheet = el('div', 'stage-sheet stage-picker', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
         const head = el('div', 'stage-sheet-head');
         head.append(el('strong', '', { text: game.join || 'Join' }));
         const x = el('button', 'stage-x', { type: 'button', 'aria-label': 'Close', text: '×' });

@@ -62,7 +62,7 @@ assert.match(editor, /if \(k !== 'own'\) \{ p\.controls = withPhone\(\{ bar: k \
 // Above the page's own controls (12-12, Maticus: the cockpit's Join sat under Live's scrub bar): the page's safe area
 // (ov-bot-safe) keeps the sheets, the bottom bar, your card, the phone's chip and the pad above it.
 assert.match(src, /if \(d\.type === 'ov-bot-safe'\) \{\n\s+const px = Math\.max\(0, Math\.min\(240, Math\.round\(Number\(d\.bottom\) \|\| 0\)\)\);/);
-assert.match(src, /function keepAbove\(\) \{ if \(layer\) layer\.style\.setProperty\('--stage-safe-b', `\$\{safeB\}px`\); \}/);
+assert.match(src, /function keepAbove\(\) \{\n\s+if \(!layer\) return;\n\s+layer\.style\.setProperty\('--stage-safe-b', `\$\{safeB\}px`\);\n\s+fitSheet\(\);/);
 const pcss = fs.readFileSync(path.join(__dirname, '..', 'public', 'panel.css'), 'utf8');
 assert.match(pcss, /\.stage-layer\.is-overlay \.stage-sheet \{ bottom: calc\(var\(--stage-safe-b, 0px\) \+ 10px\); max-height: calc\(100% - var\(--stage-safe-b, 0px\) - 20px\); \}/);
 assert.match(pcss, /\.stage-layer\.is-overlay \.stage-me, \.stage-layer\.is-overlay \.stage-pad \{ bottom: max\(calc\(14% \+ 6px\), calc\(var\(--stage-safe-b, 0px\) \+ 6px\)\); \}/);

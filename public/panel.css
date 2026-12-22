@@ -1389,7 +1389,7 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
 .stage-chip.is-on { background: #f0b44a; color: #1a1205; border-color: transparent; }
 .stage-chip.is-danger { border-color: rgba(255, 120, 110, 0.7); color: #ffd6d2; }
 @media (pointer: coarse) { .stage-chip { min-height: 44px; } }
-.stage-sheet { pointer-events: auto; position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); width: min(360px, calc(100% - 20px)); max-height: calc(100% - 20px); overflow: auto;
+.stage-sheet { pointer-events: auto; position: absolute; z-index: 2; left: 50%; bottom: 10px; transform: translateX(-50%); width: min(360px, calc(100% - 20px)); max-height: calc(100% - 20px); overflow: auto;
     box-sizing: border-box; padding: 12px; border-radius: 16px; background: rgba(12, 16, 22, 0.86); color: #fff; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); font: 500 14px/1.35 system-ui, sans-serif; display: flex; flex-direction: column; gap: 10px; animation: stage-in var(--ov-dur-2, 0.2s) var(--ov-ease-out, ease-out); }
 @keyframes stage-in { from { opacity: 0; transform: translate(-50%, calc(8px * var(--ov-move, 1))); } }
@@ -1405,6 +1405,21 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
 /* A short player: the choices scroll, their name with its close and the Join button stay in reach (12-21). */
 .stage-sheet > .stage-sheet-head { position: sticky; top: -12px; z-index: 1; flex: none; margin: -12px -12px 0; padding: 8px 12px 4px; background: rgb(12, 16, 22); }
 .stage-sheet > .stage-go { position: sticky; bottom: 0; z-index: 1; flex: none; box-shadow: 0 4px 0 8px rgb(12, 16, 22); }
+/* A phone's player (under 300 px above the page's controls): name, Join and close share one row, and the choices are a strip
+   to swipe, each at least 44 px both ways. Two rows that stay put left 12 px of the choices on a 390 x 219 player. */
+.stage-layer.is-short .stage-sheet { padding: 6px 8px 8px; gap: 6px; border-radius: 14px; }
+.stage-layer.is-short .stage-sheet > .stage-sheet-head { top: -6px; margin: -6px -8px 0; padding: 4px 4px 0 12px; }
+.stage-layer.is-short .stage-picker { display: grid; grid-template: "name go x" auto "picks picks picks" minmax(44px, 72px) / minmax(0, 1fr) auto 44px; align-items: center; gap: 6px 8px; width: min(560px, calc(100% - 12px)); overflow: hidden; }
+.stage-layer.is-short .stage-picker > .stage-sheet-head { display: contents; }
+.stage-layer.is-short .stage-picker > .stage-sheet-head > strong { grid-area: name; padding-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage-layer.is-short .stage-picker > .stage-sheet-head > .stage-x { grid-area: x; }
+.stage-layer.is-short .stage-picker > .stage-go { position: static; grid-area: go; min-width: 84px; padding: 0 18px; box-shadow: none; }
+.stage-layer.is-short .stage-picker > .stage-note { grid-area: picks; }
+.stage-layer.is-short .stage-picker > .stage-styles { grid-area: picks; display: flex; gap: 6px; min-width: 0; height: 100%; overflow: auto hidden; scrollbar-width: none; }
+.stage-layer.is-short .stage-picker > .stage-styles::-webkit-scrollbar { display: none; }
+.stage-layer.is-short .stage-picker .stage-style { flex: 1 0 auto; min-width: 74px; padding: 1px 8px 2px; gap: 0; justify-content: center; border-radius: 10px; font-size: 12px; white-space: nowrap; }
+.stage-layer.is-short .stage-picker .stage-style-pic { flex: 1 1 0; min-height: 0; width: 0; min-width: 100%; aspect-ratio: auto; object-fit: contain; }
+.stage-layer.is-overlay.is-short .stage-sheet { bottom: calc(var(--stage-safe-b, 0px) + 6px); max-height: calc(100% - var(--stage-safe-b, 0px) - 12px); }
 .stage-note { margin: 0; opacity: 0.85; }
 .stage-players { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .stage-players li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }

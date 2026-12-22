@@ -27,7 +27,19 @@ const GAME = { type: 'stage', elements: [], game: { element: 'g1', name: 'Shrimp
 const FACTS = `(() => {
     const r = (s) => { const n = document.querySelector(s); if (!n) return null; const b = n.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, hit: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === n, at: (document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) || {}).className }; };
     const s = document.querySelector('.stage-sheet');
-    return JSON.stringify({ sheet: r('.stage-sheet'), join: r('.stage-go'), close: r('.stage-sheet .stage-x'), h: innerHeight, scrolls: !!s && s.scrollHeight > s.clientHeight + 1 });
+    // How much of every choice takes the press once it is brought into view: 44 px each way is a thumb's.
+    const row = document.querySelector('.stage-styles');
+    const picks = [...document.querySelectorAll('.stage-style')].map((n) => {
+        n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const b = n.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2, mine = (px, py) => n.contains(document.elementFromPoint(px, py));
+        let w = 0, t = 0;
+        for (let i = Math.ceil(b.left); i < b.right; i++) w += mine(i, y);
+        for (let i = Math.ceil(b.top); i < b.bottom; i++) t += mine(x, i);
+        return { w, t };
+    });
+    if (row) row.scrollLeft = 0;
+    if (s) s.scrollTop = 0;
+    return JSON.stringify({ sheet: r('.stage-sheet'), join: r('.stage-go'), close: r('.stage-sheet .stage-x'), h: innerHeight, scrolls: !!s && s.scrollHeight > s.clientHeight + 1, picks });
 })()`;
 
 (async () => {
@@ -58,6 +70,7 @@ const FACTS = `(() => {
     const above = (f, bar, why) => {
         assert.ok(f.sheet && f.sheet.bottom <= f.h - bar, `${why}: the sheet ends at ${f.sheet && f.sheet.bottom}, the controls start at ${f.h - bar}`);
         assert.ok(f.sheet.top >= 0 && f.join.hit && f.close.hit, `${why}: Join and Close take the press: ${JSON.stringify(f)}`);
+        assert.ok(f.picks.length === 5 && f.picks.every((k) => k.w >= 44 && k.t >= 44), `${why}: every choice takes a thumb: ${JSON.stringify(f.picks)}`);
     };
     try {
         const early = await open(1280, 720, { before: 90 });
@@ -75,11 +88,21 @@ const FACTS = `(() => {
         const small = await open(640, 330, { before: 90 });
         await small.picker();
         const f = await small.facts();
-        assert.ok(f.scrolls, 'five choices do not fit a short player');
         above(f, 90, 'a short player');
         await small.shot('stage-short');
-        await small.p.evaluate(`document.querySelector('.stage-sheet').scrollTop = 9999`);
-        above(await small.facts(), 90, 'and scrolled to its end');
+
+        // A phone's player, 390 x 219, with the controls told before, after, and changed while the sheet is open.
+        const phone = await open(390, 219, { before: 90 });
+        await phone.picker();
+        above(await phone.facts(), 90, 'a phone, said before');
+        await phone.shot('stage-phone');
+        await phone.say(60);
+        await phone.shot('stage-phone-more-room');
+        above(await phone.facts(), 60, 'a phone, changed while open');
+        const after = await open(390, 219);
+        await after.picker();
+        await after.say(90);
+        above(await after.facts(), 90, 'a phone, said after the sheet opened');
         console.log('stage-above-player-bar-chrome: Join stays above the player\'s controls, whenever the page says how high they are');
     } finally { await browser.close(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); process.exit(1); });
