@@ -270,7 +270,8 @@ const PROJECT = `prj_${ids.ulid()}`;
         await n.exit(old.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
         const ended = Number((await row(job.id)).updated_at);
         const since = Number((await row(job.id)).created_at);
-        await t.db.exec('UPDATE run_jobs SET updated_at = $2 WHERE id = $1', [old.id, since - 1000]);
+        await t.db.exec('UPDATE run_jobs SET created_at = $2 WHERE id = $1', [old.id, since - 1000]);
+        await cancel(t.db, old.id, { link: t.hub });   // a Stop pressed again after the end: the row changes, the job is as old as it was
         await argsEnd.sweep(t.db, { since, now: ended + 5 * HOUR });
         assert.strictEqual((await row(job.id)).job.args.audio_b64, sound, 'not before its hours are over');
         await argsEnd.sweep(t.db, { since, now: ended + 7 * HOUR, batch: 1 });
@@ -279,9 +280,11 @@ const PROJECT = `prj_${ids.ulid()}`;
         assert.deepStrictEqual(after.args_ended, { audio_b64: { sha256: require('crypto').createHash('sha256').update(sound).digest('hex'), bytes: 6000 } });
         assert.deepStrictEqual([after.state, after.result, Number(after.updated_at)], ['succeeded', { text: 'hi' }, ended], 'the job itself did not change');
         assert.strictEqual((await row(open.id)).job.args.audio_b64, sound, 'a running job keeps it');
-        assert.strictEqual((await row(old.id)).job.args.audio_b64, sound, 'one that ended before the start date is left alone');
+        assert.strictEqual((await row(old.id)).job.args.audio_b64, sound, 'one from before the start date is left alone, whatever touched it later');
         const again = await send(n.deviceId, job);
         assert.deepStrictEqual([again.job.id, again.sent], [job.id, false]);
+        const shown = require('../server/jobs').presentJob(after);
+        assert.deepStrictEqual([shown.args_ended, 'audio_b64' in shown.job.args], [after.args_ended, false], 'the API says what is gone');
         await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: `${sound}é` } }), (e) => e.code === 'bot.job_id_reused');
         await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: after.args_ended.audio_b64 } }), (e) => e.code === 'bot.job_id_reused', 'an object shaped like the record is another request');
         // The Link reports the end once more: acked, billed no second time, and nothing it needs is gone.
