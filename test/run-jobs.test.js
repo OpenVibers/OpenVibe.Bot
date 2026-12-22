@@ -80,222 +80,6 @@ const PROJECT = `prj_${ids.ulid()}`;
         await assert.rejects(send(n.deviceId, newJob(), { project: 'not-a-project' }), (e) => e.code === 'bot.invalid_job');
     });
 
-    // A long text argument leaves the row once the job surely ended (migrations/0054_job_args_end.sql); args_ended keeps
-    // its typed SHA-256 and size (server/jobs/ended-args.js).
-    const sha = (text) => require('crypto').createHash('sha256').update(text, 'utf8').digest('hex');
-    const longText = (c) => c.repeat(5000);
-
-    await check('an ended job keeps a long text as its typed hash; the same request again is the same job, a look-alike object is not', async () => {
-        const n = await node();
-        const args = { audio_b64: longText('A'), threads: 4 };
-        const job = await n.running(Date.now() - 500, { args });
-        assert.deepStrictEqual((await row(job.id)).job.args, args, 'whole while it runs');
-        assert.strictEqual((await row(job.id)).args_ended, null);
-        await n.exit(job.id, { reason: 'exited', code: 0, usage: { wall_ms: 400, started_ms: Date.now() - 500 } });
-        const ended = await row(job.id);
-        assert.deepStrictEqual(ended.job, { ...job, args: { threads: 4 } }, 'the text is out of the row');
-        assert.deepStrictEqual(ended.args_ended, { audio_b64: { sha256: sha(args.audio_b64), bytes: 5000 } });
-        assert.strictEqual((await send(n.deviceId, job)).sent, false, 'a repeat is answered with the ended job');
-        await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: longText('B') } }), (e) => e.code === 'bot.job_id_reused');
-        // Objects shaped like what the row keeps are JSON, not the text: never the same request.
-        for (const lookalike of [{ ended: { sha256: sha(args.audio_b64), bytes: 5000 } }, { sha256: sha(args.audio_b64), bytes: 5000 },
-            { text: { sha256: sha(args.audio_b64), bytes: 5000 } }]) {
-            await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: lookalike } }), (e) => e.code === 'bot.job_id_reused', JSON.stringify(lookalike));
-        }
-        await assert.rejects(send(n.deviceId, { ...job, args: { threads: 4 } }), (e) => e.code === 'bot.job_id_reused', 'dropping the text is another request');
-    });
-
-    await check('a stored JSON object is never matched by the text it describes, and a repeat sends the stored job', async () => {
-        const n = await node();
-        const text = longText('C');
-        const job = newJob({ args: { audio_b64: { ended: { sha256: sha(text), bytes: 5000 } } } });
-        assert.strictEqual((await dispatch(t.db, n.deviceId, job, { link: null, project: PROJECT, subject: SUBJECT })).sent, false, 'stored, not sent');
-        await assert.rejects(send(n.deviceId, { ...job, args: { audio_b64: text } }), (e) => e.code === 'bot.job_id_reused');
-        assert.ok(!sawJob(n.c, job.id), 'the look-alike request sent nothing');
-        assert.strictEqual((await send(n.deviceId, job)).sent, true);
-        const f = await n.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
-        assert.deepStrictEqual(f.job, (await row(job.id)).job, 'what goes out is the stored job');
-    });
-
-    await check('a cancel of a sent job keeps its text until job_exit, also when job_exit changes no state', async () => {
-        const n = await node();
-        const args = { audio_b64: longText('D') };
-        // Acked, cancelled before it started: it may still start, and only its job_exit ends it.
-        const resumed = newJob({ args });
-        await send(n.deviceId, resumed);
-        await n.c.waitFor((m) => m.type === 'job' && m.job.id === resumed.id);
-        n.say('ack', { id: resumed.id });
-        await poll(async () => (await row(resumed.id)).state === 'placed');
-        await cancel(t.db, resumed.id, { link: t.hub });
-        assert.strictEqual((await row(resumed.id)).state, 'cancelled');
-        assert.deepStrictEqual((await row(resumed.id)).job.args, args, 'whole while the Link may still start it');
-        n.say('job_started', { id: resumed.id, started_ms: Date.now() - 300 });
-        await poll(async () => (await row(resumed.id)).state === 'running');
-        assert.deepStrictEqual((await row(resumed.id)).job.args, args, 'whole while it runs after all');
-        await n.exit(resumed.id, { reason: 'cancelled', usage: { wall_ms: 300, started_ms: Date.now() - 300 } });
-        assert.deepStrictEqual((await row(resumed.id)).job.args, {});
-        assert.strictEqual((await row(resumed.id)).args_ended.audio_b64.bytes, 5000);
-        // Cancelled, and its job_exit says cancelled too: no state changes, and the text still goes.
-        const quiet = newJob({ args });
-        await send(n.deviceId, quiet);
-        await n.c.waitFor((m) => m.type === 'job' && m.job.id === quiet.id);
-        n.say('ack', { id: quiet.id });
-        await poll(async () => (await row(quiet.id)).state === 'placed');
-        await cancel(t.db, quiet.id, { link: t.hub });
-        assert.deepStrictEqual((await row(quiet.id)).job.args, args);
-        await n.exit(quiet.id, { reason: 'cancelled', usage: { wall_ms: 0 } });
-        assert.strictEqual((await row(quiet.id)).state, 'cancelled');
-        assert.deepStrictEqual((await row(quiet.id)).job.args, {});
-        assert.deepStrictEqual((await row(quiet.id)).args_ended, { audio_b64: { sha256: sha(args.audio_b64), bytes: 5000 } });
-    });
-
-    await check('a nack or an end before anything was sent lets the text go; Bot\'s own refusal of a sent job does not', async () => {
-        const store = require('../server/jobs/store');
-        const n = await node();
-        const args = { audio_b64: longText('E') };
-        const nacked = newJob({ args });
-        await send(n.deviceId, nacked);
-        await n.c.waitFor((m) => m.type === 'job' && m.job.id === nacked.id);
-        n.say('nack', { id: nacked.id, fault_code: 'busy' });
-        await poll(async () => (await row(nacked.id)).state === 'failed');
-        assert.deepStrictEqual((await row(nacked.id)).job.args, {});
-        assert.strictEqual((await row(nacked.id)).args_ended.audio_b64.sha256, sha(args.audio_b64));
-        // Sent, then refused by Bot: the Link may hold it.
-        const held = newJob({ args });
-        await send(n.deviceId, held);
-        await store.markRefused(t.db, held.id, 'bot.not_owner', Date.now());
-        assert.strictEqual((await row(held.id)).state, 'failed');
-        assert.deepStrictEqual((await row(held.id)).job.args, args);
-        assert.strictEqual((await row(held.id)).args_ended, null);
-        // Never sent: cancelled or refused, it can never run.
-        for (const end of [(id) => cancel(t.db, id, { link: t.hub }), (id) => store.markRefused(t.db, id, 'bot.not_owner', Date.now())]) {
-            const never = newJob({ args });
-            await dispatch(t.db, n.deviceId, never, { link: null, project: PROJECT, subject: SUBJECT });
-            await end(never.id);
-            assert.strictEqual((await row(never.id)).sent_at, null);
-            assert.deepStrictEqual((await row(never.id)).job.args, {});
-            assert.strictEqual((await row(never.id)).args_ended.audio_b64.bytes, 5000);
-        }
-    });
-
-    await check('a cancel racing the send waits for it: the job is sent, cancel-pending, and keeps its text', async () => {
-        const n = await node();
-        const job = newJob({ args: { audio_b64: longText('F') } });
-        let racing = null;
-        const frames = [];
-        // The cancel comes from another request, outside the send's transaction (db.detached), while the frame goes out.
-        const link = { sendToDevice: (id, f) => { frames.push(f); racing = t.db.detached(() => cancel(t.db, job.id, { link: t.hub })); return true; } };
-        assert.strictEqual((await dispatch(t.db, n.deviceId, job, { link, project: PROJECT, subject: SUBJECT })).sent, true);
-        const { job: cancelled, sent } = await racing;
-        assert.strictEqual(frames.length, 1);
-        assert.ok(cancelled.sent_at != null, 'the cancel saw the send');
-        assert.strictEqual(sent, true, 'so it asks the Link to stop it');
-        assert.strictEqual(cancelled.state, 'cancelled');
-        assert.deepStrictEqual((await row(job.id)).job.args, job.args, 'whole: the Link holds it and may start it');
-    });
-
-    await check('a send that raised, or whose record rolled back, stays maybe sent: a cancel still reaches the Link and the text stays', async () => {
-        const n = await node();
-        const args = { audio_b64: longText('G') };
-        // The frame left, then the socket write raised.
-        const raised = newJob({ args });
-        const throwing = { sendToDevice: (id, f) => { t.hub.sendToDevice(id, f); throw new Error('the socket write raised'); } };
-        await assert.rejects(dispatch(t.db, n.deviceId, raised, { link: throwing, project: PROJECT, subject: SUBJECT }), /raised/);
-        // The frame left, then recording it rolled back.
-        const lost = newJob({ args });
-        const failing = new Proxy(t.db, { get: (db, k) => (k !== 'tx' ? db[k] : (fn, o) => db.tx((tx) => fn(new Proxy(tx, {
-            get: (x, m) => (m !== 'exec' ? x[m] : (sql, v) => (/sent_at/.test(sql) ? Promise.reject(new Error('the record rolled back')) : x.exec(sql, v))),
-        })), o)) });
-        await assert.rejects(dispatch(failing, n.deviceId, lost, { link: t.hub, project: PROJECT, subject: SUBJECT }), /rolled back/);
-        for (const job of [raised, lost]) {
-            await n.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
-            assert.strictEqual((await row(job.id)).sent_at, null, 'no record that it went out');
-            const { job: cancelled, sent } = await cancel(t.db, job.id, { link: t.hub });
-            assert.strictEqual(cancelled.state, 'cancelled');
-            assert.strictEqual(sent, true, 'the Link may hold it, so it is asked to stop it');
-            await n.c.waitFor((m) => m.type === 'job_cancel' && m.id === job.id);
-            assert.deepStrictEqual((await row(job.id)).job.args, args, 'whole while the Link may start it');
-            assert.strictEqual((await row(job.id)).args_ended, null);
-        }
-        // A reconnect asks again; the Link's own job_exit ends each, and only then the text goes.
-        n.c.close(); await n.c.waitForClose();
-        await n.connect();
-        for (const job of [raised, lost]) {
-            await n.c.waitFor((m) => m.type === 'job_cancel' && m.id === job.id);
-            await n.exit(job.id, { reason: 'cancelled', usage: { wall_ms: 0 } });
-            assert.deepStrictEqual((await row(job.id)).job.args, {});
-            assert.strictEqual((await row(job.id)).args_ended.audio_b64.sha256, sha(args.audio_b64));
-        }
-    });
-
-    await check('a cancel between the start of a send and the send: nothing goes out, and the text goes once that send settles', async () => {
-        const n = await node();
-        const job = newJob({ args: { audio_b64: longText('H') } });
-        // The send's transaction opens only after the cancel committed.
-        const between = new Proxy(t.db, { get: (db, k) => (k !== 'tx' ? db[k] : async (fn, o) => { await cancel(t.db, job.id, { link: t.hub }); return db.tx(fn, o); }) });
-        assert.strictEqual((await dispatch(between, n.deviceId, job, { link: t.hub, project: PROJECT, subject: SUBJECT })).sent, false);
-        assert.ok(!sawJob(n.c, job.id), 'no job frame');
-        const r = await row(job.id);
-        assert.strictEqual(r.state, 'cancelled');
-        assert.strictEqual(r.sent_at, null);
-        assert.strictEqual(r.sends_unsettled, 0);
-        assert.deepStrictEqual(r.job.args, {});
-        assert.strictEqual(r.args_ended.audio_b64.bytes, 5000);
-    });
-
-    await check('a nack after Bot\'s own refusal settles the text and keeps that refusal; after job_exit or a start it changes nothing', async () => {
-        const store = require('../server/jobs/store');
-        const n = await node();
-        const args = { audio_b64: longText('I') };
-        // Sent, refused by Bot (provisional: the Link may hold it), then the Link's nack confirms it.
-        const job = newJob({ args });
-        await send(n.deviceId, job);
-        await n.c.waitFor((m) => m.type === 'job' && m.job.id === job.id);
-        await store.markRefused(t.db, job.id, 'bot.not_owner', Date.now() - 1000);
-        const refused = await row(job.id);
-        assert.deepStrictEqual(refused.job.args, args);
-        n.say('nack', { id: job.id, fault_code: 'busy' });
-        await poll(async () => (await row(job.id)).args_ended != null);
-        const settled = await row(job.id);
-        assert.deepStrictEqual(settled.job.args, {});
-        assert.deepStrictEqual(settled.args_ended, { audio_b64: { sha256: sha(args.audio_b64), bytes: 5000 } });
-        assert.deepStrictEqual([settled.state, settled.fault_code, settled.finished_at, settled.exit_reason],
-            [refused.state, refused.fault_code, refused.finished_at, null], 'Bot\'s refusal stays as it was');
-        // job_exit came first: its end is proven, and a later nack rewrites nothing.
-        const exited = await n.running(Date.now() - 200, { args });
-        await n.exit(exited.id, { reason: 'exited', code: 3, usage: { wall_ms: 200, started_ms: Date.now() - 200 } });
-        const proven = await row(exited.id);
-        await store.markRefused(t.db, exited.id, 'busy', Date.now(), { nacked: true });
-        assert.deepStrictEqual(await row(exited.id), proven);
-        // Refused by Bot, then started after all: only its job_exit ends it.
-        const late = newJob({ args });
-        await send(n.deviceId, late);
-        await n.c.waitFor((m) => m.type === 'job' && m.job.id === late.id);
-        await store.markRefused(t.db, late.id, 'bot.not_owner', Date.now());
-        n.say('job_started', { id: late.id, started_ms: Date.now() - 100 });
-        await poll(async () => (await row(late.id)).state === 'running');
-        await store.markRefused(t.db, late.id, 'busy', Date.now(), { nacked: true });
-        assert.strictEqual((await row(late.id)).state, 'running');
-        assert.deepStrictEqual((await row(late.id)).job.args, args);
-        assert.strictEqual((await row(late.id)).args_ended, null);
-    });
-
-    await check('the trigger and the helper agree on a text\'s bytes, hash and the 4096-byte limit', async () => {
-        const { identity, digest, LONG_BYTES } = require('../server/jobs/ended-args');
-        assert.strictEqual(LONG_BYTES, 4096);
-        const n = await node();
-        // 'é' is 2 bytes: 2048 of them sit on the limit and stay, 2049 are over it and go.
-        const args = { at: '\u00e9'.repeat(2048), over: '\u00e9'.repeat(2049), short: 'x' };
-        const job = await n.running(Date.now() - 100, { args });
-        await n.exit(job.id, { reason: 'exited', code: 0, usage: { wall_ms: 100, started_ms: Date.now() - 100 } });
-        const r = await row(job.id);
-        assert.deepStrictEqual(r.job.args, { at: args.at, short: 'x' });
-        assert.deepStrictEqual(r.args_ended, { over: digest(args.over) });
-        assert.deepStrictEqual(r.args_ended.over, { sha256: sha(args.over), bytes: 4098 });
-        assert.deepStrictEqual(identity(r.job, r.args_ended).args, identity(job).args);
-        assert.strictEqual((await send(n.deviceId, job)).sent, false, 'the repeat is the same job');
-    });
-
     await check('a class the Link does not advertise is never sent, at dispatch or on a reconnect', async () => {
         const n = await node(['function']);
         const code = newJob({ class: 'code' });
@@ -470,6 +254,41 @@ const PROJECT = `prj_${ids.ulid()}`;
         await a.exit(job.id, { reason: 'limit', usage: { started_ms: S, wall_ms: 2600 } });
         assert.deepStrictEqual((await readings(job.id)).map((r) => [r.idempotency_key, r.quantity]), [[`run:${job.id}:0`, 1], [`run:${job.id}:1`, 1], [`run:${job.id}:2`, 0.5]]);
         assert.strictEqual(Number((await row(job.id)).wall_ms), 2500);
+    });
+
+    await check("an ended job's long text leaves its row hours after the end, and the same job again is still the same job", async () => {
+        const argsEnd = require('../server/jobs/args-end');
+        const HOUR = 3600_000;
+        const sound = 'é'.repeat(3000);   // 6000 bytes: the size counted is the text's own
+        const args = { audio_b64: sound, language: 'en', note: 'n'.repeat(4096) };
+        const n = await node();
+        const S0 = Date.now();
+        const job = await n.running(S0, { args });
+        const open = await n.running(S0, { args });
+        const old = await n.running(S0, { args });
+        await n.exit(job.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
+        await n.exit(old.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
+        const ended = Number((await row(job.id)).updated_at);
+        const since = Number((await row(job.id)).created_at);
+        await t.db.exec('UPDATE run_jobs SET updated_at = $2 WHERE id = $1', [old.id, since - 1000]);
+        await argsEnd.sweep(t.db, { since, now: ended + 5 * HOUR });
+        assert.strictEqual((await row(job.id)).job.args.audio_b64, sound, 'not before its hours are over');
+        await argsEnd.sweep(t.db, { since, now: ended + 7 * HOUR, batch: 1 });
+        const after = await row(job.id);
+        assert.deepStrictEqual(after.job.args, { language: 'en', note: args.note }, 'only the long text goes; 4096 bytes is not long');
+        assert.deepStrictEqual(after.args_ended, { audio_b64: { sha256: require('crypto').createHash('sha256').update(sound).digest('hex'), bytes: 6000 } });
+        assert.deepStrictEqual([after.state, after.result, Number(after.updated_at)], ['succeeded', { text: 'hi' }, ended], 'the job itself did not change');
+        assert.strictEqual((await row(open.id)).job.args.audio_b64, sound, 'a running job keeps it');
+        assert.strictEqual((await row(old.id)).job.args.audio_b64, sound, 'one that ended before the start date is left alone');
+        const again = await send(n.deviceId, job);
+        assert.deepStrictEqual([again.job.id, again.sent], [job.id, false]);
+        await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: `${sound}é` } }), (e) => e.code === 'bot.job_id_reused');
+        await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: after.args_ended.audio_b64 } }), (e) => e.code === 'bot.job_id_reused', 'an object shaped like the record is another request');
+        // The Link reports the end once more: acked, billed no second time, and nothing it needs is gone.
+        const billed = (await readings(job.id)).length;
+        await n.exit(job.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 }, result: { text: 'hi' } });
+        assert.strictEqual((await readings(job.id)).length, billed);
+        await n.exit(open.id, { code: 0, reason: 'exited', usage: { started_ms: S0, wall_ms: 1000 } });
     });
 
     await check('Billing unset or down keeps readings queued; a later sweep delivers each key once', async () => {
