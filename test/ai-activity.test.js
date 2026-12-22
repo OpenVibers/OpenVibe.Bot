@@ -263,6 +263,38 @@ function eventsAccepts(env, service) {
         assert.strictEqual((await activities()).length, 4);
     });
 
+    await check('main shared-work behavior: a real lent skill counts anonymously once, with its minutes', async () => {
+        const before = (await activities()).length;
+        t.network.setAiActivity(alex.subject, { show_ai_activity: true });
+        t.network.setAiActivity(bob.subject, { show_ai_activity: true });
+        const subject = `user:${bob.subject}`;
+        // A shared-machine flag or a successful arbitrary function is not itself public AI work.
+        const old = newJob({ class: 'function', artifact: { name: SKILL_RUNNER_ARTIFACT, version: '1.0.0' } });
+        await lent.run(old, { subject });
+        await lent.succeed(old.id);
+        const plain = newJob({ class: 'function' });
+        await lent.run(plain, { subject, publicWork: true });
+        await lent.succeed(plain.id);
+        assert.strictEqual((await activities()).length, before);
+
+        const skill = newJob({ class: 'function', artifact: { name: SKILL_RUNNER_ARTIFACT, version: '1.0.0' } });
+        await lent.run(skill, { subject, publicWork: true });
+        const exit = { reason: 'exited', code: 0, result: {}, usage: { started_ms: Date.now() - 90000, wall_ms: 90000 } };
+        await lent.exit(skill.id, exit);
+        const scored = await activities();
+        assert.strictEqual(scored.length, before + 1);
+        const ev = scored.at(-1);
+        assert.deepStrictEqual(ev.subject, { type: 'service', id: 'bot' });
+        assert.strictEqual(ev.payload.kind, 'agent_work');
+        assert.strictEqual(ev.payload.actor, null);
+        assert.deepStrictEqual(ev.payload.counts, { actions: 1, minutes: 2 });
+        for (const value of [skill.id, lent.deviceId, alex.subject, bob.subject, PROJECT]) {
+            assert.ok(!JSON.stringify(ev).includes(value), 'the count identifies neither the work nor its people or machine');
+        }
+        await lent.exit(skill.id, exit);
+        assert.strictEqual((await activities()).length, before + 1, 'a shared-device resend must not recount it');
+    });
+
     await t.close();
     console.log('ai-activity (bot): Run-attested, truthfully-kinded, currently-consented jobs count once, minute-rounded; nothing else');
     done();
