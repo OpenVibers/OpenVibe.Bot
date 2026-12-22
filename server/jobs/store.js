@@ -37,10 +37,44 @@ const cancelPending = (db, nodeId) => db.many(`SELECT id FROM run_jobs WHERE nod
 
 const markSent = (db, id, at) => db.exec('UPDATE run_jobs SET sent_at = COALESCE(sent_at, $2), updated_at = $2 WHERE id = $1', [id, at]);
 const markPlaced = (db, id, at) => db.exec(`UPDATE run_jobs SET state = 'placed', updated_at = $2 WHERE id = $1 AND state = 'queued'`, [id, at]);
-/** The Link refused it (nack), or Bot stopped sending it: failed, ended, nothing to meter. */
-const markRefused = (db, id, faultCode, at) => db.exec(
-    `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3
-     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL`, [id, faultCode, at]);
+/**
+ * The Link refused it (nack), or Bot stopped sending it: failed, ended, nothing to meter. `nackedBy` is the device whose
+ * Link refused it: that Link remembers the answer and gives it again to the same id, so it is never asked again.
+ */
+const markRefused = (db, id, faultCode, at, nackedBy = null) => db.exec(
+    `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3,
+            nacked_by = CASE WHEN $4::text IS NULL OR $4::text = ANY(nacked_by) THEN nacked_by ELSE array_append(nacked_by, $4::text) END
+     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL`, [id, faultCode, at, nackedBy]);
+/**
+ * The Link faults that refuse a job before it is admitted and say "not now": `not_ready` (its worker.caps.max_jobs
+ * are running, "worker busy", or its config has not arrived) and `shutting_down`. Nothing of such a job ever ran.
+ */
+const BUSY_FAULTS = ['not_ready', 'shutting_down'];
+/**
+ * Bot's own refusals of a queued job on a reconnect (dispatch.js onConnect): the device no longer advertises the class,
+ * or no longer lends itself. Bot never had an answer from the Link: it may hold the job if it was sent.
+ */
+const BOT_FAULTS = ['bot.class_unadvertised', 'bot.not_owner'];
+const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
+/**
+ * A job refused before it started, taken back to `queued` for `nodeId` with the request's own body (an ended row may
+ * keep only a long argument's hash, ./args-end.js), and only where sending it again cannot run it twice or meet the same
+ * refusal again:
+ *   - refused as busy by a Link: to another device whose Link never refused it. The Link that refused it gives the same
+ *     nack to the same id again, whatever its slots are now (OpenVibe.Link internal/agent/jobs.go `answers`).
+ *   - refused by Bot on a reconnect: to the same device, whose Link answers an id it holds from what it holds and never
+ *     runs a job twice; to another device only if it never went out (sent_at NULL), as the first one may hold it.
+ * Never a job that was cancelled, started, metered or exited. One conditional write, so of two dispatches racing only
+ * one requeues it. → the row, or null when it was not requeued.
+ */
+const requeue = (db, job, nodeId, at) => db.maybe(
+    `UPDATE run_jobs SET node_id = $2, job = $3, args_ended = NULL, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL,
+            finished_at = NULL, updated_at = $4
+     WHERE id = $1 AND state = 'failed' AND NOT cancel_requested AND started_ms IS NULL AND exit_reason IS NULL AND usage_read = 0
+       AND NOT ($2::text = ANY(nacked_by))
+       AND ((fault_code IN (${list(BUSY_FAULTS)}) AND node_id <> $2::text)
+         OR (fault_code IN (${list(BOT_FAULTS)}) AND (node_id = $2::text OR sent_at IS NULL)))
+     RETURNING *`, [job.id, nodeId, JSON.stringify(job), at]);
 /** job_started: the first started_ms is kept (it anchors every second); running unless job_exit already came. */
 const markStarted = (db, id, startedMs, at) => db.exec(
     `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL THEN 'running' ELSE state END, updated_at = $3
@@ -59,4 +93,4 @@ const finish = (db, id, { reason, code, result, wallMs, startedMs, detail = null
     [id, stateOfExit(reason, code), reason, code, result === undefined || result === null ? null : JSON.stringify(result), wallMs, startedMs, at,
         detail]);
 
-module.exports = { put, get, ofNode, unacked, cancelPending, markSent, markPlaced, markRefused, markStarted, requestCancel, advanceUsage, finish, stateOfExit };
+module.exports = { put, get, ofNode, unacked, cancelPending, markSent, markPlaced, markRefused, BUSY_FAULTS, BOT_FAULTS, requeue, markStarted, requestCancel, advanceUsage, finish, stateOfExit };

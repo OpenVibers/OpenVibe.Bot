@@ -45,6 +45,8 @@ function presentJob(row) {
         sent_at: row.sent_at, started_ms: row.started_ms, finished_at: row.finished_at,
         exit_reason: row.exit_reason, exit_code: row.exit_code, wall_ms: row.wall_ms,
         usage_read: row.usage_read, result: json(row.result, null), job: json(row.job, null),
+        // Set once an ended job's long text arguments have left `job.args`: each one's { sha256, bytes } by name (./args-end.js).
+        args_ended: json(row.args_ended, null),
         created_at: row.created_at, updated_at: row.updated_at,
     };
 }

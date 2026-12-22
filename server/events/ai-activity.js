@@ -5,7 +5,7 @@
  *
  *   - BOT_AI_ACTIVITY is on (config.aiActivity.enabled; off by default);
  *   - OpenVibe.Run, the payer, attested the job as public work when it dispatched it (`public_work: true` on
- *     POST /api/v1/jobs from svc:run only, recorded on the job row, migration 0054). Success, machine ownership and
+ *     POST /api/v1/jobs from svc:run only, recorded on the job row, migration 0057). Success, machine ownership and
  *     consent to lend (shared_jobs) prove nothing about publicity; a job without the attestation is unknown work;
  *   - the job is AI work whose kind Bot can name truthfully (kindOf): a `code` job is a coding_task, a skill job
  *     (the openvibe-skill-runner artifact) is agent_work; any other function, browser, linux, desktop or gpu job
