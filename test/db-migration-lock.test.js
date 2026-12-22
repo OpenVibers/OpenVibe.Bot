@@ -87,6 +87,23 @@ async function main() {
     const pglite = { store: 'pglite', migrate: async (seen) => { assert.equal(seen, options); return 'embedded'; } };
     assert.equal(await migrateOwner(pglite, options), 'embedded');
     console.log('ok - actual SDK migration: contention, clean release, timeout, failure, PGlite');
+
+    if (process.env.BOT_TEST_STORE === 'pg') {
+        const { testDb } = require('./helpers/db');
+        const results = await Promise.allSettled(Array.from({ length: 3 }, () => testDb()));
+        const fixtures = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+        try {
+            for (const r of results) if (r.status === 'rejected') throw r.reason;
+            assert.equal(new Set(fixtures.map((f) => f.schema)).size, 3);
+            for (const f of fixtures) {
+                assert.equal(await f.db.value('SELECT current_schema()'), f.schema);
+                assert.equal(await f.db.value("SELECT to_regclass('run_jobs_args_due') IS NOT NULL"), true);
+            }
+        } finally {
+            await Promise.all(fixtures.map((f) => f.close()));
+        }
+        console.log('ok - three simultaneous SDK-owned native fixtures and their concurrent indexes');
+    }
 }
 
 main().catch((err) => { console.error(err); process.exitCode = 1; });
