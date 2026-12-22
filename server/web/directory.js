@@ -136,7 +136,10 @@ function shell({ config, path, title, description, body }) {
  * the site suffix for short names, "profile" plus suffix when the suffix needs the room (the stock Adeept
  * mecanum name fills the budget exactly), name + label with no suffix for mid-length names, and for names too
  * long for any label the name is clipped on a word boundary with the label's space reserved — the full name
- * always survives in the page heading and at the head of the description. */
+ * always survives in the page heading and at the head of the description.
+ * The clip takes whole characters (grapheme clusters: an emoji, a ZWJ family, a letter with its accents), never
+ * half of a UTF-16 surrogate pair: a plain .slice() left a lone surrogate that every title field (HTML, OG, X and
+ * the Markdown twins) showed as U+FFFD. Lengths stay in UTF-16 units, the measure the shared head clips by. */
 function modelTitle(name) {
     const suffix = ' · OpenVibe.Bot';
     for (const label of [' robot profile', ' profile']) {
@@ -146,10 +149,27 @@ function modelTitle(name) {
         if ((name + label).length <= 60) return name + label;
     }
     const budget = 60 - ' profile'.length;
-    let cut = String(name).slice(0, budget);
+    let cut = clipWhole(String(name), budget);
     const at = cut.lastIndexOf(' ');
     if (at > 0) cut = cut.slice(0, at);
     return `${cut.trimEnd()} profile`;
+}
+
+/** The longest prefix of `text` made of whole characters that fits `budget` UTF-16 units: grapheme clusters, or
+ * code points for a single cluster longer than the budget (so the name is never clipped to nothing). */
+function clipWhole(text, budget) {
+    const take = (parts) => {
+        let out = '';
+        for (const part of parts) {
+            if (out.length + part.length > budget) break;
+            out += part;
+        }
+        return out;
+    };
+    const graphemes = typeof Intl.Segmenter === 'function'
+        ? Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text), (s) => s.segment)
+        : Array.from(text);
+    return take(graphemes) || take(Array.from(text));
 }
 
 function modelCard(m) {

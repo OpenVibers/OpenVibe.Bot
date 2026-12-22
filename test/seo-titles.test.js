@@ -7,6 +7,8 @@
 // "profile" plus suffix, and a long community name keeps name + "robot profile" with no room for the suffix.
 // The served section asserts the same through the real routes: HTML, OG, Twitter and all three Markdown
 // variants (.md, Accept: text/markdown, ?format=markdown).
+// Round 3: a clip keeps whole characters (an emoji across the clip once served U+FFFD in every title field), and
+// the served checks assert the exact fields: the HTML H1, the Markdown frontmatter title and its two headings.
 delete process.env.NODE_USE_ENV_PROXY;
 process.env.NO_PROXY = '127.0.0.1,localhost';
 const assert = require('assert');
@@ -16,6 +18,18 @@ const { loadProfiles } = require('../server/profiles');
 
 const config = { baseUrl: 'https://openvibe.bot', installer: { scriptUrl: 'https://openvibe.bot/install.sh' } };
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+// A title field must be whole characters: a lone UTF-16 surrogate is served as U+FFFD (review round 3 on #786).
+const whole = (s, what) => {
+    assert.ok(String(s).isWellFormed(), `${what} has no half character: ${JSON.stringify(s)}`);
+    assert.ok(!String(s).includes('\uFFFD'), `${what} has no replacement character: ${s}`);
+};
+// The agent layer's Markdown escaping (openvibe-shared/agent-layer md()), for the exact heading lines.
+const mdEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/([\[\]*_`])/g, '\\$1');
+function h1Of(html) {
+    const all = [...String(html).matchAll(/<h1[^>]*>([^<]*)<\/h1>/g)];
+    assert.strictEqual(all.length, 1, 'page has exactly one <h1>');
+    return decode(all[0][1]);
+}
 function titleOf(html) {
     const m = String(html).match(/<title>([^<]*)<\/title>/);
     assert.ok(m, 'page has a <title>');
@@ -59,6 +73,24 @@ const HUGE_NAME = 'A very long community robot name that goes on and on and onwa
 assert.ok(modelTitle(HUGE_NAME).endsWith(' profile'), 'a name beyond every label still reserves the label space');
 assert.ok(modelTitle(HUGE_NAME).length <= 60, `huge-name title within 60 chars (${modelTitle(HUGE_NAME).length})`);
 assert.ok(HUGE_NAME.startsWith(modelTitle(HUGE_NAME).replace(/ profile$/, '')), 'huge-name title clips the name on a word boundary, never mid-word');
+
+// Whole characters (review round 3): a clip that falls inside an emoji, a ZWJ sequence or a letter with its
+// accent drops the whole character, never half of it, and still reserves the label.
+const EMOJI_PREFIX = 'MegaRoverUltraDeluxeEditionWithCameraAndLightsAndAr';
+const EMOJI_NAME = `${EMOJI_PREFIX}🤖Pro`;
+assert.strictEqual(EMOJI_PREFIX.length, 51, 'the emoji starts at UTF-16 unit 51, across the 52-unit clip');
+const wholeCases = [
+    [EMOJI_NAME, `${EMOJI_PREFIX} profile`],
+    ['Robot' + '🤖'.repeat(28), `Robot${'🤖'.repeat(23)} profile`],
+    ['x'.repeat(50) + '👨‍👩‍👧' + 'y', `${'x'.repeat(50)} profile`],
+    ['x'.repeat(51) + 'e\u0301' + 'y'.repeat(9), `${'x'.repeat(51)} profile`],
+];
+for (const [name, want] of wholeCases) {
+    const got = modelTitle(name);
+    whole(got, `title for ${JSON.stringify(name)}`);
+    assert.strictEqual(got, want, `whole-character clip of ${JSON.stringify(name)}`);
+    assert.ok(got.length <= 60, `whole-character title within 60 chars (${got.length})`);
+}
 
 function renderedModel(name) {
     return renderModel({
@@ -106,10 +138,12 @@ const { boot, check, done } = require('./helpers/app');
         // label by clipping the name in the TITLE only; beyond 60 the same. The full name stays in the
         // heading/body and at the head of the description at every length.
         const boundary = [
-            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel zz', 52],
-            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel xyz', 53],
-            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India y zz', 60],
-            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India y zz extra words here x', 79],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel zz', 52, 'Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel zz profile'],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel xyz', 53, 'Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel profile'],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India y zz', 60, 'Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel profile'],
+            ['Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India y zz extra words here x', 79, 'Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel profile'],
+            // Round 3: the 52-unit clip falls between the two halves of the emoji.
+            [EMOJI_NAME, 56, `${EMOJI_PREFIX} profile`],
         ];
         for (const [name, len] of boundary) {
             assert.strictEqual(name.length, len, `boundary name is ${len} chars: ${name}`);
@@ -122,7 +156,7 @@ const { boot, check, done } = require('./helpers/app');
             { path: '/models/sim.rover', name: 'Simulated rover', title: 'Simulated rover robot profile · OpenVibe.Bot' },
             { path: '/models/adeept.adr036.mecanum', name: ADEEPT, title: `${ADEEPT} profile · OpenVibe.Bot` },
             { path: '/models/community.kitchen-rover-deluxe', name: LONG_NAME, title: `${LONG_NAME} robot profile` },
-            ...boundary.map(([name, len]) => ({ path: `/models/community.b${len}`, name, title: null })),
+            ...boundary.map(([name, len, title]) => ({ path: `/models/community.b${len}`, name, title })),
         ];
         for (const c of cases) {
             let servedTitle = c.title;
@@ -131,7 +165,10 @@ const { boot, check, done } = require('./helpers/app');
                 assert.strictEqual(res.status, 200);
                 const html = await res.text();
                 servedTitle = titleOf(html);
-                if (c.title) assert.strictEqual(servedTitle, c.title);
+                whole(servedTitle, 'served HTML title');
+                assert.strictEqual(servedTitle, c.title);
+                // The page heading is the full model name, exactly (not a substring found elsewhere in the body).
+                assert.strictEqual(h1Of(html), c.name, 'HTML H1 is the full model name');
                 // The actual title fields (HTML, OG, X) — not a substring search of the body.
                 assert.strictEqual(metaOf(html, 'og:title'), servedTitle, 'OG title equals the HTML title');
                 assert.strictEqual(metaOf(html, 'twitter:title'), servedTitle, 'Twitter title equals the HTML title');
@@ -151,8 +188,16 @@ const { boot, check, done } = require('./helpers/app');
                     assert.strictEqual(res.status, 200);
                     assert.match(res.headers.get('content-type') || '', /^text\/markdown/);
                     const md = await res.text();
-                    assert.ok(md.includes(c.name), `${variant} twin keeps the full model name`);
-                    assert.ok(servedTitle && md.includes(servedTitle), `${variant} twin carries the exact title field (label reserved): ${servedTitle}`);
+                    assert.ok(!md.includes('\uFFFD'), `${variant} twin has no replacement character`);
+                    // Frontmatter: the title field is exactly the served title.
+                    const fm = md.match(/^---\n([\s\S]*?)\n---\n/);
+                    assert.ok(fm, `${variant} twin opens with frontmatter`);
+                    const titleLine = fm[1].split('\n').find((l) => l.startsWith('title: '));
+                    assert.ok(titleLine, `${variant} frontmatter has a title`);
+                    assert.strictEqual(JSON.parse(titleLine.slice('title: '.length)), servedTitle, `${variant} frontmatter title is the served title`);
+                    // Headings: the twin's own heading is the served title, then the page's H1 is the full name.
+                    const h1s = md.slice(fm[0].length).split('\n').filter((l) => /^# /.test(l));
+                    assert.deepStrictEqual(h1s, [`# ${mdEsc(servedTitle)}`, `# ${mdEsc(c.name)}`], `${variant} level-1 headings are the title and the full name`);
                 });
             }
         }
