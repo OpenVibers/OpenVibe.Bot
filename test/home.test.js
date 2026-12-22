@@ -38,6 +38,8 @@ const { boot, check, done } = require('./helpers/app');
         const now = (/<section class="sc-sec hm-sec" id="now"[\s\S]*?<\/section>/.exec(html) || [''])[0];
         assert.strictEqual((now.match(/<article class="ovk-card/g) || []).length, 1);
         assert.match(now, /href="\/try"/);
+        // Alone, the rover takes the whole row on a tablet and a computer, not one column of three (Bot #2563).
+        assert.match(now, /id="now" data-cards="1" data-cols-t="1" data-cols-w="1">/);
         // The first kit's parts list, and no jobs section without OpenVibe.Search configured.
         assert.match(html, /<details class="ovk-fold" id="kit"><summary><span>The first kit: Adeept ADR036/);
         assert.match(html, /<b>4×<\/b><span>TT DC motors<\/span>/);
@@ -88,8 +90,26 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(now, new RegExp(`href="/r/${car.id}"`));
         assert.match(now, /Adeept ADR036 4WD Smart Car · @alex/);
         assert.match(html, /<dt><a href="#now">listed robot online<\/a><\/dt><dd>1<\/dd>/);
+        // Three cards: three columns on a tablet and on a computer, so no place in the row is left empty.
+        assert.match(now, /id="now" data-cards="3" data-cols-t="3" data-cols-w="3">/);
         await t.domain.robots.setListed(car.id, false);
         await t.domain.robots.setListed(rover.id, false);
+    });
+
+    await check('"Drive one now" takes as many columns as its cards fill: the fewest rows, then no empty places (Bot #2563)', async () => {
+        const { driveColumns } = require('../server/web/home');
+        // n cards → columns on a tablet (3 fit) and on a computer (4 fit).
+        const want = { 1: [1, 1], 2: [2, 2], 3: [3, 3], 4: [2, 4], 5: [3, 3], 6: [3, 3], 7: [3, 4], 8: [3, 4], 9: [3, 3] };
+        for (const [n, [tablet, wide]] of Object.entries(want)) {
+            assert.strictEqual(driveColumns(Number(n), 3), tablet, `${n} cards on a tablet`);
+            assert.strictEqual(driveColumns(Number(n), 4), wide, `${n} cards on a computer`);
+        }
+        // The stylesheet turns the page's numbers into the grid's columns, from 760 px (the shared rail's grid) up.
+        const css = await (await get('/home.css')).text();
+        for (const c of [1, 2, 3]) assert.ok(css.includes(`#now[data-cols-t="${c}"] { --hm-now-t: ${c}; }`), `tablet ${c}`);
+        for (const c of [1, 2, 3, 4]) assert.ok(css.includes(`#now[data-cols-w="${c}"] { --hm-now-w: ${c}; }`), `computer ${c}`);
+        assert.match(css, /@media \(min-width: 760px\) \{\s*\.hm #now\[data-cards\] \.ovk-rail-track \{ grid-template-columns: repeat\(var\(--hm-now-t, 3\), minmax\(0, 1fr\)\); \}/);
+        assert.match(css, /@media \(min-width: 1100px\) \{\s*\.hm #now\[data-cards\] \.ovk-rail-track \{ grid-template-columns: repeat\(var\(--hm-now-w, 4\), minmax\(0, 1fr\)\); \}/);
     });
 
     await check('GET /: signed in, the first action opens your robots', async () => {

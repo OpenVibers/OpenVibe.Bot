@@ -109,11 +109,37 @@ function stats({ models, robots }) {
     ].filter(Boolean), { label: 'OpenVibe.Bot in numbers' })}</section>`;
 }
 
+/**
+ * How many columns the "Drive one now" grid takes for `n` cards when at most `max` fit side by side: the fewest rows,
+ * then the fewest empty places in the last one. The shared wrap grid fills every column that fits whatever the count,
+ * so on a tablet the rover alone took one of three columns and left the row two-thirds empty (Bot #2563). 4 cards on
+ * a tablet sit 2 by 2, not 3 and 1; 6 on a computer sit 3 by 2, not 4 and 2.
+ */
+function driveColumns(n, max) {
+    const count = Math.max(1, Math.floor(Number(n)) || 1);
+    let best = 1;
+    let bestRows = Infinity;
+    let bestEmpty = Infinity;
+    for (let c = Math.min(count, max); c >= 1; c--) {
+        const rows = Math.ceil(count / c);
+        const empty = rows * c - count;
+        if (rows < bestRows || (rows === bestRows && empty < bestEmpty)) { best = c; bestRows = rows; bestEmpty = empty; }
+    }
+    return best;
+}
+// From 760 px the shared rail becomes a grid (openvibe-shared room.css): three cards fit up to 1099 px, four above.
+const DRIVE_MAX_TABLET = 3;
+const DRIVE_MAX_WIDE = 4;
+
 /** The simulated rover anyone can drive, then the robots people list (online first), as one rail. */
 function onlineNow({ robots }) {
     const sim = kit.card({ href: '/try', title: 'Simulated rover', type: 'game', ratio: '16/9', image: '/models/sim.rover/art.svg', alt: 'The simulated rover, drawn', badge: 'Online', sub: 'Camera, range finder, line sensors, lights, horn', who: 'Anyone, no account', share: false });
     const cards = robots.slice(0, 8).map((r) => kit.card({ href: `/r/${r.id}`, title: r.name, type: 'game', ratio: '16/9', ...((r.profile_id || r.model_id) ? { image: `/models/${encodeURIComponent(r.profile_id || r.model_id)}/art.svg`, alt: '' } : {}), badge: r.online ? 'Online' : 'Offline', sub: `${r.model_name}${r.owner && r.owner.username ? ` · @${r.owner.username}` : ''}`, who: POLICY_WORDS[r.access_policy] || '', share: false }));
-    return `<section class="sc-sec hm-sec" id="now">${kit.rail({ id: 'now-rail', title: 'Drive one now', icon: 'game', more: { href: '/robots', label: robots.length ? 'The directory' : 'Browse robots' }, items: [sim].concat(cards), wrap: true })}</section>`;
+    const n = 1 + cards.length;
+    // The grid's columns follow the real card count (public/home.css "#now[data-cards]"); attributes, not an inline
+    // style, so no page's CSP has to allow one. One card lies wide, its picture beside its words.
+    const fit = `data-cards="${n}" data-cols-t="${driveColumns(n, DRIVE_MAX_TABLET)}" data-cols-w="${driveColumns(n, DRIVE_MAX_WIDE)}"`;
+    return `<section class="sc-sec hm-sec" id="now" ${fit}>${kit.rail({ id: 'now-rail', title: 'Drive one now', icon: 'game', more: { href: '/robots', label: robots.length ? 'The directory' : 'Browse robots' }, items: [sim].concat(cards), wrap: true })}</section>`;
 }
 
 function modelsSection({ models }) {
@@ -379,4 +405,4 @@ ${footerBoot(footer)}`,
     });
 }
 
-module.exports = { renderHome, renderUpdates, renderNotFound, framePage, HOME_CSP, sections, faqItems };
+module.exports = { renderHome, renderUpdates, renderNotFound, framePage, HOME_CSP, sections, faqItems, driveColumns };
