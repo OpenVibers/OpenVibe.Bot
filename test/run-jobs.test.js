@@ -80,6 +80,23 @@ const PROJECT = `prj_${ids.ulid()}`;
         await assert.rejects(send(n.deviceId, newJob(), { project: 'not-a-project' }), (e) => e.code === 'bot.invalid_job');
     });
 
+    await check('an ended job keeps a long argument as its hash, and the same job again is still the same job', async () => {
+        const n = await node();
+        const args = { audio_b64: 'A'.repeat(5000), threads: 4 };
+        const job = await n.running(Date.now() - 500, { args });
+        assert.deepStrictEqual((await row(job.id)).job.args, args, 'whole while it runs');
+        await n.exit(job.id, { reason: 'exited', code: 0, usage: { wall_ms: 400, started_ms: Date.now() - 500 } });
+        const sha256 = require('crypto').createHash('sha256').update(args.audio_b64).digest('hex');
+        assert.deepStrictEqual((await row(job.id)).job, { ...job, args: { threads: 4, audio_b64: { ended: { sha256, bytes: 5000 } } } });
+        assert.strictEqual((await send(n.deviceId, job)).sent, false, 'a repeat is answered with the ended job');
+        await assert.rejects(send(n.deviceId, { ...job, args: { ...args, audio_b64: 'B'.repeat(5000) } }), (e) => e.code === 'bot.job_id_reused');
+        // Refused before it ever ran: gone as well.
+        const never = newJob({ args });
+        await send(n.deviceId, never);
+        await require('../server/jobs/store').markRefused(t.db, never.id, 'bot.not_owner', Date.now());
+        assert.strictEqual((await row(never.id)).job.args.audio_b64.ended.bytes, 5000);
+    });
+
     await check('a class the Link does not advertise is never sent, at dispatch or on a reconnect', async () => {
         const n = await node(['function']);
         const code = newJob({ class: 'code' });

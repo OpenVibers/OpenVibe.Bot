@@ -21,6 +21,7 @@
  */
 const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
+const { endedArgs } = require('./ended-args');
 const store = require('./store');
 const metering = require('./metering');
 const { emitActivityIn } = require('../events/outbox');
@@ -54,6 +55,8 @@ function advertisedClasses(capabilities) {
     const worker = json(capabilities, {}).worker;
     return worker && Array.isArray(worker.runtime_classes) ? worker.runtime_classes.filter((c) => typeof c === 'string') : [];
 }
+/** An ended job keeps only a long argument's hash (./ended-args): both sides are compared that way. */
+const comparable = (job) => ({ ...job, args: endedArgs(job.args) });
 const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
@@ -141,7 +144,7 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
     const { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
-    if (!created && (row.node_id !== nodeId || canonical(row.job) !== canonical(job)
+    if (!created && (row.node_id !== nodeId || canonical(comparable(row.job)) !== canonical(comparable(job))
         || row.project_id !== project || row.subject !== subject || row.provider !== provider)) {
         fail(409, 'bot.job_id_reused', 'this job id already names another job');
     }
