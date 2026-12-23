@@ -16,8 +16,9 @@
  * drives the robot: both play as viewers with no robot commands.
  *
  * Found by it (12-23): at 390 px the robot's own way to the full panel (top right over the video) lay over the You sheet's
- * ×, so a viewer closing their sheet opened the panel. An open sheet is now in front (public/panel.css), and while it is
- * open the picture takes no tap, so the robot's buttons beside it (at 1280 px) still take theirs.
+ * ×, so a viewer closing their sheet opened the panel. An open sheet is now in front (public/panel.css), and only the
+ * sheet, so the robot's buttons beside it (at 1280 px) still take theirs (test/stage-sheet-front-chrome.test.js: every
+ * point of the robot's controls and of the picture, with an operator's stick).
  *
  * Skipped (exit 0) without Chrome or with OV_SKIP_BROWSER=1.
  */
