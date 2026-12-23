@@ -73,7 +73,8 @@ function create({ domain, log = console } = {}) {
         const machines = await t.many('SELECT id FROM devices WHERE owner_subject = ANY($1::text[]) AND revoked_at IS NULL', [subjects]);
         for (const d of machines) await domain.devices.revoke(d.id);
         // (The table map's `devices` entry already counts them as retained.)
-        await t.exec('UPDATE devices SET owner_subject = NULL, name = NULL WHERE owner_subject = ANY($1::text[])', [subjects]);
+        // Nor what its agents had left: plan windows and credit balances are the person's (Codes C9c, plan card 59).
+        await t.exec('UPDATE devices SET owner_subject = NULL, name = NULL, fleet = NULL, fleet_at = NULL WHERE owner_subject = ANY($1::text[])', [subjects]);
         // A submission that never reached the catalogue is the person's alone; an approved one stays, without its author.
         counts.add(counts.erased, 'profile_submissions', await t.exec("DELETE FROM profile_submissions WHERE submitter_subject = ANY($1::text[]) AND status <> 'approved'", [subjects]));
         await t.exec("UPDATE profile_submissions SET submitter_subject = NULL WHERE submitter_subject = ANY($1::text[])", [subjects]);
