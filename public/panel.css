@@ -1357,6 +1357,11 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
    Only what takes a press takes pointer events; everything else lets the press reach the controls or the player. */
 .stage-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .stage-layer.is-overlay { position: fixed; z-index: 0; }
+/* An open sheet (your shrimp, your moves, the picker, the tools, the players) is in front of the robot's own buttons over
+   the video (12-23, plan card 84 at 390 px: the way to the full panel sat on the You sheet's ×, and a press there opened
+   the panel). While one is open the picture takes no tap, so the robot's controls beside the sheet still work. */
+.stage-layer.is-overlay:has(.stage-sheet) { z-index: 1; }
+.stage-layer.is-overlay:has(.stage-sheet) .stage-canvas { pointer-events: none !important; }
 .stage-canvas, .stage-elements { position: absolute; inset: 0; pointer-events: none; }
 .stage-canvas { touch-action: none; }
 .stage-hit { position: absolute; pointer-events: none; }
