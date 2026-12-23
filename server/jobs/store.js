@@ -16,12 +16,15 @@
 const STATE_OF_EXIT = { cancelled: 'cancelled', ttl: 'expired' };
 const stateOfExit = (reason, code) => (reason === 'exited' && code === 0 ? 'succeeded' : STATE_OF_EXIT[reason] || 'failed');
 
-/** Insert a new job; the same id again is a conflict unless it is the same job for the same device. → { row, created } */
-async function put(db, { job, nodeId, project = null, subject = null, provider = null, at }) {
+/**
+ * Insert a new job; the same id again is a conflict unless it is the same job for the same device. `ended`: the
+ * { sha256, bytes } of each inline input copy the row leaves out (./input-refs.js), else null. → { row, created }
+ */
+async function put(db, { job, ended = null, nodeId, project = null, subject = null, provider = null, at }) {
     const row = await db.maybe(
-        `INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8) ON CONFLICT (id) DO NOTHING RETURNING *`,
-        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at]);
+        `INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at, args_ended)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8, $9) ON CONFLICT (id) DO NOTHING RETURNING *`,
+        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, ended ? JSON.stringify(ended) : null]);
     if (row) return { row, created: true };
     return { row: await get(db, job.id), created: false };
 }
@@ -58,8 +61,8 @@ const BOT_FAULTS = ['bot.class_unadvertised', 'bot.not_owner'];
 const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
 /**
  * A job refused before it started, taken back to `queued` for `nodeId` with the request's own body (an ended row may
- * keep only a long argument's hash, ./args-end.js), and only where sending it again cannot run it twice or meet the same
- * refusal again:
+ * keep only a long argument's hash, ./args-end.js) as the row keeps it (`ended`, ./input-refs.js), and only where
+ * sending it again cannot run it twice or meet the same refusal again:
  *   - refused as busy by a Link: to another device whose Link never refused it. The Link that refused it gives the same
  *     nack to the same id again, whatever its slots are now (OpenVibe.Link internal/agent/jobs.go `answers`).
  *   - refused by Bot on a reconnect: to the same device, whose Link answers an id it holds from what it holds and never
@@ -67,14 +70,14 @@ const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
  * Never a job that was cancelled, started, metered or exited. One conditional write, so of two dispatches racing only
  * one requeues it. → the row, or null when it was not requeued.
  */
-const requeue = (db, job, nodeId, at) => db.maybe(
-    `UPDATE run_jobs SET node_id = $2, job = $3, args_ended = NULL, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL,
+const requeue = (db, job, nodeId, at, ended = null) => db.maybe(
+    `UPDATE run_jobs SET node_id = $2, job = $3, args_ended = $5, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL,
             finished_at = NULL, updated_at = $4
      WHERE id = $1 AND state = 'failed' AND NOT cancel_requested AND started_ms IS NULL AND exit_reason IS NULL AND usage_read = 0
        AND NOT ($2::text = ANY(nacked_by))
        AND ((fault_code IN (${list(BUSY_FAULTS)}) AND node_id <> $2::text)
          OR (fault_code IN (${list(BOT_FAULTS)}) AND (node_id = $2::text OR sent_at IS NULL)))
-     RETURNING *`, [job.id, nodeId, JSON.stringify(job), at]);
+     RETURNING *`, [job.id, nodeId, JSON.stringify(job), at, ended ? JSON.stringify(ended) : null]);
 /** job_started: the first started_ms is kept (it anchors every second); running unless job_exit already came. */
 const markStarted = (db, id, startedMs, at) => db.exec(
     `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL THEN 'running' ELSE state END, updated_at = $3

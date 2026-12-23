@@ -22,6 +22,7 @@
 const crypto = require('crypto');
 const { validate } = require('openvibe-contracts');
 const { identity } = require('./args-end');
+const inputRefs = require('./input-refs');
 const store = require('./store');
 const metering = require('./metering');
 const { emitActivityIn } = require('../events/outbox');
@@ -56,8 +57,12 @@ function advertisedClasses(capabilities) {
     return worker && Array.isArray(worker.runtime_classes) ? worker.runtime_classes.filter((c) => typeof c === 'string') : [];
 }
 const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
-/** Is the stored row this request? Its args by identity: an ended job may keep only a long text's hash (./args-end). */
-const sameRequest = (row, job) => canonical({ ...row.job, args: identity(row.job.args, row.args_ended) }) === canonical({ ...job, args: identity(job.args) });
+/**
+ * Is the stored row this request? Its args by identity: an ended job, or one whose input is named by a ref
+ * (./input-refs), may keep only a text's hash, and the request's text under that name is compared by its hash too.
+ */
+const sameRequest = (row, job) => canonical({ ...row.job, args: identity(row.job.args, row.args_ended) })
+    === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, json(row.args_ended, null))) });
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
@@ -128,6 +133,9 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     // The attribution every reading of the job will carry, checked now so a reading is never refused later.
     const probe = validate(READING, metering.secondReading({ jobId: job.id, n: 0, startedMs: 0, nodeId: String(nodeId), project, subject, provider }));
     if (!probe.valid) fail(422, 'bot.invalid_job', `project, subject or provider cannot attribute a reading: ${brief(probe.errors)}`);
+    // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now; the row keeps the ref only.
+    inputRefs.check(job.args);
+    const kept = inputRefs.rowForm(job);
     const device = await liveDevice(db, nodeId);
     if (!device) fail(404, 'bot.device_not_found', 'no such device, or it is revoked');
     if (!advertisedClasses(device.capabilities).includes(job.class)) fail(409, 'bot.class_unadvertised', `the device does not advertise the runtime class ${job.class}`);
@@ -143,13 +151,13 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
-    let { row, created } = await store.put(db, { job, nodeId, project, subject, provider, at: now() });
+    let { row, created } = await store.put(db, { job: kept.job, ended: kept.ended, nodeId, project, subject, provider, at: now() });
     const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider;
     // The same work again after the job was refused before it started (plan 51): a Link's busy nack (not_ready or
     // shutting_down) and Run asks again on another device, or Bot's own refusal on a reconnect. It is queued and sent
     // where that cannot run it twice or meet the same answer again (store.requeue); elsewhere the job stays as it ended.
     if (sameWork && row.state === 'failed' && [...store.BUSY_FAULTS, ...store.BOT_FAULTS].includes(row.fault_code)) {
-        row = (await store.requeue(db, job, nodeId, now())) || await store.get(db, job.id);
+        row = (await store.requeue(db, kept.job, nodeId, now(), kept.ended)) || await store.get(db, job.id);
     }
     if (!created && !sameWork) fail(409, 'bot.job_id_reused', 'this job id already names another job');
     // The same job, held by another device (Run's poller adopts that placement on this code): a racing dispatch that

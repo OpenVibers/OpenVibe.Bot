@@ -435,6 +435,14 @@ against `platform.job-frame@1` from the pinned openvibe-contracts; an invalid on
 | device → server | `job_usage` | `id, started_ms, second, cpu_ms?` | one reading for `second` (quantity 1); ignored once `job_exit` was taken |
 | device → server | `job_exit` | `id, reason, code, result, usage{started_ms?, wall_ms, …}` | authoritative: writes (or finds) every second it stands for, sets the final state, then `job_exit_ack`. A second `job_exit` writes nothing and is acked again |
 
+**Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument whose keys are exactly
+`{ ref, sha256, bytes, type }` names a big input held in the short-lived job-inputs store: Bot never opens it and
+hands it to the worker as it is (`ref` is opaque: letters, digits, `_ . : -`, never a URL). A malformed one is
+`422 bot.invalid_job`. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`): it
+must be the very bytes the ref names (SHA-256 and size) or the job is refused, it goes to the device whole when the
+job is sent (so a Link that reads only `audio_b64` still works), and `run_jobs` keeps the ref and only the copy's
+SHA-256 and size in `args_ended`. A resend on a reconnect carries the ref only.
+
 States (`run_jobs.state`): `queued` → `placed` (ack) → `running` (`job_started`) → `succeeded` (exited, code 0),
 `failed` (exited ≠ 0, `limit`, `stopped`, `failed`, or a `nack`), `cancelled`, `expired` (`ttl`).
 
