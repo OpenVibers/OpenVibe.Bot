@@ -106,6 +106,21 @@ const run = (w, ctx, seconds) => { for (let i = 0; i < seconds * 10; i++) game.t
         assert.ok(s.y > 0.95, `to the bottom edge, no invisible wall: ${s.y}`);
     });
 
+    await check('an arrow (or !left in chat) swims a step from where it was headed; a release does nothing; the tank holds it', () => {
+        const ctx = ctxWith({});
+        const w = {}; game.init(w);
+        game.join(w, { id: 'usr_a', name: 'Ann' }, {}, null, ctx);
+        const s = w.shrimp.usr_a;
+        s.tx = 0.5; s.ty = 0.5;
+        assert.deepStrictEqual(game.meta.input.keys, ['up', 'down', 'left', 'right']);
+        game.input(w, { id: 'usr_a' }, { type: 'key', key: 'left', down: true }, ctx);
+        game.input(w, { id: 'usr_a' }, { type: 'key', key: 'left', down: false }, ctx);
+        game.input(w, { id: 'usr_a' }, { type: 'key', key: 'up', down: true }, ctx);
+        assert.deepStrictEqual([Math.round(s.tx * 100), Math.round(s.ty * 100), s.flip], [38, 38, true]);
+        for (let i = 0; i < 10; i++) game.input(w, { id: 'usr_a' }, { type: 'key', key: 'right', down: true }, ctx);
+        assert.strictEqual(s.tx, 0.98, 'the right edge holds it');
+    });
+
     await check('a character drawn in a look (no art needed): its look, accent and markings are kept; anything else is dropped', () => {
         const { cleanElement } = require('../server/stage/catalog');
         const c = cleanElement({ kind: 'game', props: { template: 'shrimp-quest', styles: {

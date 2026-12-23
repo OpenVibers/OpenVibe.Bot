@@ -31,7 +31,8 @@ function openDb(config, { registry, log = console } = {}) {
     return createDb({ url: config.db.url, service: 'bot', registry, log });
 }
 
-/** Apply pending migrations; several processes starting together are serialised by the SDK's lock. */
+/** Apply pending migrations; several processes starting together are serialised by the SDK's lock, which it asks for again and
+ * again: a session waiting inside a blocking lock statement would stop CREATE INDEX CONCURRENTLY (test/db-migration-lock.test.js). */
 async function migrate(config, { serving = null, log = console } = {}) {
     if (serving && serving.store === 'pglite') return serving.migrate({ dir: MIGRATIONS, log });
     if (!config.db.directUrl) throw new Error('DATABASE_DIRECT_URL is not set: migrations run with the owner role on a direct connection');

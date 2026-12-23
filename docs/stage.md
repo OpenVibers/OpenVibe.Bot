@@ -69,7 +69,8 @@ Read a complete game first. Each is plain JavaScript, served as text:
 
 - https://openvibe.bot/docs/stage/templates/star-catch.js : **the kit's example.** Critters drawn from parts, steered by
   tap, drag or arrow keys, a dash on A, the owner's star tools, sparkles and confetti, stars as shapes, a leaderboard.
-- https://openvibe.bot/docs/stage/templates/shrimp-quest.js : growth, food, upgrades kept per account, auto-feeding.
+- https://openvibe.bot/docs/stage/templates/shrimp-quest.js : growth, food, upgrades kept per account, auto-feeding,
+  taps on the screen and arrows from the keyboard or chat (!left).
 - https://openvibe.bot/docs/stage/templates/shrimp-race.js : rounds, a countdown, a winner, wins kept.
 - https://openvibe.bot/docs/stage/templates/pixel-board.js : a shared board of dots, a wait between moves.
 - https://openvibe.bot/docs/stage/templates/cockpit.js : Cockpit, a display-only robot dashboard drawing `ctx.robot` (battery and link gauges, status lamp, drive stick and throttles, head dial, sensors).

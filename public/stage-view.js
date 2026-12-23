@@ -115,6 +115,7 @@
         chrome = el('div', 'stage-chrome');
         layer.append(canvas, hit, elsBox, chrome);
         if (overlayMode) h.insertBefore(layer, h.firstChild); else h.append(layer);
+        keepAbove();   // the page may have said it before there was a layer
         g = canvas.getContext('2d');
         canvas.addEventListener('pointerdown', onTap);
         canvas.addEventListener('pointermove', onAim);
@@ -1081,6 +1082,17 @@
     }
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
     let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px
+    /** The page says it once, often before the stage has loaded (a refresh, a change of view): the layer takes it when it is made. */
+    function keepAbove() {
+        if (!layer) return;
+        layer.style.setProperty('--stage-safe-b', `${safeB}px`);
+        fitSheet();
+    }
+    /** A sheet has little height on a phone's player: under 300 px above the page's controls it takes its short layout. */
+    function fitSheet() {
+        const h = layer ? layer.clientHeight : 0;
+        if (h) layer.classList.toggle('is-short', h - (overlayMode ? safeB : 0) < 300);
+    }
     function placeAt(node, pt) {
         node.classList.add('is-placed');
         const L = layer.getBoundingClientRect();
@@ -1172,6 +1184,7 @@
         }
         narrowNow = isNarrow();
         if (layer) layer.classList.toggle('is-narrow', narrowNow);
+        fitSheet();
         if (Object.keys(soundsOf()).length && !(playing && narrowNow)) bar.append(soundChip());
         if (overlayMode && !backdropOn && !(playing && narrowNow)) bar.append(lookChip());
         if (bar.childNodes.length) chrome.append(bar);
@@ -1225,7 +1238,8 @@
         const game = frame && frame.game;
         if (!game) return;
         closeSheet();
-        sheet = el('div', 'stage-sheet', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
+        fitSheet();
+        sheet = el('div', 'stage-sheet stage-picker', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
         const head = el('div', 'stage-sheet-head');
         head.append(el('strong', '', { text: game.join || 'Join' }));
         const x = el('button', 'stage-x', { type: 'button', 'aria-label': 'Close', text: '×' });
@@ -1496,8 +1510,7 @@
             // cockpit" Join sat under Live's scrub bar and could not be pressed): sheets, chips and the pad stay above it.
             if (d.type === 'ov-bot-safe') {
                 const px = Math.max(0, Math.min(240, Math.round(Number(d.bottom) || 0)));
-                if (layer) layer.style.setProperty('--stage-safe-b', `${px}px`);
-                if (px !== safeB) { safeB = px; placeChrome(); }   // placed pieces keep above it too
+                if (px !== safeB) { safeB = px; keepAbove(); placeChrome(); }   // placed pieces keep above it too
                 return;
             }   // the page's pointer outside the frame's clip (Live's notifyActivity); panel.js hears it too
             if (d.type !== 'ov-bot-video') return;

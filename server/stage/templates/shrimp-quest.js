@@ -12,6 +12,9 @@ const TANK = { left: 0.02, right: 0.98, top: 0.06, floor: 0.97 };
 const SINK = 0.014;          // how far a shrimp sinks once it reaches its point, as a share of the video
 const SETTLE_S = 1.6;        // how long it settles (slows, sinks) before it only hovers
 const ACCEL = 0.5;
+// One arrow press (or !left in chat) swims the shrimp this far from where it was headed, as a share of the video.
+const STEP = 0.12;
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 const UPGRADES = {
@@ -26,6 +29,9 @@ const META = {
   tick_hz: 10,
   join: 'Pick your shrimp',
   tap: 'Tap to swim there',
+  // Taps for the screen; the arrows for a keyboard and for chat (!up, !down, !left, !right), where a viewer has no tap.
+  // A phone keeps tapping: Bot shows no arrow pad when a game takes taps.
+  input: { tap: true, keys: ['up', 'down', 'left', 'right'] },
   actions: 'Upgrades',
   backdrop: 'tank',
   events: { eat: 'A shrimp eats a pellet', food: 'Food drops in', upgrade: 'A shrimp gets an upgrade' },
@@ -123,6 +129,17 @@ module.exports = {
     if (input.type === 'tap') {
       s.tx = clamp(Number(input.x), TANK.left, TANK.right);
       s.ty = clamp(Number(input.y), TANK.top, TANK.floor);
+      s.still = 0;
+      s.arrived = false;
+      s.away = 0;
+      return;
+    }
+    if (input.type === 'key') {
+      const d = DIRS[input.key];
+      if (!d || !input.down) return;
+      s.tx = clamp(s.tx + d[0] * STEP, TANK.left, TANK.right);
+      s.ty = clamp(s.ty + d[1] * STEP, TANK.top, TANK.floor);
+      if (d[0]) s.flip = d[0] < 0;
       s.still = 0;
       s.arrived = false;
       s.away = 0;
