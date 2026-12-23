@@ -39,6 +39,9 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(c, /data-drivers="none"/);
         assert.match(c, /Paired, but no driver runs on it yet, so the robot cannot move/);
         assert.match(c, /--driver adeept</);
+        // The status pill beside it reads the same report: it never says "drives" for a device that cannot move.
+        assert.doesNotMatch(c, /Online · drives/);
+        assert.match(c, /<span class="pill online warn"><span class="dot"><\/span>Online · no driver<\/span>/);
     });
 
     await check('only the practice driver (dryrun): it answers, and the card says nothing on the robot moves', async () => {
@@ -46,6 +49,8 @@ const { boot, check, done } = require('./helpers/app');
         const c = await card(robot.id);
         assert.match(c, /data-drivers="practice"/);
         assert.match(c, /Only the practice driver runs/);
+        assert.doesNotMatch(c, /Online · drives/);
+        assert.match(c, /Online · practice driver only/);
     });
 
     await check('its driver ready: a chip in plain words and no warning', async () => {
@@ -54,6 +59,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(c, /data-drivers="running"/);
         assert.match(c, /<li data-state="ready">adeept: Ready<\/li>/);
         assert.doesNotMatch(c, /cannot move|practice driver/);
+        assert.match(c, /<span class="pill online"><span class="dot"><\/span>Online · drives<\/span>/);
     });
 
     await check('a stopped driver and its fault: said plainly, the device\'s own text escaped', async () => {
@@ -64,6 +70,22 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(c, /Its drivers have stopped, so the robot cannot move/);
         assert.match(c, /adeept: Robot HAT not found &lt;img src=x&gt;/);
         assert.doesNotMatch(c, /<img src=x>/);
+        assert.doesNotMatch(c, /Online · drives/);
+        assert.match(c, /Online · drivers stopped/);
+    });
+
+    await check('a long fault text is hidden in linear time: one device cannot stall Bot for every page', async () => {
+        // A 60 000-letter run with no "://" made the old link pattern retry from every letter (seconds per read).
+        const long = 'a'.repeat(60000);
+        await report(dev, { drivers: [{ name: 'adeept', state: 'faulted' }], faults: [{ code: 'x', driver: 'adeept', message: long }] });
+        let started = Date.now();
+        const c = await card(robot.id);
+        assert.ok(Date.now() - started < 1500, `the card took ${Date.now() - started} ms`);
+        assert.match(c, /adeept: \[hidden\]/);
+        started = Date.now();
+        const api = await t.call('GET', `/api/v1/robots/${robot.id}/devices`, { user: alex });
+        assert.ok(Date.now() - started < 1500, `the API took ${Date.now() - started} ms`);
+        assert.strictEqual(api.json.devices[0].driver_report.faults[0].message, '[hidden]');
     });
 
     await check('a fault that quotes a WHIP URL or a key: neither reaches the card or the API', async () => {

@@ -15,7 +15,9 @@
 const MAX_DRIVERS = 16;
 const MAX_FAULTS = 8;
 const cut = (v, n) => (typeof v === 'string' && v ? v.slice(0, n) : null);
-const hide = (v) => (typeof v === 'string' ? v.replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, '[link]').replace(/[A-Za-z0-9_\-+/=.]{24,}/g, '[hidden]') : v);
+// Both patterns run in linear time on the device's text, however long: a link is hidden as its whole word, matched only
+// from a word's start (the old scheme pattern retried from every letter of a long run, seconds per read on one frame).
+const hide = (v) => (typeof v === 'string' ? v.replace(/(?<!\S)\S*:\/\/\S*/g, '[link]').replace(/[A-Za-z0-9_\-+/=.]{24,}/g, '[hidden]') : v);
 const WORDS = { ready: 'Ready', up: 'Ready', starting: 'Starting', faulted: 'Has a fault', down: 'Stopped, restarting', stopped: 'Stopped' };
 const RUNNING = new Set(['ready', 'up', 'starting', 'faulted']);
 
