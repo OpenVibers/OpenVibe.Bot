@@ -445,7 +445,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         else go(null);
     }
 
-    /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). */
+    /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). The owner wrote the game
+     *  and may send it any action (their agent, the API, a rule); a Mod has only what the game declared (meta.tools), an
+     *  owner button the owner placed, and the Players sheet's Remove and Reset: the game never hears the rest (plan card 84). */
     function owner(viewer, msg, reply) {
         const g = games.get(viewer.robotId);
         if (!g || !g.loaded) return { ok: false, error: 'There is no game running here.' };
@@ -461,11 +463,20 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                 .then(() => changed(g.robotId)).then(() => reply && reply({ ok: true }), (e) => reply && reply({ ok: false, error: e.message }));
             return { ok: true, pending: true };
         }
+        if (viewer.role !== 'owner' && !modMay(g, action)) return { ok: false, error: 'That is not one of this game\'s tools.' };
         if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); }
         if (action === 'reset') { g.players.clear(); g.came.clear(); }
         g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
         if (!g.timer && !g.error) start(g);
         return { ok: true, pending: true };
+    }
+
+    /** A Mod's tool: declared by the game, or placed as a button by the owner (the list as last saved: a button taken
+     *  away is gone at once, and no list known is no button). */
+    function modMay(g, action) {
+        if (MOD_TOOLS.includes(action) || ((g.meta && g.meta.tools) || []).some((t) => t.name === action)) return true;
+        const list = (elementsCache.get(g.robotId) || {}).list || [];
+        return list.some((e) => e.kind === 'button' && e.enabled && e.props && e.props.action === 'game.owner' && e.props.name === action);
     }
 
     /** A viewer's last connection to the robot closed: their player leaves (the game decides how long it stays). */
@@ -842,6 +853,8 @@ function metaOf(meta, fallbackName) {
         ...(m.controls ? { controls: cleanControls(m.controls) } : {}),
     };
 }
+// Bot's own tools for the owner and Mods on any game (the Players sheet): take one player out, start again.
+const MOD_TOOLS = ['remove', 'reset'];
 // A game written before meta.tools (a copy of Shrimp Quest's code) that drops food keeps the food tools it had.
 const LEGACY_TOOLS = [
     { name: 'food', label: 'Food here', words: 'Tap where it should fall', tap: true },
