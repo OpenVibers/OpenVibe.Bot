@@ -9,9 +9,10 @@ const { ids } = require('openvibe-contracts');
 const { boot, check, done } = require('./helpers/app');
 
 (async () => {
-    // An hour's grace: the clock moves on by minutes here and the machine must stay online through it (it goes offline
-    // when its socket closes).
-    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0', BOT_OFFLINE_GRACE_MS: '3600000' } });
+    // An hour's grace and an hour to reauth: the clock moves on by minutes here and the machine must stay online through
+    // it (it goes offline when its socket closes). A real Link sends `reauth` with a fresh token before the 330 s
+    // deadline; this one does not, so without the hour Bot closes it (4002) as soon as the clock passes that deadline.
+    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0', BOT_OFFLINE_GRACE_MS: '3600000', BOT_NODE_REAUTH_MS: '3600000' } });
     const owner = t.network.newUser('alex');
     const lender = t.network.newUser('lena');
     const ownerToken = t.network.signUser(owner, { role: 'admin', is_owner: true });
