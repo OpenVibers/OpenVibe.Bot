@@ -41,6 +41,7 @@ function readWav(buf) {
             }
             const step = (fmt.bits / 8) * fmt.channels;
             const n = Math.floor(size / step);
+            if (!n) throw new Error('the WAV has no samples');
             const samples = new Float32Array(n);
             for (let i = 0; i < n; i++) {
                 let sum = 0;
@@ -62,18 +63,42 @@ const moving = (value) => {
     const axes = value && typeof value === 'object' ? Object.values(value).filter((v) => typeof v === 'number' && Number.isFinite(v)) : [];
     return axes.length ? axes.some((v) => v !== 0) : null;
 };
-// The crowd's drive goes out four times a second but its audit keeps one row a second (server/realtime.js recordAudit).
+// A drive's deadline_ms is at most the robot's max_command_ms after Bot sent it, and the device must stop the motors
+// there (docs/protocol.md): 300 ms unless the robot's own profile or its owner says less (config BOT_MAX_COMMAND_MS).
+const HOLD_MS = 300;
+// The crowd's drive goes out every 125 ms but its audit keeps one row a second (server/realtime.js recordAudit): rows
+// a second apart are one run, but after a run's last row only its own deadline is known (a zero mix that stopped the
+// motors in the next second leaves no row), so the rest of that second is unsure.
 const CROWD_HOLD_MS = 1250;
+
+/** The audit rows of one page, an array of pages or an array of rows, and whether older rows exist that were not given. */
+function auditRows(input) {
+    const items = Array.isArray(input) ? input : [input];
+    const isPage = (x) => !!x && typeof x === 'object' && Array.isArray(x.audit);
+    const isRow = (x) => !!x && typeof x === 'object' && !Array.isArray(x) && typeof x.result === 'string';
+    if (!items.every((x) => isPage(x) || isRow(x))) {
+        throw new Error('not an audit answer (GET /api/v1/robots/:id/audit): a page, a list of pages or a list of rows');
+    }
+    const pages = items.filter(isPage);
+    if (pages.some((p) => !p.audit.every(isRow))) throw new Error('an audit page holds something that is not an audit row');
+    const rows = items.flatMap((x) => (isPage(x) ? x.audit : [x]));
+    // Bot's pages run newest first and only an empty one says next_before: null; until then older rows may exist.
+    return { rows, partial: pages.length > 0 && !pages.some((p) => p.next_before == null) };
+}
 
 /**
  * When the motors were told to run, in ms after `startMs` (the recording's first sample): from each acknowledged
- * moving drive's send time (its ack time less its latency) for holdMs (the robot's deadman), extended by the next one,
- * cut by a stop (a zero drive or a halt). A crowd row holds 1.25 s, as the audit keeps one a second. An expired drive,
- * or an acknowledged one whose value says neither moving nor stopped, is `uncertain`.
+ * moving drive's send time (its ack time less its latency) for holdMs (the robot's max_command_ms, its deadline),
+ * extended by the next one, cut by a stop (a zero drive or a halt). Crowd rows a second apart join one run; the end of
+ * a crowd run past its last row's deadline is `uncertain`, as is an expired drive or an acknowledged one whose value
+ * says neither moving nor stopped. When the audit given has older pages not given, `from` is where it starts to know:
+ * nothing before it is idle. Throws on anything that is not an audit answer.
  */
-function driveWindows(rows, { startMs, holdMs = 500 } = {}) {
-    const list = (Array.isArray(rows) ? rows : rows && Array.isArray(rows.audit) ? [rows] : []).flatMap((r) => (r && Array.isArray(r.audit) ? r.audit : [r]))
-        .filter((r) => r && (r.kind === 'drive' || r.kind === 'halt') && Number.isFinite(Date.parse(r.at)));
+function driveWindows(input, { startMs, holdMs = HOLD_MS } = {}) {
+    const { rows, partial } = auditRows(input);
+    const dated = rows.filter((r) => Number.isFinite(Date.parse(r.at)));
+    const from = partial && dated.length ? Math.min(...dated.map((r) => Date.parse(r.at))) - startMs + Math.max(holdMs, CROWD_HOLD_MS) : null;
+    const list = dated.filter((r) => r.kind === 'drive' || r.kind === 'halt');
     const sentAt = (r) => Date.parse(r.at) - (Number(r.latency_ms) || 0) - startMs;
     const unsure = list.filter((r) => r.result === 'ack' && r.kind === 'drive' && moving(r.value) === null);
     const events = list.filter((r) => r.result === 'ack' && !unsure.includes(r))
@@ -83,17 +108,25 @@ function driveWindows(rows, { startMs, holdMs = 500 } = {}) {
     for (const e of events) {
         const cur = windows[windows.length - 1];
         if (e.run) {
-            if (cur && e.t <= cur.end) cur.end = Math.max(cur.end, e.t + e.hold);
-            else windows.push({ start: e.t, end: e.t + e.hold });
+            if (cur && e.t <= cur.end) { cur.end = Math.max(cur.end, e.t + e.hold); cur.known = Math.max(cur.known, e.t + holdMs); }
+            else windows.push({ start: e.t, end: e.t + e.hold, known: e.t + holdMs });
         } else if (cur && e.t < cur.end) {
             cur.end = Math.max(cur.start, e.t);
         }
     }
+    // Past the last row's own deadline a crowd run may have stopped already: neither idle nor motor.
+    const tails = [];
+    for (const w of windows) {
+        const known = Math.min(w.known, w.end);
+        if (known < w.end) tails.push({ start: known, end: w.end });
+        w.end = known;
+        delete w.known;
+    }
     // The expiry is written about 1.5 s after the deadline: the drive went out holdMs + 1.5 s before it at most.
     const uncertain = list.filter((r) => r.result === 'expired' && r.kind === 'drive')
         .map((r) => { const t = Date.parse(r.at) - startMs; return { start: t - holdMs - 1500, end: t }; })
-        .concat(unsure.map((r) => ({ start: sentAt(r), end: sentAt(r) + holdMs })));
-    return { windows: windows.filter((w) => w.end > w.start), uncertain };
+        .concat(unsure.map((r) => ({ start: sentAt(r), end: sentAt(r) + holdMs })), tails);
+    return { windows: windows.filter((w) => w.end > w.start), uncertain, from };
 }
 
 const median = (xs) => {
@@ -118,7 +151,7 @@ function frameLevels({ samples, rate }) {
 }
 
 /** The motor-on against idle report of one recording; `enough` is false, with the reason, when it cannot say. */
-function measure(audio, { windows, uncertain = [] }, { speech = [] } = {}) {
+function measure(audio, { windows, uncertain = [], from = null }, { speech = [] } = {}) {
     const levels = frameLevels(audio);
     const sp = (Array.isArray(speech) ? speech : []).map((s) => ({ start: Number(s.start_ms), end: Number(s.end_ms) }))
         .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start);
@@ -126,6 +159,7 @@ function measure(audio, { windows, uncertain = [] }, { speech = [] } = {}) {
     const motor = { room: [], speech: [] };
     levels.forEach((db, i) => {
         const t = i * FRAME_MS + FRAME_MS / 2;
+        if (from != null && t < from + GUARD_MS) return;
         if (inside(t, uncertain, GUARD_MS, GUARD_MS)) return;
         const into = windows.find((w) => t >= w.start && t < w.end);
         const bucket = into ? (t - into.start >= TRANSITION_MS ? motor : null) : (inside(t, windows, GUARD_MS, GUARD_MS) ? null : idle);
@@ -147,7 +181,8 @@ function measure(audio, { windows, uncertain = [] }, { speech = [] } = {}) {
     };
     if (!report.enough) {
         const lengthMs = levels.length * FRAME_MS;
-        report.reason = !windows.some((w) => w.end > 0 && w.start < lengthMs) ? 'no acknowledged drive falls inside this recording'
+        report.reason = from != null && from > 0 ? `the audit given starts ${Math.round(from)} ms into the recording and has older pages: add them, down to the empty one`
+            : !windows.some((w) => w.end > 0 && w.start < lengthMs) ? 'no acknowledged drive falls inside this recording'
             : `too little to compare: ${idle.room.length} idle and ${motor.room.length} motor frames without speech (10 each at least)`;
         return report;
     }
@@ -157,7 +192,7 @@ function measure(audio, { windows, uncertain = [] }, { speech = [] } = {}) {
     for (const w of windows) {
         const first = Math.ceil(w.start / FRAME_MS);
         const last = Math.floor(w.end / FRAME_MS);
-        if (first < 0 || last > levels.length || inside(w.start, sp, TRANSITION_MS, 0)) continue;
+        if (first < 0 || last > levels.length || inside(w.start, sp, TRANSITION_MS, 0) || (from != null && w.start <= from)) continue;
         const span = levels.slice(first, Math.min(last, first + TRANSITION_MS / FRAME_MS));
         peaks.push(Math.max(...span) - motorDb);
         const k = levels.slice(first, last).findIndex((db) => db <= motorDb + SETTLE_DB);
@@ -196,4 +231,4 @@ function describe(r, change = null) {
     return lines;
 }
 
-module.exports = { readWav, driveWindows, frameLevels, measure, compare, describe, FRAME_MS };
+module.exports = { readWav, driveWindows, frameLevels, measure, compare, describe, FRAME_MS, HOLD_MS };

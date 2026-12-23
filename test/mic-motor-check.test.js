@@ -85,13 +85,43 @@ function wav(samples, channels = 1) {
     await check('the crowd (one audit row a second) drives on without a gap; a drive with no readable value is unsure', () => {
         const crowd = [0, 1000, 2000].map((t) => ({ kind: 'drive', role: 'crowd', value: { throttle: 0.4 }, result: 'ack', latency_ms: 0, at: at(t) }));
         const d = driveWindows(crowd, { startMs: START, holdMs: 500 });
-        assert.deepStrictEqual(d.windows, [{ start: 0, end: 3250 }], 'one run, not three starts');
+        assert.deepStrictEqual(d.windows, [{ start: 0, end: 2500 }], 'one run, not three starts');
+        assert.deepStrictEqual(d.uncertain, [{ start: 2500, end: 3250 }], 'past the last row a zero mix leaves no row: unsure');
         const odd = driveWindows([
             { kind: 'drive', value: { throttle: 1 }, result: 'ack', latency_ms: 0, at: at(0) },
             { kind: 'drive', value: {}, result: 'ack', latency_ms: 0, at: at(200) },
         ], { startMs: START, holdMs: 500 });
         assert.deepStrictEqual(odd.windows, [{ start: 0, end: 500 }], 'an unreadable drive does not stop the run');
         assert.deepStrictEqual(odd.uncertain, [{ start: 200, end: 700 }]);
+    });
+
+    await check('a drive runs at most max_command_ms (300 ms by default): a lone one with no stop is not motor for 500 ms', () => {
+        const tap = [{ kind: 'drive', value: { throttle: 1, steer: 0 }, result: 'ack', latency_ms: 0, at: at(1000) }];
+        assert.deepStrictEqual(driveWindows(tap, { startMs: START }).windows, [{ start: 1000, end: 1300 }]);
+        assert.deepStrictEqual(driveWindows(tap, { startMs: START, holdMs: 200 }).windows, [{ start: 1000, end: 1200 }], 'a robot whose owner lowered it');
+    });
+
+    await check('a lone crowd row is motor until its own deadline; the rest of that second is unsure, not motor', () => {
+        const d = driveWindows([{ kind: 'drive', role: 'crowd', value: { throttle: 1 }, result: 'ack', latency_ms: 0, at: at(1000) }], { startMs: START });
+        assert.deepStrictEqual(d.windows, [{ start: 1000, end: 1300 }]);
+        assert.deepStrictEqual(d.uncertain, [{ start: 1300, end: 2250 }]);
+    });
+
+    await check('an answer that is not an audit (an error body) is an error, not "no drive"', () => {
+        assert.throws(() => driveWindows({ error: { code: 'bot.forbidden', message: 'not your robot' } }, { startMs: START }), /not an audit answer/);
+        assert.throws(() => driveWindows([{ audit: [{ error: 'x' }], next_before: null }], { startMs: START }), /not an audit row/);
+        assert.throws(() => driveWindows(null, { startMs: START }), /not an audit answer/);
+    });
+
+    await check('a page that does not reach back to the recording leaves the time before it unknown, never idle', () => {
+        const newest = { audit: drives(7000, 9000).reverse(), next_before: 42 };
+        const d = driveWindows(newest, { startMs: START });
+        assert.strictEqual(d.from, 7030 + 1250, 'from the oldest row given, past any drive acked before it');
+        const r = measure(readWav(plainWav), d, { speech: SPEECH });
+        assert.strictEqual(r.enough, false, 'the motors at 2-4 s are missing from this page: no idle level from them');
+        assert.match(r.reason, /older pages/);
+        const whole = driveWindows([AUDIT, { audit: [], next_before: null }], { startMs: START });
+        assert.strictEqual(whole.from, null, 'down to the empty page: the audit is whole');
     });
 
     await check('the denoiser shows: motors down, speech up over them, idle room unchanged, a short start', () => {
@@ -125,6 +155,7 @@ function wav(samples, channels = 1) {
         assert.strictEqual(a.rate, RATE);
         assert.deepStrictEqual(Array.from(a.samples).map((x) => Math.round(x * 1000) / 1000), [0.5, -0.25, 0]);
         assert.throws(() => readWav(Buffer.from('not audio at all')), /not a WAV/);
+        assert.throws(() => readWav(wav(new Float32Array(0))), /no samples/, 'an empty recording is an error, not "no drive inside"');
     });
 
     await check('the script reports both chains and names no person or device', () => {
@@ -143,6 +174,9 @@ function wav(samples, channels = 1) {
         assert.strictEqual(late.status, 2, 'nothing to compare is not a pass');
         const badSpeech = spawnSync(process.execPath, [script, ...base.slice(0, 6), '--speech', file('bad.json', '[{"start_ms":5}]')], { encoding: 'utf8' });
         assert.strictEqual(badSpeech.status, 1, 'a speech file it cannot read is an error, not "no speech"');
+        const refused = spawnSync(process.execPath, [script, ...base.slice(0, 4), '--audit', file('err.json', '{"error":{"code":"bot.forbidden"}}'), ...base.slice(6)], { encoding: 'utf8' });
+        assert.strictEqual(refused.status, 1, 'an error body saved as the audit is an error, not "nothing to compare"');
+        assert.match(refused.stderr, /not an audit answer/);
         fs.rmSync(dir, { recursive: true, force: true });
     });
 

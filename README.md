@@ -149,9 +149,11 @@ Sitemap entries use the release commit time for these code-backed pages.
 - **The microphone while the motors run** (OpenVibe Link 0.90.0 brings a speech denoiser in only while the drive motors
   run): `node scripts/mic-motor-check.js --audio stream.wav --start <first sample, ISO> --audit audit.json [--speech
   speech.json] [--plain plain.wav]` lines up the robot's own stream audio (owned or synthetic) with the owner's
-  `GET /api/v1/robots/:id/audit` and reports idle room against motors, speech over each, the change at each start,
-  and what the denoiser changed against the plain chain. It reads no person or device from the audit; an expired drive
-  counts as neither idle nor motor, and a recording it cannot judge exits 2.
+  `GET /api/v1/robots/:id/audit` (every page, down to the empty one) and reports idle room against motors, speech over
+  each, the change at each start, and what the denoiser changed against the plain chain. A drive runs at most the
+  robot's `max_command_ms` (`--hold-ms`, 300 by default). It reads no person or device from the audit; an expired drive,
+  the end of a crowd run and anything before the oldest audit row given count as neither idle nor motor, and a
+  recording it cannot judge exits 2.
 - Profiles declare `button` commands by name and `point` commands for normalised video coordinates in `[0, 1]`. A hold button sends `down` while pressed and `up` on release; each `down` has the device deadline used for held controls. The command gate checks declarations, roles, robot limits and control specific cooldowns. The panel and read-only embed render the profile's labels, with buttons disabled for anyone who cannot drive.
 
 ## Depends on
