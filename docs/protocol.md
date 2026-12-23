@@ -437,11 +437,13 @@ against `platform.job-frame@1` from the pinned openvibe-contracts; an invalid on
 
 **Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument whose keys are exactly
 `{ ref, sha256, bytes, type }` names a big input held in the short-lived job-inputs store: Bot never opens it and
-hands it to the worker as it is (`ref` is opaque: letters, digits, `_ . : -`, never a URL). A malformed one is
-`422 bot.invalid_job`. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`): it
-must be the very bytes the ref names (SHA-256 and size) or the job is refused, it goes to the device whole when the
-job is sent (so a Link that reads only `audio_b64` still works), and `run_jobs` keeps the ref and only the copy's
-SHA-256 and size in `args_ended`. A resend on a reconnect carries the ref only.
+hands it to the worker as it is (`ref` is opaque: up to 200 letters, digits, `_ . : -`, never a URL; `type` a media
+type, parameters allowed: the grammar Run checks). A malformed one is `422 bot.invalid_job`. For one release the old
+inline copy may stand beside it (`audio_b64` beside `audio`): it must be the very bytes the ref names (SHA-256 and
+size) or the job is refused, it goes to the device whole when the job is sent (so a Link that reads only `audio_b64`
+still works), and `run_jobs` keeps the ref and only the copy's SHA-256 and size in `args_ended`. A resend on a
+reconnect carries the ref only. A job with another long text (over 4 KB) beside the copy is kept whole, as before,
+so the 6 h sweep still takes both texts out.
 
 States (`run_jobs.state`): `queued` → `placed` (ack) → `running` (`job_started`) → `succeeded` (exited, code 0),
 `failed` (exited ≠ 0, `limit`, `stopped`, `failed`, or a `nack`), `cancelled`, `expired` (`ttl`).

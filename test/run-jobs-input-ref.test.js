@@ -129,6 +129,40 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.strictEqual((await post(a, plain)).status, 201, 'an object that is not a ref is an ordinary argument');
     });
 
+    await check('a ref and its type in the grammar Run accepts are taken: a media type with parameters, a 200-character ref', async () => {
+        for (const audio of [
+            { ...REF, type: 'audio/webm; codecs=opus' },
+            { ...REF, type: 'audio/L16;rate=16000' },
+            { ...REF, ref: `ji_${'a'.repeat(197)}` },
+        ]) {
+            const r = await post(a, job({ audio, audio_b64: B64 }));
+            assert.strictEqual(r.status, 201, `${JSON.stringify(audio)}: ${r.status} ${r.text.slice(0, 200)}`);
+        }
+        for (const audio of [{ ...REF, ref: `ji_${'a'.repeat(198)}` }, { ...REF, ref: 'ji/../x' }, { ...REF, type: 'audio/wav; codecs' }]) {
+            assert.strictEqual((await post(a, job({ audio }))).status, 422, JSON.stringify(audio));
+        }
+    });
+
+    await check('another long text beside a ref still leaves the row hours after the end, with the sound', async () => {
+        const argsEnd = require('../server/jobs/args-end');
+        const { cancel } = require('../server/jobs/dispatch');
+        const note = 'n'.repeat(argsEnd.LONG_BYTES + 1);
+        const j = job({ audio: REF, audio_b64: B64, note, threads: 4 });
+        assert.strictEqual((await post(a, j)).status, 201);
+        const f = await frameOf(a, j.id);
+        assert.deepStrictEqual([f.args.audio_b64, f.args.note], [B64, note], 'the worker gets the job whole');
+        await cancel(t.db, j.id, { link: t.hub });
+        const ended = await row(j.id);
+        assert.strictEqual(ended.state, 'cancelled');
+        await argsEnd.sweep(t.db, { since: Number(ended.created_at), now: Number(ended.updated_at) + argsEnd.KEEP_MS + 60_000 });
+        const kept = await row(j.id);
+        assert.deepStrictEqual(kept.job.args, { audio: REF, threads: 4 }, 'neither the note nor the sound is left in the row');
+        assert.deepStrictEqual(Object.keys(kept.args_ended || {}).sort(), ['audio_b64', 'note']);
+        assert.ok(kept.row_bytes < 4096, `the row is ${kept.row_bytes} bytes`);
+        const again = await post(a, j);
+        assert.strictEqual(again.status, 201, `the same request again is still the same job: ${again.text.slice(0, 200)}`);
+    });
+
     await check('a resend on a reconnect carries the ref only (the row has no sound to send)', async () => {
         const b = await node();
         const j = job({ audio: REF, audio_b64: B64, threads: 4 });

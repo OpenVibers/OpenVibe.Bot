@@ -17,16 +17,21 @@
  *     the repeat of the request is still the same request. A resend on a reconnect carries the ref only.
  *
  * An object is a ref only when its keys are exactly these four; any other object is an ordinary argument, as before.
- * The sweep (./args-end.js) skips a row whose args_ended is set here, so another long text beside a ref stays in the
- * row (no caller sends one: a caption job's other argument is `threads`).
+ * The ref and its type follow the grammar of Run, the only caller (OpenVibe.Run server/jobs/input-refs.js): a job Run
+ * took is never refused here for a ref Run found good (a media type with parameters, `audio/webm; codecs=opus`).
+ *
+ * The sweep (./args-end.js) only looks at a row whose args_ended is NULL. So when another long text stands beside an
+ * inline copy, the row is kept as the request, as before, and the sweep takes both texts out hours after the end: a row
+ * that set args_ended here would keep that other text for good.
  */
 const { createHash } = require('crypto');
 const { fail } = require('../util');
+const { LONG_BYTES } = require('./args-end');
 
 const KEYS = ['bytes', 'ref', 'sha256', 'type'];
-const REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;   // opaque: never a URL, a path or a credential
+const REF_RE = /^[A-Za-z0-9._:-]{1,200}$/;   // opaque: never a URL, a path or a credential (no `/`)
 const SHA_RE = /^[0-9a-f]{64}$/;
-const TYPE_RE = /^[a-z]+\/[a-z0-9.+-]{1,60}$/;
+const TYPE_RE = /^[a-z0-9.+-]{1,40}\/[A-Za-z0-9.+-]{1,80}(; ?[A-Za-z0-9.+-]{1,40}=[A-Za-z0-9.+",-]{1,80})*$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const INLINE = '_b64';
 
@@ -68,6 +73,9 @@ function check(args) {
 function rowForm(job) {
     const names = inlineCopies(job && job.args);
     if (!names.length) return { job, ended: null };
+    // Another long text stays for the sweep, which skips a row whose args_ended is set: the row is the request.
+    const longOther = Object.entries(job.args).some(([k, v]) => !names.includes(k) && typeof v === 'string' && Buffer.byteLength(v, 'utf8') > LONG_BYTES);
+    if (longOther) return { job, ended: null };
     const args = { ...job.args };
     const ended = {};
     for (const n of names) { ended[n] = digest(args[n]); delete args[n]; }
