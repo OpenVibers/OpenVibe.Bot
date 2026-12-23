@@ -51,6 +51,11 @@ const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-editor.js
         }
         answer = () => ({ status: 200, body: { available: false, code: 'NOT A CODE <b>', reason: '' } });
         assert.deepStrictEqual(await design.art(), { available: false, code: 'off', reason: 'Make art is off.' });
+        // A code that only looks right once turned into text (["off"], [["no_budget"]]) is not a code: always a string.
+        for (const code of [['off'], [['no_budget']], 7]) {
+            answer = () => ({ status: 200, body: { available: false, code, reason: 'Generated Stage art is off.' } });
+            assert.deepStrictEqual(await design.art(), { available: false, code: 'off', reason: 'Generated Stage art is off.' }, JSON.stringify(code));
+        }
     });
 
     await check('the editor shows Make art only on a plain yes, and the reason otherwise', async () => {

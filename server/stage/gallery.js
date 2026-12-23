@@ -97,7 +97,7 @@ function createStageGallery({ config, fetchImpl = globalThis.fetch, log = consol
             if (!r.ok || !o || typeof o !== 'object' || typeof o.available !== 'boolean') return { ...ART_DOWN };
             if (o.available === true) return { available: true };
             const reason = typeof o.reason === 'string' && o.reason.trim() ? o.reason.trim().slice(0, 200) : 'Make art is off.';
-            return { available: false, code: ART_CODE.test(String(o.code || '')) ? o.code : 'off', reason };
+            return { available: false, code: typeof o.code === 'string' && ART_CODE.test(o.code) ? o.code : 'off', reason };
         } catch (e) {
             log.warn(`[Bot] stage art status: ${e.message}`);
             return { ...ART_DOWN };
