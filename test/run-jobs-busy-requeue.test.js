@@ -116,6 +116,31 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         assert.deepStrictEqual([sentTo(a, job.id), sentTo(b, job.id), sentTo(c, job.id)], [1, 1, 1]);
     });
 
+    await check('a dispatch answers what it did, even when the busy Link refused before its own write returned', async () => {
+        const a = await node();
+        a.busy = true;
+        const job = newJob();
+        // The race hosted CI met: the Link's nack lands while dispatch is still recording the send. Hold that write
+        // until the refusal is applied, so the order is the same on every run.
+        const held = new Proxy(t.db, {
+            get(target, k) {
+                if (k === 'maybe' || k === 'exec') {
+                    return async (sql, params) => {
+                        if (/^UPDATE run_jobs SET sent_at/.test(sql)) await settled(job.id, 'failed');
+                        return target[k](sql, params);
+                    };
+                }
+                const v = target[k];
+                return typeof v === 'function' ? v.bind(target) : v;
+            },
+        });
+        const out = await dispatch(held, a.deviceId, job, { link: t.hub, project: PROJECT, subject: SUBJECT });
+        assert.deepStrictEqual([out.sent, out.job.state, out.job.node_id, out.job.fault_code], [true, 'queued', a.deviceId, null]);
+        assert.ok(out.job.sent_at != null, 'the answer carries when the job went out');
+        const r = await row(job.id);
+        assert.deepStrictEqual([r.state, r.fault_code, r.sent_at != null], ['failed', 'not_ready', true], 'the refusal is the job\'s next state');
+    });
+
     await check('a requeued job carries the request again, even after its long arguments left the row', async () => {
         const a = await node();
         const b = await node();

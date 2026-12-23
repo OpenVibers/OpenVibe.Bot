@@ -35,7 +35,8 @@ const unacked = (db, nodeId) => db.many(`SELECT * FROM run_jobs WHERE node_id = 
 /** Jobs a cancel was asked for that the device may still hold (sent, no job_exit yet). */
 const cancelPending = (db, nodeId) => db.many(`SELECT id FROM run_jobs WHERE node_id = $1 AND cancel_requested AND sent_at IS NOT NULL AND exit_reason IS NULL AND finished_at IS NULL ORDER BY created_at, id`, [nodeId]);
 
-const markSent = (db, id, at) => db.exec('UPDATE run_jobs SET sent_at = COALESCE(sent_at, $2), updated_at = $2 WHERE id = $1', [id, at]);
+/** The job frame went out: its first time is kept. → { sent_at, updated_at } as written, or null */
+const markSent = (db, id, at) => db.maybe('UPDATE run_jobs SET sent_at = COALESCE(sent_at, $2), updated_at = $2 WHERE id = $1 RETURNING sent_at, updated_at', [id, at]);
 const markPlaced = (db, id, at) => db.exec(`UPDATE run_jobs SET state = 'placed', updated_at = $2 WHERE id = $1 AND state = 'queued'`, [id, at]);
 /**
  * The Link refused it (nack), or Bot stopped sending it: failed, ended, nothing to meter. `nackedBy` is the device whose

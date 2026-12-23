@@ -162,9 +162,12 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     if (row.state === 'queued' && !row.cancel_requested) {
         // Another person's job is marked so: the Link runs it without the owner's sign-ins (Link v0.65.0).
         sent = !!(link && link.sendToDevice(nodeId, jobFrame(job, nodeId, person, person !== owner)));
-        if (sent) await store.markSent(db, job.id, now());
+        // The answer is what this dispatch did: the job queued for this device and sent. The device may answer before
+        // this write returns (a busy Link nacks at once); its answer is the job's next state, read with GET, never
+        // this one, else the same dispatch answers queued or failed by timing.
+        if (sent) row = { ...row, ...(await store.markSent(db, job.id, now())) };
     }
-    return { job: await store.get(db, job.id), sent };
+    return { job: row, sent };
 }
 
 /**
