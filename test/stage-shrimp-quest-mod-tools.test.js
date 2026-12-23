@@ -109,6 +109,35 @@ require('../server/realtime');
             assert.deepStrictEqual(ownerCalls(), []);
         });
 
+        await check('an owner button is the Mod\'s only as the owner placed it: the same args, never ones the Mod wrote', async () => {
+            const b = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: alex, body: { kind: 'button', props: { label: 'Bonus', action: 'game.owner', name: 'bonus', args: { points: 10 } } } });
+            assert.strictEqual(b.status, 201, b.text);
+            handed.length = 0;
+            await tool(mod, 'bonus', { points: 10 });
+            const r = await tool(mod, 'bonus', { points: 1000000, player: 'everyone' });
+            assert.deepStrictEqual([r.ok, r.error], [false, 'That is not one of this game\'s tools.']);
+            assert.deepStrictEqual(handed.filter((c) => c.fn === 'owner').map((c) => c.args), [{ points: 10 }], 'the game hears only the placed press');
+        });
+
+        await check('a button the owner removed stays gone for the Mod when the reload after the removal fails', async () => {
+            const b = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: alex, body: { kind: 'button', props: { label: 'Disco', action: 'game.owner', name: 'disco' } } });
+            assert.strictEqual(b.status, 201, b.text);
+            handed.length = 0;
+            await tool(mod, 'disco');
+            assert.deepStrictEqual(ownerCalls(), ['disco']);
+            const store = t.app.locals.domain.stage;
+            const list = store.list;
+            store.list = async () => { store.list = list; throw new Error('the database is down'); };   // only the reload after the delete
+            const gone = await t.call('DELETE', `/api/v1/robots/${robot.id}/stage/elements/${b.json.element.id}`, { user: alex });
+            store.list = list;
+            assert.strictEqual(gone.status, 500, 'the owner is told the reload failed');
+            handed.length = 0;
+            const r = await tool(mod, 'disco');
+            assert.strictEqual(await store.get(robot.id, b.json.element.id), null, 'the delete itself was saved');
+            assert.deepStrictEqual([r.ok, r.error], [false, 'That is not one of this game\'s tools.']);
+            assert.deepStrictEqual(ownerCalls(), [], 'the game never hears the removed button');
+        });
+
         await check('from chat a Mod\'s !drive is not the stage\'s; the owner keeps every action, the game decides', async () => {
             handed.length = 0;
             assert.deepStrictEqual(await chat(mona, 'drive'), { handled: false });

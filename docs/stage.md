@@ -665,9 +665,10 @@ module.exports = {
 
 - Who may play: signed-in people, and guests only while the owner allows them.
 - The tap pace (`settings.tap_ms`), the cap on players (`settings.max_players`, 40) and the robot's time-outs.
-- The owner's tools only for the owner and Mods. A Mod has only your `tools`, an owner button the owner placed, and
-  `remove` and `reset`; any other `owner` action you handle is the owner's alone (their agent, the API, a rule), and a
-  Mod's is refused before your game hears it. The rules only for the owner.
+- The owner's tools only for the owner and Mods. A Mod has only your `tools`, an owner button the owner placed
+  (pressed as placed, with its own `args`), and `remove` and `reset`; any other `owner` action you handle is the
+  owner's alone (their agent, the API, a rule), and a Mod's is refused before your game hears it. The rules only for
+  the owner.
 - Progress (`saves`) only for signed-in players. A game ticks only while someone watches.
 - Nothing from a game runs in a viewer's browser: drawings, shapes and effects are data.
 
