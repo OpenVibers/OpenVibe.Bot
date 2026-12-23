@@ -9,6 +9,7 @@
  *   the sheet    an element's fields; Place (drag it on a 16:9 box, resize from the corner); a game's Rules, Look (a
  *                sprite sheet for each style, its frames and animations, previewed) and Code (Try it, Save)
  *   Pictures     upload (PNG, WebP, GIF), remove
+ *   Make art     shown only when OpenVibe.Design's Stage art gate says yes (GET /art); otherwise its plain reason
  */
 (function () {
     const root = document.querySelector('[data-stage-editor]');
@@ -32,7 +33,28 @@
         if (!r.ok) { const e = new Error(j.detail || j.code || `It did not work (${r.status}).`); e.status = r.status; throw e; }
         return j;
     }
+    /**
+     * Make art (plan 368): Design's owner gate (a switch, an approved model, a daily budget) answers through GET /art.
+     * The button is there only on a plain yes; any other answer, or none, shows the reason in words and no button.
+     */
+    async function showArt() {
+        const box = $('[data-se-art]');
+        if (!box) return;
+        let a;
+        try { a = await call('GET', '/art'); } catch { a = null; }
+        box.textContent = '';
+        if (a && a.available === true) {
+            const b = el('button', 'se-btn is-primary', { type: 'button', text: 'Make art', 'data-se-make-art': '' });
+            b.addEventListener('click', () => flash('Making a picture here comes next. For now your agent can make one and add it from its link.'));
+            box.append(b);
+            return;
+        }
+        const why = a && typeof a.reason === 'string' && a.reason ? a.reason : 'Make art could not be checked. Try again in a minute.';
+        box.append(el('p', 'se-hint', { text: `Make art: ${why}`, 'data-se-art-why': '' }));
+    }
+    let artAsked = false;
     async function load() {
+        if (!artAsked) { artAsked = true; showArt(); }
         try {
             state = await call('GET'); render();
             if (!modulesMounted) {
