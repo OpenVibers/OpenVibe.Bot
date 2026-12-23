@@ -81,12 +81,13 @@ function create({ domain, log = console } = {}) {
         const robots = await t.many('SELECT id FROM robots WHERE owner_subject = ANY($1::text[])', [subjects]);
         const ids = robots.map((r) => r.id);
         if (ids.length) {
-            // Devices that served only these robots: revoked (run jobs reference them), and their name goes.
+            // Devices that served only these robots: revoked (run jobs reference them), and their name goes, and so does
+            // what their agents last reported (plan windows and credit balances): the robot owner's, like a worker's above.
             const devices = await t.many(`SELECT id FROM devices WHERE revoked_at IS NULL AND jsonb_array_length(robot_ids) > 0
                 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))`, [ids]);
             for (const d of devices) await domain.devices.revoke(d.id);
             counts.add(counts.retained, 'devices', devices.length);
-            await t.exec(`UPDATE devices SET name = NULL WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))
+            await t.exec(`UPDATE devices SET name = NULL, fleet = NULL, fleet_at = NULL WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))
                 AND jsonb_array_length(robot_ids) > 0`, [ids]);
             counts.add(counts.erased, 'command_audit', await t.exec('DELETE FROM command_audit WHERE robot_id = ANY($1::text[])', [ids]));
             counts.add(counts.erased, 'robot_operator_audit', await t.exec('DELETE FROM robot_operator_audit WHERE robot_id = ANY($1::text[])', [ids]));

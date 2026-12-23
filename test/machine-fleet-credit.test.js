@@ -36,6 +36,7 @@ const { boot, check, done } = require('./helpers/app');
     const fleetOf = async (deviceId, pred) => poll(async () => { const r = await rowOf(deviceId); const f = list(r && r.fleet); return f && pred(f) ? f : null; });
 
     let mine;
+    let onRobot;
     try {
         await check('a credit list reaches /api/v1/machines as its own list beside the windows', async () => {
             mine = await machine(alex);
@@ -102,7 +103,26 @@ const { boot, check, done } = require('./helpers/app');
             assert.ok(row, 'the machine row is kept, ownerless');
             assert.deepStrictEqual([row.owner_subject, row.fleet, row.fleet_at], [null, null, null]);
         });
+
+        await check('erasing the account also leaves no balance on a machine paired for one of its robots', async () => {
+            // A Link paired for a robot has no owner_subject of its own: it is the robot owner's through the robot.
+            const cleo = t.network.newUser('cleo');
+            const { robot } = await t.robot(cleo);
+            const principal = t.network.addNode({ owner: cleo.subject, ref: robot.id });
+            onRobot = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(principal)}` } });
+            const deviceId = (await onRobot.waitFor((m) => m.type === 'hello')).device_id;
+            await onRobot.waitFor((m) => m.type === 'config');
+            onRobot.send(frame('heartbeat', { t: Date.now(), fleet: [{ agent: 'codex', installed: true, signed_in: true, windows: [WEEK], credit_expiry: [PROMO] }] }));
+            assert.ok(await fleetOf(deviceId, (f) => f.length === 1 && f[0].credit_expiry), 'the credit was stored');
+            onRobot.close();
+            const accountData = require('../server/account-data').create({ domain: t.domain, log: { log() {}, warn() {} } });
+            await accountData.erase([cleo.subject]);
+            const row = await rowOf(deviceId);
+            assert.ok(row && row.revoked_at, 'the machine row is kept, revoked');
+            assert.deepStrictEqual([row.name, row.fleet, row.fleet_at], [null, null, null]);
+        });
     } finally {
+        if (onRobot) onRobot.close();
         if (mine) mine.c.close();
         await t.close();
     }
