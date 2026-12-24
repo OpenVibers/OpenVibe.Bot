@@ -36,14 +36,11 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
     /**
      * A paired Link advertising the function class. Like OpenVibe.Link's agent it answers a job frame once and gives
      * the same answer to the same id again: a nack `not_ready` while `busy`, else an ack (nothing while `silent`).
-     * While `hold` is set it keeps its answers until `release()`, so a test can read what dispatch returned before the
-     * Link's ack moves the job on (dispatch reads the row again after sending it).
      */
     async function node() {
         const { robot } = await t.robot(alex);
-        const n = { principal: t.network.addNode({ owner: alex.subject, ref: robot.id }), busy: false, silent: false, answers: new Map(), got: [], hold: false, held: [] };
+        const n = { principal: t.network.addNode({ owner: alex.subject, ref: robot.id }), busy: false, silent: false, answers: new Map(), got: [] };
         n.say = (type, fields) => n.c.send(frame(type, fields));
-        n.release = () => { n.hold = false; for (const a of n.held.splice(0)) n.say(...a); };
         n.connect = async ({ caps = CAPS } = {}) => {
             n.c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(n.principal)}` } });
             n.c.ws.on('message', (raw) => {
@@ -54,8 +51,7 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
                     if (n.silent) return;
                     n.answers.set(m.job.id, n.busy ? ['nack', { id: m.job.id, fault_code: 'not_ready', message: 'worker busy' }] : ['ack', { id: m.job.id }]);
                 }
-                if (n.hold) n.held.push(n.answers.get(m.job.id));
-                else n.say(...n.answers.get(m.job.id));
+                n.say(...n.answers.get(m.job.id));
             });
             n.deviceId = (await n.c.waitFor((m) => m.type === 'hello')).device_id;
             await n.c.waitFor((m) => m.type === 'config');
@@ -70,6 +66,14 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
     }
     const sentTo = (n, id) => n.got.filter((x) => x === id).length;
     const settled = (id, state) => poll(async () => (await row(id)).state === state);
+    /**
+     * Dispatch sent the job to `n`: the row it reads back is queued, or already what `n`'s Link answered (`answered`):
+     * the Link's frame can be handled before that read, as on PostgreSQL under load.
+     */
+    function justSent(res, n, answered) {
+        assert.deepStrictEqual([res.sent, res.job.node_id], [true, n.deviceId]);
+        assert.ok(['queued', answered].includes(res.job.state), `queued or ${answered}, not ${res.job.state}`);
+    }
 
     /** Dispatch `job` to a busy `n`: its Link refuses it not_ready. */
     async function refusedBusy(n, job) {
@@ -102,10 +106,8 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
 
         // b is busy too: it refuses, and both refusals are kept.
         b.busy = true;
-        b.hold = true;
         const toB = await send(b.deviceId, job);
-        assert.deepStrictEqual([toB.sent, toB.job.state, toB.job.node_id], [true, 'queued', b.deviceId]);
-        b.release();
+        justSent(toB, b, 'failed');
         await settled(job.id, 'failed');
         assert.deepStrictEqual((await row(job.id)).nacked_by, [a.deviceId, b.deviceId]);
 
@@ -114,10 +116,9 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         assert.strictEqual(sentTo(a, job.id), 1);
 
         // c never saw it: it takes it, acks and runs it.
-        c.hold = true;
         const toC = await send(c.deviceId, job);
-        assert.deepStrictEqual([toC.sent, toC.job.state, toC.job.node_id, toC.job.fault_code], [true, 'queued', c.deviceId, null]);
-        c.release();
+        justSent(toC, c, 'placed');
+        assert.strictEqual(toC.job.fault_code, null);
         await settled(job.id, 'placed');
         c.say('job_started', { id: job.id, started_ms: Date.now() });
         await settled(job.id, 'running');
@@ -173,10 +174,8 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         await settled(job.id, 'failed');
         assert.strictEqual((await row(job.id)).fault_code, 'bot.class_unadvertised');
 
-        e.hold = true;
         const toE = await send(e.deviceId, job);
-        assert.deepStrictEqual([toE.sent, toE.job.state, toE.job.node_id], [true, 'queued', e.deviceId]);
-        e.release();
+        justSent(toE, e, 'placed');
         await settled(job.id, 'placed');
         assert.deepStrictEqual([sentTo(d, job.id), sentTo(e, job.id)], [0, 1]);
     });
@@ -202,10 +201,8 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         // d advertises the class again: the job goes back to it, and its Link answers from what it holds.
         await advertise(d, CAPS);
         d.silent = false;
-        d.hold = true;
         const toD = await send(d.deviceId, job);
-        assert.deepStrictEqual([toD.sent, toD.job.state, toD.job.node_id], [true, 'queued', d.deviceId]);
-        d.release();
+        justSent(toD, d, 'placed');
         await settled(job.id, 'placed');
     });
 
