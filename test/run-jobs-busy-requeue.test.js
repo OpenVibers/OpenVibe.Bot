@@ -116,6 +116,40 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         assert.deepStrictEqual([sentTo(a, job.id), sentTo(b, job.id), sentTo(c, job.id)], [1, 1, 1]);
     });
 
+    await check('dispatch answers the job as it left it, queued and sent, even when the Link answers before Bot reads again', async () => {
+        // Each Link's answer is let in before any query dispatch makes after its send: a fast ack (or a busy nack) on
+        // PostgreSQL. The answer is the same for the same send, however quick the Link is.
+        const after = { answered: null };
+        const link = { sendToDevice: (id, f) => {
+            const ok = t.hub.sendToDevice(id, f);
+            if (ok) after.answered = settled(f.job.id, after.state);
+            return ok;
+        } };
+        const db = new Proxy(t.db, { get: (target, k) => (typeof target[k] === 'function'
+            ? async (...a) => { if (after.answered) await after.answered; return target[k](...a); } : target[k]) });
+        const lateRead = async (n, job, state) => {
+            after.answered = null;
+            after.state = state;
+            return dispatch(db, n.deviceId, job, { link, project: PROJECT, subject: SUBJECT });
+        };
+
+        const a = await node();
+        const b = await node();
+        const job = newJob();
+        await refusedBusy(a, job);
+        b.busy = true;
+        const toB = await lateRead(b, job, 'failed');
+        assert.deepStrictEqual([toB.sent, toB.job.state, toB.job.node_id, toB.job.fault_code], [true, 'queued', b.deviceId, null]);
+        assert.strictEqual(typeof toB.job.sent_at, typeof (await row(job.id)).sent_at, 'sent_at as the row keeps it');
+        assert.ok(toB.job.sent_at != null);
+
+        const c = await node();
+        const fresh = newJob();
+        const toC = await lateRead(c, fresh, 'placed');
+        assert.deepStrictEqual([toC.sent, toC.job.state, toC.job.node_id], [true, 'queued', c.deviceId]);
+        assert.strictEqual((await row(fresh.id)).state, 'placed', 'the ack itself still lands');
+    });
+
     await check('a requeued job carries the request again, even after its long arguments left the row', async () => {
         const a = await node();
         const b = await node();

@@ -163,13 +163,16 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     // The same job, held by another device (Run's poller adopts that placement on this code): a racing dispatch that
     // requeued it there first, or a device whose Link already refused it.
     if (!created && row.node_id !== nodeId) fail(409, 'bot.job_id_reused', 'this job is held by another device');
-    let sent = false;
     if (row.state === 'queued' && !row.cancel_requested) {
         // Another person's job is marked so: the Link runs it without the owner's sign-ins (Link v0.65.0).
-        sent = !!(link && link.sendToDevice(nodeId, jobFrame(job, nodeId, person, person !== owner)));
-        if (sent) await store.markSent(db, job.id, now());
+        if (link && link.sendToDevice(nodeId, jobFrame(job, nodeId, person, person !== owner))) {
+            // The job as this dispatch left it: queued and sent. Read again, it could already carry the Link's answer
+            // (its ack or nack may land before that read), so a caller would see one of two states for the same send.
+            const marked = await store.markSent(db, job.id, now());
+            return { job: { ...row, ...marked }, sent: true };
+        }
     }
-    return { job: await store.get(db, job.id), sent };
+    return { job: await store.get(db, job.id), sent: false };
 }
 
 /**
