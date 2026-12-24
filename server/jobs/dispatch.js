@@ -135,8 +135,9 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     // The attribution every reading of the job will carry, checked now so a reading is never refused later.
     const probe = validate(READING, metering.secondReading({ jobId: job.id, n: 0, startedMs: 0, nodeId: String(nodeId), project, subject, provider }));
     if (!probe.valid) fail(422, 'bot.invalid_job', `project, subject or provider cannot attribute a reading: ${brief(probe.errors)}`);
-    // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now. `job` in the row keeps the ref
-    // only; the inline copy waits in args_inline until the Link answers, so a resend on a reconnect still carries it.
+    // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now. run_jobs keeps the ref only; the
+    // inline copy waits in run_job_inputs until the Link answers or the job's ttl runs out, so a resend on a reconnect
+    // still carries it.
     inputRefs.check(job.args);
     const kept = inputRefs.rowForm(job);
     const device = await liveDevice(db, nodeId);
@@ -232,12 +233,15 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
         if (!device) return;
         const classes = advertisedClasses(device.capabilities);
         const owner = await ownerOfDevice(db, device);
-        for (const row of await store.unacked(db, link.deviceId)) {
+        for (const row of await store.unacked(db, link.deviceId, now())) {
             if (!classes.includes(row.class)) { await store.markRefused(db, row.id, 'bot.class_unadvertised', now()); continue; }
             // Another person's job goes out marked, and only while the machine still lends itself.
             const other = personOf(row.subject) !== owner;
             if (other && !servesOthers(device)) { await store.markRefused(db, row.id, 'bot.not_owner', now()); continue; }
-            // The job whole: an inline input copy the row still holds goes with it, for a Link that reads only that.
+            // A job whose inline input copy is gone (its ttl ran out, or it went with the account) is never sent without it:
+            // a Link that reads only that copy would run it, metered, on no input.
+            if (inputRefs.inlineGone(row)) { await store.markRefused(db, row.id, 'bot.input_gone', now()); continue; }
+            // The job whole: the inline input copies it still has go with it, for a Link that reads only those.
             const f = jobFrame(inputRefs.sendable(row), link.deviceId, personOf(row.subject), other);
             const { type, ...fields } = f;
             if (link.send(type, fields)) await store.markSent(db, row.id, now());

@@ -15,10 +15,13 @@
  *   - the job goes to the device whole every time it is sent: on dispatch, when the same request is sent again, and on
  *     the resend after a reconnect while the Link has not answered it (an old Link gets the sound even when the first
  *     send failed, or went out on a socket that closed before the frame arrived);
- *   - run_jobs keeps the job without the copy in `job`, the copy's SHA-256 and size in `args_inline_ended` (for good:
- *     a repeat of the request is still the same request, and GET /jobs/:id shows them), and the copy itself in
- *     `args_inline` only while the job may still be sent again: the Link's ack, nack, job_started or job_exit, a cancel
- *     or a refusal by Bot clears it (./store.js). A requeue writes it again from the request, which carries it.
+ *   - run_jobs never holds the sound: it keeps the job without the copy in `job` and the copy's SHA-256 and size in
+ *     `args_inline_ended` (for good: a repeat of the request is still the same request, and GET /jobs/:id shows them).
+ *     The copy itself waits in run_job_inputs only while the job may still be sent again: the Link's ack, nack,
+ *     job_started or job_exit, a cancel or a refusal by Bot deletes it (./store.js), and so does the end of the job's
+ *     own ttl (created_at + ttl_ms: never read after it, swept within a minute) and the account's deletion. A requeue
+ *     writes it again from the request, which carries it. A reconnect never sends such a job without its copy: it is
+ *     refused `bot.input_gone` instead.
  *   - `args_ended` stays the 6 h sweep's own (NULL until it looked), so another long text of the job still leaves the
  *     row hours after the end, as before.
  *
@@ -70,7 +73,7 @@ function check(args) {
 }
 
 /**
- * The job as run_jobs keeps it: every inline copy out of `job`, the copies by name (`inline`, for args_inline) and
+ * The job as run_jobs keeps it: every inline copy out of `job`, the copies by name (`inline`, for run_job_inputs) and
  * their SHA-256 and size by name (`ended`, for args_inline_ended). → { job, inline, ended } (both null when nothing
  * was left out: the row is the request, as before)
  */
@@ -84,11 +87,19 @@ function rowForm(job) {
     return { job: { ...job, args }, inline, ended };
 }
 
-/** The job a row sends again: its `job` with the inline copies it still holds (args_inline) put back. */
+/** The job a row sends again (store.unacked): its `job` with the inline copies it still has (`args_inline`) put back. */
 function sendable(row) {
     const job = json(row.job, {});
     const inline = json(row.args_inline, null);
     return isObject(inline) && isObject(job.args) ? { ...job, args: { ...job.args, ...inline } } : job;
+}
+
+/** Whether a row (store.unacked) was made with inline copies that it no longer has: their ttl ran out, or they were erased. */
+function inlineGone(row) {
+    const ended = json(row.args_inline_ended, null);
+    if (!isObject(ended) || !Object.keys(ended).length) return false;
+    const inline = json(row.args_inline, null);
+    return !isObject(inline) || Object.keys(ended).some((k) => typeof inline[k] !== 'string');
 }
 
 /** Every text the row keeps only as { sha256, bytes }: the inline copies, and the long texts the sweep took. → or null */
@@ -107,4 +118,4 @@ function endedLike(args, rowEnded) {
     return out;
 }
 
-module.exports = { isRef, check, rowForm, sendable, endedOf, endedLike };
+module.exports = { isRef, check, rowForm, sendable, inlineGone, endedOf, endedLike };

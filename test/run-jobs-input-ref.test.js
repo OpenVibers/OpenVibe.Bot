@@ -2,8 +2,9 @@
 // Caption system 3/4 (plan-captions-1223): a job may name its big input by reference, `args.audio = { ref, sha256,
 // bytes, type }`, beside the old `args.audio_b64` for one release. Bot hands the worker the ref, and run_jobs never
 // keeps the sound: a 10 s piece (~426 KB as base64) used to sit in every row. A Link that reads only `audio_b64` still
-// gets it every time the job is sent, a resend on a reconnect included: the row's `job` keeps the ref, args_inline the
-// copy only until the Link answers, and args_inline_ended its SHA-256 and size.
+// gets it every time the job is sent, a resend on a reconnect included: the row's `job` keeps the ref and
+// args_inline_ended the copy's SHA-256 and size; the copy itself waits outside run_jobs, in run_job_inputs, only until the
+// Link answers or the job's ttl runs out.
 //   node test/run-jobs-input-ref.test.js
 const assert = require('assert');
 const crypto = require('crypto');
@@ -25,6 +26,8 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
     const frame = (type, fields) => ({ v: 1, seq: ++seq, ts: Date.now(), type, ...fields });
     const asRun = { sub: 'svc:run', cap: ['bot.job.dispatch'] };
     const row = (id) => t.db.maybe('SELECT *, octet_length(r::text) AS row_bytes, r::text AS whole FROM run_jobs r WHERE id = $1', [id]);
+    const input = (id) => t.db.maybe('SELECT * FROM run_job_inputs WHERE job_id = $1', [id]);
+    const store = require('../server/jobs/store');
     const shaOf = (text) => ({ sha256: crypto.createHash('sha256').update(text).digest('hex'), bytes: Buffer.byteLength(text) });
 
     /** A paired Link advertising linux; `got` holds every job frame it was sent; `busy` nacks not_ready (once per id). */
@@ -67,8 +70,14 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.strictEqual(f.args.audio_b64, B64, 'a Link that reads only audio_b64 still gets the sound');
         assert.deepStrictEqual(f.args.audio, REF, 'the worker gets the ref');
         const queued = await row(j.id);
+        assert.strictEqual(queued.state, 'queued', 'the Link has not answered yet');
+        assert.ok(!queued.whole.includes(B64.slice(0, 64)), 'no sound anywhere in the row, before the Link answers too');
+        assert.ok(queued.row_bytes < 4096, `the queued row is ${queued.row_bytes} bytes`);
         assert.deepStrictEqual(queued.job.args, { audio: REF, threads: 4 }, 'the job in the row never holds the copy');
-        assert.deepStrictEqual(queued.args_inline, { audio_b64: B64 }, 'kept beside it until the Link answers');
+        const waits = await input(j.id);
+        assert.deepStrictEqual(waits.inline, { audio_b64: B64 }, 'kept outside run_jobs until the Link answers');
+        assert.strictEqual(Number(waits.expires_at), Number(queued.created_at) + j.ttl_ms, 'and no longer than the job\'s ttl');
+        assert.strictEqual(waits.subject, SUBJECT, 'erased with the account');
         const waiting = await t.call('GET', `/api/v1/jobs/${j.id}`, asRun);
         assert.ok(!waiting.text.includes(B64.slice(0, 64)), 'GET /jobs/:id never shows the copy');
         await a.ack(j.id);
@@ -76,7 +85,7 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.ok(kept.row_bytes < 4096, `the row is ${kept.row_bytes} bytes`);
         assert.ok(!kept.whole.includes(B64.slice(0, 64)), 'no sound anywhere in the row');
         assert.deepStrictEqual(kept.job.args, { audio: REF, threads: 4 });
-        assert.strictEqual(kept.args_inline, null);
+        assert.strictEqual(await input(j.id), null, 'the ack took the copy');
         assert.deepStrictEqual(kept.args_inline_ended, { audio_b64: shaOf(B64) });
         assert.strictEqual(kept.args_ended, null, 'the sweep has not looked at it yet');
         const shown = await t.call('GET', `/api/v1/jobs/${j.id}`, asRun);
@@ -185,7 +194,7 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.deepStrictEqual(kept.job.args, { audio: REF, threads: 4 }, 'neither the note nor the sound is left in the row');
         assert.deepStrictEqual(kept.args_ended, { note: shaOf(note) }, 'the sweep took the note');
         assert.deepStrictEqual(kept.args_inline_ended, { audio_b64: shaOf(B64) });
-        assert.strictEqual(kept.args_inline, null, 'the cancel dropped the copy');
+        assert.strictEqual(await input(j.id), null, 'the cancel dropped the copy');
         assert.ok(kept.row_bytes < 4096, `the row is ${kept.row_bytes} bytes`);
         const shown = await t.call('GET', `/api/v1/jobs/${j.id}`, asRun);
         assert.deepStrictEqual(Object.keys(shown.json.job.args_ended).sort(), ['audio_b64', 'note']);
@@ -237,6 +246,48 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         const kept = await row(j.id);
         assert.ok(!kept.whole.includes(B64.slice(0, 64)), 'no sound once the Link took it');
         assert.ok(kept.row_bytes < 4096, `the row is ${kept.row_bytes} bytes`);
+        assert.strictEqual(await input(j.id), null, 'nor outside it');
+    });
+
+    await check('a Link that never answers, and nobody cancels: the sound goes when the job\'s ttl runs out, and the job is not sent without it', async () => {
+        const b = await node();
+        const voice = crypto.randomBytes(32 * 1024);
+        const b64 = voice.toString('base64');
+        const ref = { ...REF, sha256: crypto.createHash('sha256').update(voice).digest('hex'), bytes: voice.length };
+        const j = job({ audio: ref, audio_b64: b64, threads: 4 });
+        b.c.ws.close();
+        await poll(() => !t.hub.isOnline(b.deviceId));
+        assert.strictEqual((await dispatch(t.db, b.deviceId, j, { link: t.hub, project: PROJECT, subject: SUBJECT })).sent, false);
+        const queued = await row(j.id);
+        assert.ok(!queued.whole.includes(b64.slice(0, 64)), 'the queued row never holds the sound');
+        const end = Number(queued.created_at) + j.ttl_ms;
+        // The clock moved on: a resend just before the end still carries the copy, from the end on nothing reads it.
+        assert.strictEqual((await store.unacked(t.db, b.deviceId, end - 1)).find((r) => r.id === j.id).args_inline.audio_b64, b64);
+        assert.strictEqual((await store.unacked(t.db, b.deviceId, end)).find((r) => r.id === j.id).args_inline, null, 'never read after the ttl');
+        // The Link comes back after the ttl, before any sweep: the job is refused, never sent without its copy to a Link
+        // that reads only that.
+        t.clock.offset = end - Date.now() + 1;
+        try {
+            await b.connect();
+            await poll(async () => (await row(j.id)).state === 'failed');
+        } finally { t.clock.offset = 0; }
+        assert.strictEqual((await row(j.id)).fault_code, 'bot.input_gone');
+        assert.strictEqual(b.got.filter((x) => x.id === j.id).length, 0, 'not sent');
+        const after = await row(j.id);
+        assert.ok(!after.whole.includes(b64.slice(0, 64)), 'no sound in the row');
+        assert.strictEqual(await input(j.id), null, 'the refusal took the copy');
+
+        // A job left queued with its copy (its Link never comes back): the sweep takes the copy at the ttl.
+        const k = job({ audio: ref, audio_b64: b64, threads: 2 });
+        assert.strictEqual((await dispatch(t.db, b.deviceId, k, { link: { sendToDevice: () => false }, project: PROJECT, subject: SUBJECT })).sent, false);
+        const kEnd = Number((await row(k.id)).created_at) + k.ttl_ms;
+        await store.sweepInputs(t.db, kEnd - 1);
+        assert.ok(await input(k.id), 'kept until the ttl');
+        await store.sweepInputs(t.db, kEnd);
+        assert.strictEqual(await input(k.id), null, 'gone at the ttl, though the job is still queued');
+        assert.strictEqual((await row(k.id)).state, 'queued');
+        const sound = await t.db.one("SELECT count(*)::int AS n FROM run_jobs r WHERE r::text LIKE '%' || $1 || '%'", [b64.slice(0, 64)]);
+        assert.strictEqual(sound.n, 0, 'and no row of run_jobs holds it');
     });
 
     await check('taken back after a busy refusal, on another device: sent whole, the row still holds no sound', async () => {
@@ -250,7 +301,10 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         const again = await dispatch(t.db, free.deviceId, j, { link: t.hub, project: PROJECT, subject: SUBJECT });
         assert.strictEqual(again.sent, true);
         assert.strictEqual((await frameOf(free, j.id)).args.audio_b64, B64);
-        assert.deepStrictEqual((await row(j.id)).args_inline, { audio_b64: B64 }, 'the requeue keeps the copy until the new Link answers');
+        const requeued = await row(j.id);
+        assert.ok(!requeued.whole.includes(B64.slice(0, 64)), 'the requeued row holds no sound');
+        assert.deepStrictEqual((await input(j.id)).inline, { audio_b64: B64 }, 'the requeue keeps the copy outside run_jobs until the new Link answers');
+        assert.strictEqual(Number((await input(j.id)).expires_at), Number(requeued.created_at) + j.ttl_ms, 'still no longer than the job\'s ttl');
         await free.ack(j.id);
         const kept = await row(j.id);
         assert.ok(!kept.whole.includes(B64.slice(0, 64)), 'no sound in the row');
