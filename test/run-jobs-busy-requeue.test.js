@@ -66,6 +66,14 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
     }
     const sentTo = (n, id) => n.got.filter((x) => x === id).length;
     const settled = (id, state) => poll(async () => (await row(id)).state === state);
+    /**
+     * Dispatch sent the job to `n`: the row it reads back is queued, or already what `n`'s Link answered (`answered`):
+     * the Link's frame can be handled before that read, as on PostgreSQL under load.
+     */
+    function justSent(res, n, answered) {
+        assert.deepStrictEqual([res.sent, res.job.node_id], [true, n.deviceId]);
+        assert.ok(['queued', answered].includes(res.job.state), `queued or ${answered}, not ${res.job.state}`);
+    }
 
     /** Dispatch `job` to a busy `n`: its Link refuses it not_ready. */
     async function refusedBusy(n, job) {
@@ -99,7 +107,7 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         // b is busy too: it refuses, and both refusals are kept.
         b.busy = true;
         const toB = await send(b.deviceId, job);
-        assert.deepStrictEqual([toB.sent, toB.job.state, toB.job.node_id], [true, 'queued', b.deviceId]);
+        justSent(toB, b, 'failed');
         await settled(job.id, 'failed');
         assert.deepStrictEqual((await row(job.id)).nacked_by, [a.deviceId, b.deviceId]);
 
@@ -109,7 +117,8 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
 
         // c never saw it: it takes it, acks and runs it.
         const toC = await send(c.deviceId, job);
-        assert.deepStrictEqual([toC.sent, toC.job.state, toC.job.node_id, toC.job.fault_code], [true, 'queued', c.deviceId, null]);
+        justSent(toC, c, 'placed');
+        assert.strictEqual(toC.job.fault_code, null);
         await settled(job.id, 'placed');
         c.say('job_started', { id: job.id, started_ms: Date.now() });
         await settled(job.id, 'running');
@@ -139,6 +148,40 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         assert.ok(out.job.sent_at != null, 'the answer carries when the job went out');
         const r = await row(job.id);
         assert.deepStrictEqual([r.state, r.fault_code, r.sent_at != null], ['failed', 'not_ready', true], 'the refusal is the job\'s next state');
+    });
+
+    await check('dispatch answers the job as it left it, queued and sent, even when the Link answers before Bot reads again', async () => {
+        // Each Link's answer is let in before any query dispatch makes after its send: a fast ack (or a busy nack) on
+        // PostgreSQL. The answer is the same for the same send, however quick the Link is.
+        const after = { answered: null };
+        const link = { sendToDevice: (id, f) => {
+            const ok = t.hub.sendToDevice(id, f);
+            if (ok) after.answered = settled(f.job.id, after.state);
+            return ok;
+        } };
+        const db = new Proxy(t.db, { get: (target, k) => (typeof target[k] === 'function'
+            ? async (...a) => { if (after.answered) await after.answered; return target[k](...a); } : target[k]) });
+        const lateRead = async (n, job, state) => {
+            after.answered = null;
+            after.state = state;
+            return dispatch(db, n.deviceId, job, { link, project: PROJECT, subject: SUBJECT });
+        };
+
+        const a = await node();
+        const b = await node();
+        const job = newJob();
+        await refusedBusy(a, job);
+        b.busy = true;
+        const toB = await lateRead(b, job, 'failed');
+        assert.deepStrictEqual([toB.sent, toB.job.state, toB.job.node_id, toB.job.fault_code], [true, 'queued', b.deviceId, null]);
+        assert.strictEqual(typeof toB.job.sent_at, typeof (await row(job.id)).sent_at, 'sent_at as the row keeps it');
+        assert.ok(toB.job.sent_at != null);
+
+        const c = await node();
+        const fresh = newJob();
+        const toC = await lateRead(c, fresh, 'placed');
+        assert.deepStrictEqual([toC.sent, toC.job.state, toC.job.node_id], [true, 'queued', c.deviceId]);
+        assert.strictEqual((await row(fresh.id)).state, 'placed', 'the ack itself still lands');
     });
 
     await check('a requeued job carries the request again, even after its long arguments left the row', async () => {
@@ -191,7 +234,7 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         assert.strictEqual((await row(job.id)).fault_code, 'bot.class_unadvertised');
 
         const toE = await send(e.deviceId, job);
-        assert.deepStrictEqual([toE.sent, toE.job.state, toE.job.node_id], [true, 'queued', e.deviceId]);
+        justSent(toE, e, 'placed');
         await settled(job.id, 'placed');
         assert.deepStrictEqual([sentTo(d, job.id), sentTo(e, job.id)], [0, 1]);
     });
@@ -218,7 +261,7 @@ const CAPS = { worker: { capabilities: ['worker:function'], runtime_classes: ['f
         await advertise(d, CAPS);
         d.silent = false;
         const toD = await send(d.deviceId, job);
-        assert.deepStrictEqual([toD.sent, toD.job.state, toD.job.node_id], [true, 'queued', d.deviceId]);
+        justSent(toD, d, 'placed');
         await settled(job.id, 'placed');
     });
 

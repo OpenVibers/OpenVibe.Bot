@@ -81,8 +81,18 @@ const { boot, check, done } = require('./helpers/app');
         });
 
         await check('the chatter leaving leaves the guest playing', async () => {
+            await chatter('left');   // its key-up follows 300 ms later (CHAT_STEP_MS), after the leave
+            const pressed = Date.now();
             assert.strictEqual((await chatter('leave')).message, 'You left Shrimp Quest.');
-            await both((mine, theirs) => mine.dim === true && !theirs.dim);
+            const left = await both((mine, theirs) => mine.dim === true && !theirs.dim);
+            // The guest swims on (0.12 of the tank at 0.16 a second) while the chatter's key-up comes and goes: a view
+            // drawn well after it still has the chatter's shrimp faded, and the key-up brought nobody back.
+            const from = ws.messages.length;
+            assert.deepStrictEqual(await guest('right'), { handled: true, ok: true });
+            const later = await ws.waitFor((m) => m.type === 'stage_view' && ws.messages.indexOf(m) >= from && Date.now() > pressed + 600
+                && spriteOf(m, bob.subject) && spriteOf(m, GUEST) && spriteOf(m, GUEST).x > spriteOf(left, GUEST).x, 8000);
+            assert.strictEqual(spriteOf(later, bob.subject).dim, true, 'the late key-up did not put the chatter back in');
+            assert.ok(!g.players.has(bob.subject), 'the chatter is no longer playing');
         });
         try { ws.close(); } catch { /* closed */ }
     } finally {

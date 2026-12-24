@@ -553,7 +553,12 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const r = input(viewer, msg, (x) => { clearTimeout(timer); resolve(x || { ok: true }); });
             if (!r.ok || !r.pending) { clearTimeout(timer); resolve(r); }
         });
-        const release = (msg) => { const t = setTimeout(() => input(viewer, msg, () => {}), CHAT_STEP_MS); if (t.unref) t.unref(); };
+        // The key-up follows the press, for someone still playing: a !leave inside those CHAT_STEP_MS must not have the
+        // late key-up count as "back after a dropped connection" (input's rejoin) and put the player back in.
+        const release = (msg) => {
+            const t = setTimeout(() => { const now = games.get(viewer.robotId); if (now && now.players.has(viewer.playerId)) input(viewer, msg, () => {}); }, CHAT_STEP_MS);
+            if (t.unref) t.unref();
+        };
         const name = (g.meta && g.meta.name) || 'the game';
         const playing = g.players.has(viewer.playerId) || hasCharacter(g, viewer.playerId);
         if (w === 'leave') {

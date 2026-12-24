@@ -29,7 +29,7 @@ const { boot, check, done } = require('./helpers/app');
         const c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(principal)}` } });
         const deviceId = (await c.waitFor((m) => m.type === 'hello')).device_id;
         if (classes.length) {
-            c.send(frame('status', { capabilities: { worker: { capabilities: classes.map((x) => `worker:${x}`), runtime_classes: classes } } }));
+            c.send(frame('status', { capabilities: { worker: { capabilities: classes.map((x) => `worker:${x}`), runtime_classes: classes, max_jobs: 2 } } }));
             await poll(async () => { const d = await t.db.maybe('SELECT capabilities FROM devices WHERE id = $1', [deviceId]); return d && d.capabilities.worker; });
         }
         // Beat like a real Link while the socket is open: the later checks take longer than two missed heartbeats.
@@ -57,6 +57,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.ok(offer, JSON.stringify(built));
         assert.deepStrictEqual([offer.kind, offer.trust, offer.owner, offer.capabilities, offer.health.status],
             ['node', 'user-owned', alex.subject, ['worker:code'], 'up']);
+        assert.deepStrictEqual(offer.capacity, { workers: { code: 2 } }, 'the offer carries free worker slots from Link max_jobs');
         // A robot's machine with a job worker is its robot owner's; a machine with no worker offers nothing.
         const { robot } = await t.robot(bob);
         const robots = await machine(bob, robot.id, ['function']);
@@ -77,6 +78,7 @@ const { boot, check, done } = require('./helpers/app');
         const send = (subject) => dispatch(t.db, mine.deviceId, job(), { link: t.hub, project, subject });
         const ok = await send(`user:${alex.subject}`);
         assert.strictEqual(ok.sent, true);
+        assert.deepStrictEqual((await offers.build()).find((o) => o.node_id === mine.deviceId).capacity, { workers: { code: 1 } }, 'an active job reduces the reported free slots');
         for (const subject of [`user:${bob.subject}`, null, 'service:watch', alex.subject]) {
             await assert.rejects(send(subject), (e) => e.status === 403 && e.code === 'bot.not_owner', String(subject));
         }

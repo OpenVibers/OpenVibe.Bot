@@ -61,6 +61,7 @@ const resourceControl = require('./resource-control');
 const { aiOf, computerCaps } = require('../machine-ai');
 const deskLeases = require('./desk-leases');
 const agentSteps = require('../agent-steps');
+const { readiness } = require('../fleet');
 
 const CAP = {
     read: 'bot.robot.read',
@@ -130,7 +131,7 @@ const AI_KIND = 'ai';
  */
 const WATCH_LINK_SERVICES = new Set(['svc:actor']);
 
-function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null, stageGallery = null, identity = null }) {
+function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, submissions = null, routines = null, webhooks = null, claims = null, stageGames = null, stageGallery = null, identity = null, now = () => Date.now() }) {
     const r = express.Router();
     // Run mirrors every open job's state from GET /jobs/:id once a second by design (its poller, RUN_POLL_MS), and only
     // the job dispatcher may read it (requireJobDispatch). Counted in every GET's bucket (3,000 an hour), one job
@@ -915,13 +916,18 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     r.get('/nodes', wrap(async (req, res) => {
         const rows = await domain.machines.listSharedNodes();
         const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+        const at = now();
         const nodes = rows.map((d, i) => {
             const s = json(d.specs, {}) || {};
+            const online = !!(hub && hub.isOnline && hub.isOnline(d.id));
             const lends = [...(d.shared_desks ? ['browser desks'] : []), ...(d.shared_desktops ? ['desktops'] : []), ...(d.shared_jobs ? ['jobs'] : []),
                 ...(d.ai_models ? ['AI models'] : [])];
             return {
                 id: d.official ? d.id : `community-${i + 1}`, name: d.official ? (d.name || 'OpenVibe machine') : 'Community machine',
-                official: !!d.official, official_since: d.official ? d.official_at : null, online: !!(hub && hub.isOnline && hub.isOnline(d.id)),
+                official: !!d.official, official_since: d.official ? d.official_at : null, online,
+                // Each coding agent's Ready or why not (plan 49), on OpenVibe's own machines only: a community machine's
+                // agents sign in to its owner's accounts, and their limits are that person's business.
+                agent_readiness: d.official ? readiness(json(d.fleet, null), { checkedAt: d.fleet_at, online, now: at }) : null,
                 lends, roles: Array.isArray(json(d.roles, [])) ? json(d.roles, []) : [],
                 specs: {
                     cpu: s.cpu && s.cpu.model ? String(s.cpu.model).replace(/\s+/g, ' ').slice(0, 80) : null, cores: n(s.cpu && s.cpu.cores), threads: n(s.cpu && s.cpu.threads),
@@ -934,7 +940,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const count = (f) => nodes.filter(f).length;
         res.set('Cache-Control', 'public, max-age=30');
         res.json({ nodes, counts: { official: count((x) => x.official), community: count((x) => !x.official), online_official: count((x) => x.official && x.online),
-            online_community: count((x) => !x.official && x.online) }, as_of: new Date().toISOString() });
+            online_community: count((x) => !x.official && x.online) }, as_of: new Date(at).toISOString() });
     }));
     // The owner lets their watches probe from the machine, or stops them (never Watch itself). The network's hub
     // does the same for the person from their own session (plan L34), never for an app acting for them.
