@@ -44,6 +44,9 @@ const TABLES = [
     // A device's request to be added (server/claims.js): who approved or denied it. Short-lived; erased with the account.
     { table: 'device_claims', subject: 'owner_subject', file: null },
     { table: 'run_jobs', subject: 'subject', value: (usr) => [usr, `user:${usr}`], file: 'run-jobs.json', columns: ['id', 'class', 'state', 'wall_ms', 'exit_reason', 'created_at', 'finished_at'], erase: { keep: 'usage seconds reported to Billing' } },
+    // The inline input copy of a job not yet answered (a 10 s piece of their voice, server/jobs/input-refs.js): never
+    // exported (it lives minutes and the job names its ref); erased with the account, and the job is then not sent again.
+    { table: 'run_job_inputs', subject: 'subject', value: (usr) => [usr, `user:${usr}`], file: null },
     // Community robot profiles: the person's own submissions are exported; on deletion the ones still waiting, refused or
     // withdrawn go (extraErase) and an approved one stays in the catalogue, authorless (robots may use it).
     { table: 'profile_submissions', subject: 'submitter_subject', file: 'robot-submissions.json', columns: ['profile_id', 'profile_version', 'profile', 'driver_url', 'guide_url', 'license', 'notes', 'status', 'review_note', 'created_at'], order: 'created_at', erase: { keep: 'approved profiles stay in the catalogue, authorless (extraErase)' } },

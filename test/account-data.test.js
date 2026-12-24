@@ -79,6 +79,12 @@ async function startNetworkStub() {
                 ('dev_01JZ0000000000000000000MB1', '[]'::jsonb, 'Bob laptop', 'server', '{}'::jsonb, NULL, $2, $3, $3)`, [alex.subject, bob.subject, at]);
             await db.exec(`INSERT INTO command_audit (robot_id, operator_subject, operator_kind, role, kind, result, at) VALUES
                 ($1, $2, 'user', 'operator', 'drive', 'ack', $4), ($3, $5, 'user', 'operator', 'drive', 'ack', $4)`, [theirs.id, alex.subject, mine.id, at, bob.subject]);
+            // A job of each not yet answered, its inline sound waiting to be sent again (server/jobs/input-refs.js).
+            for (const [id, dev, who] of [['job_01JZ0000000000000000000JA1', 'dev_01JZ0000000000000000000MA1', alex], ['job_01JZ0000000000000000000JB1', 'dev_01JZ0000000000000000000MB1', bob]]) {
+                await db.exec(`INSERT INTO run_jobs (id, node_id, subject, class, job, state, created_at, updated_at, args_inline_ended)
+                    VALUES ($1, $2, $3, 'linux', $4::jsonb, 'queued', $5, $5, '{"audio_b64":{"sha256":"00","bytes":3}}'::jsonb)`, [id, dev, `user:${who.subject}`, JSON.stringify({ id, args: {} }), Date.now()]);
+                await db.exec('INSERT INTO run_job_inputs (job_id, subject, inline, expires_at) VALUES ($1, $2, $3::jsonb, $4)', [id, `user:${who.subject}`, '{"audio_b64":"AAAA"}', Date.now() + 60000]);
+            }
         });
 
         await check('the export carries alex\'s robots, roles and commands, and nothing of bob\'s', async () => {
@@ -107,6 +113,9 @@ async function startNetworkStub() {
             assert.strictEqual(await count('SELECT count(*) FROM command_audit WHERE operator_subject = $1', [alex.subject]), 0);
             assert.strictEqual(await count('SELECT count(*) FROM command_audit WHERE robot_id = $1 AND operator_subject IS NULL', [theirs.id]), 1, 'bob keeps his robot\'s history, without her id');
             assert.strictEqual(await count('SELECT count(*) FROM robots WHERE id = $1', [theirs.id]), 1, 'bob\'s robot stays');
+            assert.strictEqual(await count("SELECT count(*) FROM run_job_inputs WHERE job_id = 'job_01JZ0000000000000000000JA1'", []), 0, 'her waiting sound goes');
+            assert.strictEqual(await count("SELECT count(*) FROM run_jobs WHERE id = 'job_01JZ0000000000000000000JA1'", []), 1, 'her job stays, a billing record');
+            assert.strictEqual(await count("SELECT count(*) FROM run_job_inputs WHERE job_id = 'job_01JZ0000000000000000000JB1'", []), 1, 'bob\'s stays');
             const conf = stub.calls.filter((c) => c.url === '/internal/account-deletions/del_01JZ0000000000000000000DE1/confirmations');
             assert.strictEqual(conf.length, 1);
             // robot_operators: her owner row on her own robot and her operator role on bob's.
