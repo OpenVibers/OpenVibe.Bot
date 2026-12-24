@@ -19,6 +19,12 @@ const stateOfExit = (reason, code) => (reason === 'exited' && code === 0 ? 'succ
 const orNull = (v) => (v ? JSON.stringify(v) : null);
 /** When an inline input copy of the row `r` stops being sent: the job's own ttl after it was made (as ./args-end.js). */
 const EXPIRES = (r) => `${r}.created_at + COALESCE((${r}.job->>'ttl_ms')::bigint, 86400000)`;
+/** The same end for a row read back (EXPIRES): from it on, the row's inline input copies are never written or sent again. */
+function inputsEnd(row) {
+    const job = row && row.job ? (typeof row.job === 'string' ? JSON.parse(row.job) : row.job) : {};
+    const ttl = job.ttl_ms == null ? 86400000 : Number(job.ttl_ms);
+    return Number(row.created_at) + ttl;
+}
 /**
  * `inner` (a statement on run_jobs ... RETURNING *, as `u`), and with it the inline input copies of the rows it wrote
  * leave run_job_inputs: a job out of `queued`, or cancelled, is never sent again (unacked), and a requeue writes them again.
@@ -92,14 +98,17 @@ const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
  *     nack to the same id again, whatever its slots are now (OpenVibe.Link internal/agent/jobs.go `answers`).
  *   - refused by Bot on a reconnect: to the same device, whose Link answers an id it holds from what it holds and never
  *     runs a job twice; to another device only if it never went out (sent_at NULL), as the first one may hold it.
- * Never a job that was cancelled, started, metered or exited. One conditional write, so of two dispatches racing only
- * one requeues it. → the row, or null when it was not requeued.
+ * Never a job that was cancelled, started, metered or exited, nor one with inline input copies once the job's ttl ran
+ * out at `at` (EXPIRES): they would be written back already expired, sent at once to an online device and refused on an
+ * offline one's first reconnect (dispatch.js refuses that retry `bot.input_gone` first). One conditional write, so of
+ * two dispatches racing only one requeues it. → the row, or null when it was not requeued.
  */
 const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => db.maybe(`WITH u AS (
     UPDATE run_jobs SET node_id = $2, job = $3, args_ended = NULL, args_inline_ended = $6, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL,
             finished_at = NULL, updated_at = $4
      WHERE id = $1 AND state = 'failed' AND NOT cancel_requested AND started_ms IS NULL AND exit_reason IS NULL AND usage_read = 0
        AND NOT ($2::text = ANY(nacked_by))
+       AND ($5::jsonb IS NULL OR ${EXPIRES('run_jobs')} > $4)
        AND ((fault_code IN (${list(BUSY_FAULTS)}) AND node_id <> $2::text)
          OR (fault_code IN (${list(BOT_FAULTS)}) AND (node_id = $2::text OR sent_at IS NULL)))
      RETURNING *
@@ -127,4 +136,4 @@ const finish = (db, id, { reason, code, result, wallMs, startedMs, detail = null
     [id, stateOfExit(reason, code), reason, code, result === undefined || result === null ? null : JSON.stringify(result), wallMs, startedMs, at,
         detail]);
 
-module.exports = { put, get, ofNode, unacked, sweepInputs, cancelPending, markSent, markPlaced, markRefused, BUSY_FAULTS, BOT_FAULTS, requeue, markStarted, requestCancel, advanceUsage, finish, stateOfExit };
+module.exports = { put, inputsEnd, get, ofNode, unacked, sweepInputs, cancelPending, markSent, markPlaced, markRefused, BUSY_FAULTS, BOT_FAULTS, requeue, markStarted, requestCancel, advanceUsage, finish, stateOfExit };

@@ -313,6 +313,71 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.deepStrictEqual(kept.args_inline_ended, { audio_b64: shaOf(B64) }, 'the inline text is still known by its hash');
     });
 
+    /** At `at` on the app's clock, run `fn`; the clock goes back after. */
+    const at = async (when, fn) => { t.clock.offset = when - Date.now(); try { return await fn(); } finally { t.clock.offset = 0; } };
+    const sentTo = (n, id) => n.got.filter((x) => x.id === id).length;
+
+    await check('a busy refusal retried after the job\'s ttl, on an online device: refused bot.input_gone, nothing stored or sent', async () => {
+        const busy = await node();
+        const free = await node();
+        busy.busy = true;
+        const j = job({ audio: REF, audio_b64: B64, threads: 4 });
+        assert.strictEqual((await post(busy, j)).status, 201);
+        await poll(async () => (await row(j.id)).state === 'failed');
+        const end = Number((await row(j.id)).created_at) + j.ttl_ms;
+        const r = await at(end, () => post(free, j));
+        assert.strictEqual(r.status, 409, `${r.status} ${r.text.slice(0, 200)}`);
+        assert.strictEqual(r.json.code, 'bot.input_gone');
+        assert.ok(!r.text.includes(B64.slice(0, 64)), 'the answer carries no sound');
+        assert.strictEqual(sentTo(free, j.id), 0, 'the online device never got the sound past its end');
+        const kept = await row(j.id);
+        assert.deepStrictEqual([kept.state, kept.fault_code, kept.node_id], ['failed', 'not_ready', busy.deviceId], 'not requeued');
+        assert.strictEqual(await input(j.id), null, 'the copy was not written back');
+        assert.ok(!kept.whole.includes(B64.slice(0, 64)), 'no sound in the row');
+    });
+
+    await check('a busy refusal retried after the job\'s ttl, on an offline device: refused, and no placement left for its reconnect', async () => {
+        const busy = await node();
+        const off = await node();
+        busy.busy = true;
+        const j = job({ audio: REF, audio_b64: B64, threads: 4 });
+        assert.strictEqual((await post(busy, j)).status, 201);
+        await poll(async () => (await row(j.id)).state === 'failed');
+        off.c.ws.close();
+        await poll(() => !t.hub.isOnline(off.deviceId));
+        const end = Number((await row(j.id)).created_at) + j.ttl_ms;
+        const r = await at(end + 1, () => post(off, j));
+        assert.strictEqual(r.status, 409, `${r.status} ${r.text.slice(0, 200)}`);
+        assert.strictEqual(r.json.code, 'bot.input_gone');
+        assert.strictEqual((await row(j.id)).node_id, busy.deviceId, 'nothing queued for the offline device');
+        assert.strictEqual(await input(j.id), null);
+        await off.connect();
+        assert.strictEqual((await store.unacked(t.db, off.deviceId, Date.now())).filter((x) => x.id === j.id).length, 0, 'its reconnect has nothing to send or refuse');
+        assert.strictEqual(sentTo(off, j.id), 0);
+        // The store refuses the expired requeue itself, whoever calls it.
+        const kept = require('../server/jobs/input-refs').rowForm(j);
+        assert.strictEqual(await store.requeue(t.db, kept.job, off.deviceId, end, kept), null, 'not requeued at the end');
+        assert.strictEqual(await input(j.id), null);
+        assert.ok(await store.requeue(t.db, kept.job, off.deviceId, end - 1, kept), 'still requeued just before it');
+    });
+
+    await check('a repeat of a still-queued job after its ttl is not sent; a job the Link took is answered as before', async () => {
+        const j = job({ audio: REF, audio_b64: B64, threads: 4 });
+        assert.strictEqual((await dispatch(t.db, a.deviceId, j, { link: { sendToDevice: () => false }, project: PROJECT, subject: SUBJECT })).sent, false);
+        const end = Number((await row(j.id)).created_at) + j.ttl_ms;
+        const r = await at(end, () => post(a, j));
+        assert.strictEqual(r.status, 409, `${r.status} ${r.text.slice(0, 200)}`);
+        assert.strictEqual(r.json.code, 'bot.input_gone');
+        assert.strictEqual(sentTo(a, j.id), 0, 'never sent past its end');
+        const before = await at(end - 5000, () => post(a, j));
+        assert.strictEqual(before.status, 201, 'just before the end it still goes out whole');
+        assert.strictEqual((await frameOf(a, j.id)).args.audio_b64, B64);
+        await a.ack(j.id);
+        const placed = await at(end + 1, () => post(a, j));
+        assert.strictEqual(placed.status, 201, `a placed job repeated after its ttl is still the same job: ${placed.text.slice(0, 200)}`);
+        assert.strictEqual(sentTo(a, j.id), 1, 'and nothing is sent for it');
+    });
+
     await done(t);
 })().catch((e) => { console.error(e); process.exit(1); });
 

@@ -157,10 +157,19 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     }
     let { row, created } = await store.put(db, { job: kept.job, inline: kept.inline, inlineEnded: kept.ended, nodeId, project, subject, provider, at: now() });
     const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider;
+    const retry = sameWork && row.state === 'failed' && [...store.BUSY_FAULTS, ...store.BOT_FAULTS].includes(row.fault_code);
+    // The same request again once the job's ttl ran out, with inline input copies (./input-refs): those copies end at the
+    // ttl (store.EXPIRES), so a retry is refused before anything is written or sent. A requeue would write them back
+    // already expired: an online device would get the sound past its end, an offline one a placement its first reconnect
+    // refuses (bot.input_gone). A repeat of a still-queued job is not sent past it either (its reconnect refuses it the
+    // same way). A job the Link took, or that ended otherwise, is answered as before: nothing is sent for it.
+    if (sameWork && kept.inline && (retry || (row.state === 'queued' && !row.cancel_requested && row.node_id === nodeId)) && now() >= store.inputsEnd(row)) {
+        fail(409, 'bot.input_gone', "the job's ttl ran out, and its inline input with it: send it again as a new job");
+    }
     // The same work again after the job was refused before it started (plan 51): a Link's busy nack (not_ready or
     // shutting_down) and Run asks again on another device, or Bot's own refusal on a reconnect. It is queued and sent
     // where that cannot run it twice or meet the same answer again (store.requeue); elsewhere the job stays as it ended.
-    if (sameWork && row.state === 'failed' && [...store.BUSY_FAULTS, ...store.BOT_FAULTS].includes(row.fault_code)) {
+    if (retry) {
         row = (await store.requeue(db, kept.job, nodeId, now(), kept)) || await store.get(db, job.id);
     }
     if (!created && !sameWork) fail(409, 'bot.job_id_reused', 'this job id already names another job');
