@@ -50,7 +50,11 @@ window.WebSocket = class { constructor(u) { this.url = u; this.readyState = 0; w
   close() { this.readyState = 3; this.onclose && this.onclose({ code: 1006, reason: '' }); } addEventListener() {} removeEventListener() {} };
 window.__state = (online) => { window.__online = online; const s = window.__sockets[window.__sockets.length - 1];
   s.onmessage({ data: JSON.stringify({ type: 'robot_state', state: { online } }) }); };
-window.__drop = () => { const s = window.__sockets[window.__sockets.length - 1]; s.readyState = 3; s.onclose && s.onclose({ code: 1012, reason: '' }); };
+window.__drop = (code = 1012) => { const s = window.__sockets[window.__sockets.length - 1]; s.readyState = 3; s.onclose && s.onclose({ code, reason: '' }); };
+// Bot refuses the socket itself before any word of the robot (4003: too many watchers), every time it is asked.
+window.__refuse = 0;
+const Sock = window.WebSocket;
+window.WebSocket = class extends Sock { send(t) { if (window.__refuse && JSON.parse(t).type === 'join') { const code = window.__refuse; setTimeout(() => { this.readyState = 3; this.onclose && this.onclose({ code, reason: '' }); }, 5); return; } super.send(t); } };
 </script>`;
 // Live's player, as public/css/style.css and features/channel.css draw it: the slot ends above the bar, or reaches the
 // foot over a stage game; the frame takes presses only inside the boxes it reports (bot-embed.js clipPathFor).
@@ -87,7 +91,8 @@ const FACTS = `(() => {
     const keep = (sel) => box(document.querySelector(sel));
     return JSON.stringify({ parts, drawn, chip: chip && shown(chip) ? { ...box(chip), text: chip.textContent } : null,
         reserved: { sound: keep('.unmute-pill'), pip: keep('#pip'), bar: keep('#bar') }, frame: { w: fr.width, h: fr.height },
-        hit: window.__hit, loads: F.__loads, deviceOnline: D.querySelector('main').dataset.deviceOnline });
+        hit: window.__hit, loads: F.__loads, deviceOnline: D.querySelector('main').dataset.deviceOnline,
+        notice: (() => { const n = D.querySelector('[data-notice]'); return n && shown(n) ? n.textContent : null; })(), sockets: F.__sockets.length });
 })()`;
 const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
 
@@ -96,10 +101,12 @@ const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
         const u = new URL(req.url, 'http://x');
         const origin = `http://${req.headers.host}`;
         if (u.pathname === '/' || u.pathname === '/game') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(HOST(u.pathname === '/game')); }
+        if (u.pathname === '/refused') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(HOST(false).replace('src="/frame"', 'src="/frame?refuse=4003"')); }
         if (u.pathname === '/frame') {
+            const refuse = u.searchParams.get('refuse');
             const html = renderPanel({ robot, profile, role: 'watcher', allowed_commands: [], mode: 'embed', view: 'overlay', signedIn: false, parentOrigins: [origin] });
             res.writeHead(200, { 'content-type': 'text/html' });
-            return res.end(html.replace('<head>', `<head>${FRAME_HEAD}`));
+            return res.end(html.replace('<head>', `<head>${FRAME_HEAD}${refuse ? `<script>window.__refuse = ${Number(refuse)};</script>` : ''}`));
         }
         const file = u.pathname.startsWith('/panel/') ? path.join(__dirname, '..', 'public', u.pathname.slice(7))
             : u.pathname.startsWith('/shared/') ? path.join(__dirname, '..', 'node_modules', 'openvibe-shared', u.pathname.slice(8)) : null;
@@ -114,7 +121,7 @@ const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
         const p = await h.openPage(browser, await browser.newContext(), { width, height });
         await p.goto(`http://127.0.0.1:${server.address().port}${route}`, { maxMs: 8000 });
         const F = (js) => p.evaluate(`document.querySelector('iframe').contentWindow.${js}`);
-        await h.eventually(async () => assert.strictEqual(await F(`document.querySelector('main').dataset.deviceOnline`), 'false'), { timeout: 8000, every: 50 });
+        if (!route.includes('refuse')) await h.eventually(async () => assert.strictEqual(await F(`document.querySelector('main').dataset.deviceOnline`), 'false'), { timeout: 8000, every: 50 });
         const facts = async () => JSON.parse(await p.evaluate(FACTS));
         // The frame's boxes reach the page at most five times a second: wait for the next report to say it.
         const settle = async (check) => { let last = null; await h.eventually(async () => { last = await facts(); check(last); }, { timeout: 4000, every: 60 }); return last; };
@@ -205,6 +212,46 @@ const meets = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
             f = await v.settle((x) => nothingDrawn(x, `${L}, socket closed and the robot stayed away`));
             assert.strictEqual(f.loads, 1, `${L}: all without a reload`);
             await v.p.close();
+        }
+
+        // Bot refuses the socket (4003, too many watchers on a popular stream): nobody said the robot is offline, so the
+        // frame never says so, however often it tries again. Nothing is drawn over the picture either.
+        for (const [width, height] of [[390, 844]]) {
+            const v = await open(width, height, '/refused');
+            await h.eventually(async () => assert.ok((await v.facts()).sockets >= 2, 'the refused socket tries again'), { timeout: 8000, every: 50 });
+            let f = await v.facts();
+            assert.strictEqual(f.chip, null, `${width} px, refused socket: "Robot offline" is not said of a robot nobody reported offline: ${JSON.stringify(f.chip)}`);
+            nothingDrawn(f, `${width} px, refused socket`);
+            for (let i = 0; i < 6; i++) await v.advance(10000);
+            f = await v.facts();
+            assert.ok(f.sockets >= 3, `${width} px, refused socket: it keeps trying (${f.sockets})`);
+            assert.strictEqual(f.chip, null, `${width} px, refused socket, a minute on: still no "Robot offline": ${JSON.stringify(f.chip)}`);
+            await v.p.close();
+        }
+        // Signed out (4002, no retry) while the robot is online: the controls and their "Sign in again" stay, and the robot
+        // is not called offline. The same word shows when the robot's controls were not drawn when it came.
+        for (const [width, height] of [[390, 844]]) {
+            const v = await open(width, height);
+            await v.state(true);
+            await v.settle((x) => assert.ok(x.parts.stick, 'online draws the controls'));
+            await v.F('__drop(4002)');
+            await v.advance(11000);
+            await v.advance(500);
+            let f = await v.facts();
+            assert.ok(f.parts.stick, `${width} px, signed out: the controls stay, nobody said the robot went: ${JSON.stringify(f.parts)}`);
+            assert.strictEqual(f.notice, 'Sign in again to drive this robot.', `${width} px, signed out: the way back is still said: ${JSON.stringify(f.notice)}`);
+            assert.strictEqual(f.chip, null, `${width} px, signed out: "Robot offline" is not said: ${JSON.stringify(f.chip)}`);
+            await v.p.close();
+
+            const w = await open(width, height);
+            await w.advance(4500);
+            await w.F('__drop(4002)');
+            await w.advance(10000);
+            f = await w.settle((x) => assert.ok(x.chip && x.chip.text === 'Sign in again to drive this robot.', `${width} px, signed out with nothing drawn: the chip says how to go on: ${JSON.stringify(x.chip)}`));
+            nothingDrawn(f, `${width} px, signed out with nothing drawn`);
+            for (const [k, r] of Object.entries(f.reserved)) assert.ok(!meets(f.chip, r), `${width} px: the sign-in word lies under the player's ${k}: ${JSON.stringify(f.chip)}`);
+            assert.ok(f.chip.r <= f.frame.w, `${width} px: the sign-in word stays inside the frame: ${JSON.stringify(f.chip)}`);
+            await w.p.close();
         }
 
         // Over a stage game the frame reaches the foot, under the bar; the page says how tall the bar is.

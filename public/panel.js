@@ -305,17 +305,26 @@
     const awayEl = presenceEl ? $('[data-bot-away]', main) : null;
     let presenceShown = false;
     let awaySaid = false;
+    // Only the robot's own report says it is offline (12-24): a socket Bot refused (4003, too many watchers) or one that
+    // dropped is no word of the robot, so the controls may go but "Robot offline" is never said of it.
+    let robotSaidOffline = false;
     let dropTimer = 0; let leaveTimer = 0; let awayTimer = 0;
-    function sayAway(on) {
+    function sayAway(on, { text = 'Robot offline', hold = false } = {}) {
         if (!awayEl) return;
         clearTimeout(awayTimer); awayTimer = 0;
         awayEl.classList.remove('is-fading');
         if (!on) { awayEl.hidden = true; return; }
+        awayEl.textContent = text;
         awayEl.hidden = false;
+        if (hold) return;
         awayTimer = setTimeout(() => {
             awayEl.classList.add('is-fading');
             awayTimer = setTimeout(() => { awayTimer = 0; awayEl.hidden = true; awayEl.classList.remove('is-fading'); }, 400);
         }, AWAY_CHIP_MS);
+    }
+    function sayOffline() {
+        if (awaySaid || !robotSaidOffline) return;
+        awaySaid = true; sayAway(true);
     }
     function leaveOverlay() {
         dropTimer = 0;
@@ -327,11 +336,13 @@
             presenceEl.classList.remove('is-leaving');
             releaseAll('offline');
         }, 300);
-        if (!awaySaid) { awaySaid = true; sayAway(true); }
+        sayOffline();
     }
+    // online: true or false from the robot's report; null when the socket closed and nothing is known.
     function overlayPresence(online) {
         if (!presenceEl) return;
-        if (online) {
+        if (online === true) {
+            robotSaidOffline = false;
             clearTimeout(dropTimer); dropTimer = 0;
             clearTimeout(leaveTimer); leaveTimer = 0;
             presenceEl.classList.remove('is-leaving');
@@ -340,8 +351,21 @@
             if (!presenceShown) { presenceShown = true; presenceEl.hidden = false; botWake(); }
             return;
         }
+        if (online === false) robotSaidOffline = true;   // a socket that closes after it keeps what the robot last said
         if (presenceShown) { if (!dropTimer && !leaveTimer) dropTimer = setTimeout(leaveOverlay, OVERLAY_DROP_MS); return; }
-        if (!awaySaid) { awaySaid = true; sayAway(true); }
+        sayOffline();
+    }
+    // Signed out (4002) and not trying again: nothing more will come from the robot, and the person has to act. What is
+    // drawn stays with its "Sign in again" line; with nothing drawn, the chip says it and stays.
+    function overlaySignedOut(text) {
+        if (!presenceEl) return;
+        clearTimeout(dropTimer); dropTimer = 0;
+        if (leaveTimer) {
+            clearTimeout(leaveTimer); leaveTimer = 0;
+            presenceEl.classList.remove('is-leaving');
+        }
+        if (presenceShown) { sayAway(false); return; }
+        sayAway(true, { text, hold: true });
     }
 
     const commandOf = (el) => { const s = el.closest('[data-command]'); return s ? JSON.parse(s.dataset.command) : null; };
@@ -2503,10 +2527,10 @@
             stopTurnTimer();
             joined = false;
             enableControls();
-            overlayPresence(false);   // no word from the robot either: the same 10 s before the controls go
             setOnline('disconnected', 'Reconnecting…');
-            if (e.code === 4002 && driving) { stopDriving('Press Drive to take the controls again.'); setTimeout(connect, 0); return; }
-            if (e.code === 4002) { setOnline('disconnected', 'Signed out'); notice('Sign in again to drive this robot.'); return; }
+            if (e.code === 4002 && driving) { overlayPresence(null); stopDriving('Press Drive to take the controls again.'); setTimeout(connect, 0); return; }
+            if (e.code === 4002) { setOnline('disconnected', 'Signed out'); notice('Sign in again to drive this robot.'); overlaySignedOut('Sign in again to drive this robot.'); return; }
+            overlayPresence(null);   // no word from the robot: the same 10 s before the controls go, and nothing said of it
             if (!gone) setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
         };
     }
