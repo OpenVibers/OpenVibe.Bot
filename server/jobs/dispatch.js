@@ -61,8 +61,10 @@ const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object'
  * Is the stored row this request? Its args by identity: an ended job, or one whose input is named by a ref
  * (./input-refs), may keep only a text's hash, and the request's text under that name is compared by its hash too.
  */
-const sameRequest = (row, job) => canonical({ ...row.job, args: identity(row.job.args, row.args_ended) })
-    === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, json(row.args_ended, null))) });
+function sameRequest(row, job) {
+    const ended = inputRefs.endedOf(row);
+    return canonical({ ...row.job, args: identity(row.job.args, ended) }) === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, ended)) });
+}
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
@@ -133,7 +135,8 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     // The attribution every reading of the job will carry, checked now so a reading is never refused later.
     const probe = validate(READING, metering.secondReading({ jobId: job.id, n: 0, startedMs: 0, nodeId: String(nodeId), project, subject, provider }));
     if (!probe.valid) fail(422, 'bot.invalid_job', `project, subject or provider cannot attribute a reading: ${brief(probe.errors)}`);
-    // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now; the row keeps the ref only.
+    // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now. `job` in the row keeps the ref
+    // only; the inline copy waits in args_inline until the Link answers, so a resend on a reconnect still carries it.
     inputRefs.check(job.args);
     const kept = inputRefs.rowForm(job);
     const device = await liveDevice(db, nodeId);
@@ -151,13 +154,13 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
-    let { row, created } = await store.put(db, { job: kept.job, ended: kept.ended, nodeId, project, subject, provider, at: now() });
+    let { row, created } = await store.put(db, { job: kept.job, inline: kept.inline, inlineEnded: kept.ended, nodeId, project, subject, provider, at: now() });
     const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider;
     // The same work again after the job was refused before it started (plan 51): a Link's busy nack (not_ready or
     // shutting_down) and Run asks again on another device, or Bot's own refusal on a reconnect. It is queued and sent
     // where that cannot run it twice or meet the same answer again (store.requeue); elsewhere the job stays as it ended.
     if (sameWork && row.state === 'failed' && [...store.BUSY_FAULTS, ...store.BOT_FAULTS].includes(row.fault_code)) {
-        row = (await store.requeue(db, kept.job, nodeId, now(), kept.ended)) || await store.get(db, job.id);
+        row = (await store.requeue(db, kept.job, nodeId, now(), kept)) || await store.get(db, job.id);
     }
     if (!created && !sameWork) fail(409, 'bot.job_id_reused', 'this job id already names another job');
     // The same job, held by another device (Run's poller adopts that placement on this code): a racing dispatch that
@@ -234,7 +237,8 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Another person's job goes out marked, and only while the machine still lends itself.
             const other = personOf(row.subject) !== owner;
             if (other && !servesOthers(device)) { await store.markRefused(db, row.id, 'bot.not_owner', now()); continue; }
-            const f = jobFrame(json(row.job, {}), link.deviceId, personOf(row.subject), other);
+            // The job whole: an inline input copy the row still holds goes with it, for a Link that reads only that.
+            const f = jobFrame(inputRefs.sendable(row), link.deviceId, personOf(row.subject), other);
             const { type, ...fields } = f;
             if (link.send(type, fields)) await store.markSent(db, row.id, now());
         }

@@ -6,27 +6,28 @@
  *
  *   args.audio = { ref, sha256, bytes, type }     the bytes sit in the short-lived job-inputs store, not in the job
  *
- * Bot never opens the ref: the worker does. Bot hands the worker the job with the ref, and keeps only the ref in its row.
+ * Bot never opens the ref: the worker does. Bot hands the worker the job with the ref.
  *
  * For one release a caller may still send the old field beside it (`audio_b64` beside `audio`), so a Link that only
  * reads the old field still works. Then:
  *   - the inline copy must be the very bytes the ref names (SHA-256 and size), or the job is refused: an old and a new
  *     worker never hear different sound;
- *   - the job goes to the device whole on its first send (and when the same request is sent again), but the row keeps
- *     the ref and only the SHA-256 and size of the inline text in args_ended, as an ended job does (./args-end.js), so
- *     the repeat of the request is still the same request. A resend on a reconnect carries the ref only.
+ *   - the job goes to the device whole every time it is sent: on dispatch, when the same request is sent again, and on
+ *     the resend after a reconnect while the Link has not answered it (an old Link gets the sound even when the first
+ *     send failed, or went out on a socket that closed before the frame arrived);
+ *   - run_jobs keeps the job without the copy in `job`, the copy's SHA-256 and size in `args_inline_ended` (for good:
+ *     a repeat of the request is still the same request, and GET /jobs/:id shows them), and the copy itself in
+ *     `args_inline` only while the job may still be sent again: the Link's ack, nack, job_started or job_exit, a cancel
+ *     or a refusal by Bot clears it (./store.js). A requeue writes it again from the request, which carries it.
+ *   - `args_ended` stays the 6 h sweep's own (NULL until it looked), so another long text of the job still leaves the
+ *     row hours after the end, as before.
  *
  * An object is a ref only when its keys are exactly these four; any other object is an ordinary argument, as before.
  * The ref and its type follow the grammar of Run, the only caller (OpenVibe.Run server/jobs/input-refs.js): a job Run
  * took is never refused here for a ref Run found good (a media type with parameters, `audio/webm; codecs=opus`).
- *
- * The sweep (./args-end.js) only looks at a row whose args_ended is NULL. So when another long text stands beside an
- * inline copy, the row is kept as the request, as before, and the sweep takes both texts out hours after the end: a row
- * that set args_ended here would keep that other text for good.
  */
 const { createHash } = require('crypto');
-const { fail } = require('../util');
-const { LONG_BYTES } = require('./args-end');
+const { fail, json } = require('../util');
 
 const KEYS = ['bytes', 'ref', 'sha256', 'type'];
 const REF_RE = /^[A-Za-z0-9._:-]{1,200}$/;   // opaque: never a URL, a path or a credential (no `/`)
@@ -36,13 +37,15 @@ const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const INLINE = '_b64';
 
 const isObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-const isRef = (v) => isObject(v) && Object.keys(v).sort().join() === KEYS.join();
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** Exactly the four keys, by count and by name: a key that merely joins to the same text (`"bytes,ref,sha256,type"`) is not. */
+const isRef = (v) => isObject(v) && Object.keys(v).length === KEYS.length && KEYS.every((k) => own(v, k));
 const digest = (v) => ({ sha256: createHash('sha256').update(v, 'utf8').digest('hex'), bytes: Buffer.byteLength(v, 'utf8') });
 
 /** The names of the inline copies a ref stands beside: `<name>_b64` for every ref `<name>`. */
 function inlineCopies(args) {
     if (!isObject(args)) return [];
-    return Object.keys(args).filter((k) => isRef(args[k]) && Object.prototype.hasOwnProperty.call(args, `${k}${INLINE}`)).map((k) => `${k}${INLINE}`);
+    return Object.keys(args).filter((k) => isRef(args[k]) && own(args, `${k}${INLINE}`)).map((k) => `${k}${INLINE}`);
 }
 
 /** Refuse (422 bot.invalid_job) a malformed ref, or an inline copy that is not the bytes its ref names. */
@@ -67,19 +70,33 @@ function check(args) {
 }
 
 /**
- * The job as run_jobs keeps it: every inline copy left out, and its SHA-256 and size under its name for args_ended.
- * → { job, ended } (ended null when nothing was left out: the row is the request, as before)
+ * The job as run_jobs keeps it: every inline copy out of `job`, the copies by name (`inline`, for args_inline) and
+ * their SHA-256 and size by name (`ended`, for args_inline_ended). → { job, inline, ended } (both null when nothing
+ * was left out: the row is the request, as before)
  */
 function rowForm(job) {
     const names = inlineCopies(job && job.args);
-    if (!names.length) return { job, ended: null };
-    // Another long text stays for the sweep, which skips a row whose args_ended is set: the row is the request.
-    const longOther = Object.entries(job.args).some(([k, v]) => !names.includes(k) && typeof v === 'string' && Buffer.byteLength(v, 'utf8') > LONG_BYTES);
-    if (longOther) return { job, ended: null };
+    if (!names.length) return { job, inline: null, ended: null };
     const args = { ...job.args };
+    const inline = {};
     const ended = {};
-    for (const n of names) { ended[n] = digest(args[n]); delete args[n]; }
-    return { job: { ...job, args }, ended };
+    for (const n of names) { inline[n] = args[n]; ended[n] = digest(args[n]); delete args[n]; }
+    return { job: { ...job, args }, inline, ended };
+}
+
+/** The job a row sends again: its `job` with the inline copies it still holds (args_inline) put back. */
+function sendable(row) {
+    const job = json(row.job, {});
+    const inline = json(row.args_inline, null);
+    return isObject(inline) && isObject(job.args) ? { ...job, args: { ...job.args, ...inline } } : job;
+}
+
+/** Every text the row keeps only as { sha256, bytes }: the inline copies, and the long texts the sweep took. → or null */
+function endedOf(row) {
+    const inline = json(row.args_inline_ended, null);
+    const swept = json(row.args_ended, null);
+    if (!isObject(inline)) return swept;
+    return { ...inline, ...(isObject(swept) ? swept : {}) };
 }
 
 /** The request's own digests under the names a row keeps only as digests, so the two compare (./args-end.js identity). */
@@ -90,4 +107,4 @@ function endedLike(args, rowEnded) {
     return out;
 }
 
-module.exports = { isRef, check, rowForm, endedLike };
+module.exports = { isRef, check, rowForm, sendable, endedOf, endedLike };

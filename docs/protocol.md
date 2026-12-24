@@ -436,14 +436,15 @@ against `platform.job-frame@1` from the pinned openvibe-contracts; an invalid on
 | device → server | `job_exit` | `id, reason, code, result, usage{started_ms?, wall_ms, …}` | authoritative: writes (or finds) every second it stands for, sets the final state, then `job_exit_ack`. A second `job_exit` writes nothing and is acked again |
 
 **Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument whose keys are exactly
-`{ ref, sha256, bytes, type }` names a big input held in the short-lived job-inputs store: Bot never opens it and
-hands it to the worker as it is (`ref` is opaque: up to 200 letters, digits, `_ . : -`, never a URL; `type` a media
-type, parameters allowed: the grammar Run checks). A malformed one is `422 bot.invalid_job`. For one release the old
-inline copy may stand beside it (`audio_b64` beside `audio`): it must be the very bytes the ref names (SHA-256 and
-size) or the job is refused, it goes to the device whole when the job is sent (so a Link that reads only `audio_b64`
-still works), and `run_jobs` keeps the ref and only the copy's SHA-256 and size in `args_ended`. A resend on a
-reconnect carries the ref only. A job with another long text (over 4 KB) beside the copy is kept whole, as before,
-so the 6 h sweep still takes both texts out.
+`{ ref, sha256, bytes, type }` (four keys, by name) names a big input held in the short-lived job-inputs store: Bot never
+opens it and hands it to the worker as it is (`ref` is opaque: up to 200 letters, digits, `_ . : -`, never a URL; `type`
+a media type, parameters allowed: the grammar Run checks). A malformed one is `422 bot.invalid_job`. For one release the
+old inline copy may stand beside it (`audio_b64` beside `audio`): it must be the very bytes the ref names (SHA-256 and
+size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
+included, so a Link that reads only `audio_b64` still works. `run_jobs.job` never holds the copy: `args_inline` holds it
+only until the Link answers the job (ack, nack, `job_started`, `job_exit`) or it is cancelled or refused, and
+`args_inline_ended` keeps its SHA-256 and size (shown in `GET /jobs/:id` under `args_ended`). Another long text of the
+job still leaves the row with the 6 h sweep, as before.
 
 States (`run_jobs.state`): `queued` → `placed` (ack) → `running` (`job_started`) → `succeeded` (exited, code 0),
 `failed` (exited ≠ 0, `limit`, `stopped`, `failed`, or a `nack`), `cancelled`, `expired` (`ttl`).
