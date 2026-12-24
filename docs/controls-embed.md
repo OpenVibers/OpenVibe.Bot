@@ -42,6 +42,7 @@ was given. Anything else is ignored.
 | frame → page | `ov-bot-blur-controls` | — | Escape was pressed in the overlay; focus should go back to the page (for a player, focus the video box). |
 | page → frame | `ov-bot-mode` | `mode: 'panel' \| 'overlay' \| 'compact'` | switch view. A view is rendered on the server (its controls come from the profile), so the frame reloads itself in the new view; the page does not rebuild the iframe. |
 | page → frame | `ov-bot-activity` | — | the pointer moved over the page, outside the frame's controls: the overlay wakes from its 45 % idle state. |
+| page → frame | `ov-bot-safe` | `bottom` | how many px of the frame's foot the page's own controls cover (0–240); the overlay's pads, its line and "Robot offline" keep above it, as a stage's sheets do. |
 | page → frame | `ov-bot-theme` | `tokens` | the page's colours (see `public/embed-frame.js`); optional. |
 | page → frame | `ov-bot-key` / `ov-bot-pad` | key or axes | optional: the page's keyboard and gamepad while the panel drives, after the frame's `ov-bot-controls` says it has the focus. |
 
@@ -74,6 +75,15 @@ controls bar, unmute pill and chat button, and leave the bottom bar's height out
 screen (`requestFullscreen` on the player box), so the controls stay over the picture.
 
 Do not use `pointer-events: none` on the iframe element itself as a click-through trick: it turns the controls off too.
+
+A robot's controls are drawn over the picture only while the robot answers: hidden until it reports online, kept
+through a drop of up to 10 s, then faded out, with a small "Robot offline" for about four seconds each time it goes
+(a stage with no robot is always drawn). Only the robot's own report says it is offline: a socket Bot refuses or drops
+lets the controls go after the same 10 s but says nothing of the robot, and a sign-in that lapsed (close 4002) keeps
+what is drawn with "Sign in again to drive this robot.", or says it in the chip when nothing is drawn. With nothing to show, `hit` is one 1 px box just past the frame's right edge,
+never an empty list, so a page that clips to the boxes leaves nothing of the frame to press. The overlay keeps its pads
+and buttons out of the player's top corners (a 168 × 56 px pill at the top left, 68 × 56 px at the top right) and
+above `ov-bot-safe`'s bottom.
 
 ## Security
 
