@@ -119,13 +119,16 @@ const { boot, check, done } = require('./helpers/app');
 
         await check('a stored row is bounded again before it is shown', async () => {
             await t.db.query('UPDATE devices SET fleet = $2::jsonb, fleet_at = $3 WHERE id = $1', [silent,
-                JSON.stringify([{ agent: 'claude', installed: true, signed_in: true, account: 'ada@example.com', api_key: 'sk-secret' }, { agent: 'Bad ID!' }]),
+                JSON.stringify([{ agent: 'claude', installed: true, signed_in: true, account: 'ada@example.com', api_key: 'sk-secret',
+                    credit_expiry: [{ name: 'Promo credit 7731', balance: 4321.5, currency: 'USD', expires_at: inAnHour() }] }, { agent: 'Bad ID!' }]),
                 new Date(appNow()).toISOString()]);
             const r = await nodes();
             const n = r.json.nodes.find((x) => x.id === silent);
             assert.deepStrictEqual(n.agent_readiness.agents.map((a) => a.agent), ['claude']);
             assert.strictEqual(n.agent_readiness.why, 'Machine offline');
             assert.ok(!r.text.includes('sk-secret') && !r.text.includes('ada@example.com'));
+            // The owner's machine list carries an agent's promotional credit (#817); the public list never does.
+            assert.ok(!r.text.includes('credit_expiry') && !r.text.includes('Promo credit 7731') && !r.text.includes('4321.5'));
         });
     } finally {
         for (const m of [ours, theirs]) if (m) try { m.c.close(); } catch { /* closed */ }

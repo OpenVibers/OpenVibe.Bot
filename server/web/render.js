@@ -1206,12 +1206,17 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
         ? `<div class="bot-headlight bot-control" data-headlight-wrap data-bot-hit data-ov-part="headlight" ${attrs('headlight')}${allowed_commands.includes('headlight') ? '' : ' hidden'}>${headlightControl()}</div>`
         : '';
     const surfaceAttrs = arrange ? surface.overlaySurfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply && view !== 'compact') : '';
+    const presence = !isStage(profile);
     const body = view === 'compact'
         ? `<div class="bot-compact" data-bot-compact${slider ? '' : ' data-no-slider'} ${surfaceAttrs}>${(isStage(profile) ? '' : botPill(robot, attrs('pill')))}${stickMarkup}${sliderMarkup}${lightMarkup}${stop}${botMore(attrs('more'))}${botNotice}</div>`
-        : `<div class="bot-overlay" data-bot-overlay ${surfaceAttrs}>${(isStage(profile) ? '' : botPill(robot, attrs('pill')))}${stickMarkup}${sliderMarkup}`
+        // A robot's controls are drawn hidden (12-24, the owner on a channel at 390 px: "Device offline", and its pads
+        // still lay over the picture under the player's "Tap for sound"): panel.js shows them while the robot answers, and
+        // a small "Robot offline" says so for a few seconds when it does not. A stage with no robot has nothing to wait for.
+        : `<div class="bot-overlay" data-bot-overlay${presence ? ' data-bot-presence hidden' : ''} ${surfaceAttrs}>${(isStage(profile) ? '' : botPill(robot, attrs('pill')))}${stickMarkup}${sliderMarkup}`
             // The top right, one row of round glass (12-02, the owner: the lights "dont really match the ui of the rest
             // of the stream"): Drive until you have the controls, the lights, then the way to the full panel.
-            + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`;
+            + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`
+            + (presence ? '<p class="bot-away" data-bot-away data-bot-hit role="status" hidden>Robot offline</p>' : '');
     const dataScript = arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : '';
     return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
 }

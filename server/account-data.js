@@ -73,19 +73,21 @@ function create({ domain, log = console } = {}) {
         const machines = await t.many('SELECT id FROM devices WHERE owner_subject = ANY($1::text[]) AND revoked_at IS NULL', [subjects]);
         for (const d of machines) await domain.devices.revoke(d.id);
         // (The table map's `devices` entry already counts them as retained.)
-        await t.exec('UPDATE devices SET owner_subject = NULL, name = NULL WHERE owner_subject = ANY($1::text[])', [subjects]);
+        // Nor what its agents had left: plan windows and credit balances are the person's (Codes C9c, plan card 59).
+        await t.exec('UPDATE devices SET owner_subject = NULL, name = NULL, fleet = NULL, fleet_at = NULL WHERE owner_subject = ANY($1::text[])', [subjects]);
         // A submission that never reached the catalogue is the person's alone; an approved one stays, without its author.
         counts.add(counts.erased, 'profile_submissions', await t.exec("DELETE FROM profile_submissions WHERE submitter_subject = ANY($1::text[]) AND status <> 'approved'", [subjects]));
         await t.exec("UPDATE profile_submissions SET submitter_subject = NULL WHERE submitter_subject = ANY($1::text[])", [subjects]);
         const robots = await t.many('SELECT id FROM robots WHERE owner_subject = ANY($1::text[])', [subjects]);
         const ids = robots.map((r) => r.id);
         if (ids.length) {
-            // Devices that served only these robots: revoked (run jobs reference them), and their name goes.
+            // Devices that served only these robots: revoked (run jobs reference them), and their name goes, and so does
+            // what their agents last reported (plan windows and credit balances): the robot owner's, like a worker's above.
             const devices = await t.many(`SELECT id FROM devices WHERE revoked_at IS NULL AND jsonb_array_length(robot_ids) > 0
                 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))`, [ids]);
             for (const d of devices) await domain.devices.revoke(d.id);
             counts.add(counts.retained, 'devices', devices.length);
-            await t.exec(`UPDATE devices SET name = NULL WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))
+            await t.exec(`UPDATE devices SET name = NULL, fleet = NULL, fleet_at = NULL WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))
                 AND jsonb_array_length(robot_ids) > 0`, [ids]);
             counts.add(counts.erased, 'command_audit', await t.exec('DELETE FROM command_audit WHERE robot_id = ANY($1::text[])', [ids]));
             counts.add(counts.erased, 'robot_operator_audit', await t.exec('DELETE FROM robot_operator_audit WHERE robot_id = ANY($1::text[])', [ids]));
