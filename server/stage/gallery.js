@@ -10,23 +10,30 @@
  *   listing(id)                               a published game listing, or null (not found, not a game, Design down)
  *   search({ q })                             published games, newest first (the Stage page's "From the gallery")
  *   url(listing)                              the listing's page on Design
+ *   art()                                     can Stage art be made now? GET <design>/api/v1/stage-art, Design's owner
+ *                                             gate (plan 368: a switch, an approved model, a daily budget, all off by
+ *                                             default) → { available: true } or { available: false, code, reason }.
+ *                                             Anything but a plain yes (Design down, a broken answer) is a no.
  *
  * Design shows the code as text and never runs it; a copy taken here is checked again before it plays.
  */
 const GAME_DOC = 'bot.stage-game@1';
 const LISTING_ID = /^[A-Za-z0-9_-]{3,120}$/;
 const TIMEOUT_MS = 8000;
+const ART_TIMEOUT_MS = 4000;
+const ART_CODE = /^[a-z][a-z_]{0,39}$/;
+const ART_DOWN = Object.freeze({ available: false, code: 'unavailable', reason: 'OpenVibe.Design did not answer, so Make art is off for now.' });
 
 function createStageGallery({ config, fetchImpl = globalThis.fetch, log = console } = {}) {
     const base = String((config.design && config.design.url) || 'https://openvibe.design').replace(/\/+$/, '');
     const publicBase = String((config.design && config.design.publicUrl) || 'https://openvibe.design').replace(/\/+$/, '');
 
-    async function call(method, path, { token = null, body = null } = {}) {
+    async function call(method, path, { token = null, body = null, timeoutMs = TIMEOUT_MS } = {}) {
         const res = await fetchImpl(`${base}${path}`, {
             method,
             headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
             ...(body ? { body: JSON.stringify(body) } : {}),
-            signal: AbortSignal.timeout(TIMEOUT_MS),
+            signal: AbortSignal.timeout(timeoutMs),
         });
         const out = await res.json().catch(() => null);
         return { status: res.status, ok: res.ok, out };
@@ -82,7 +89,22 @@ function createStageGallery({ config, fetchImpl = globalThis.fetch, log = consol
     const url = (l) => `${publicBase}/gallery/${encodeURIComponent((l && (l.slug || l.id)) || '')}`;
     const origin = () => { try { return new URL(publicBase).origin; } catch { return 'https://openvibe.design'; } };
 
-    return { share, listing, search, url, origin };
+    /** Design's own words when it says no; never a token, and never the model or the money (Design does not send them). */
+    async function art() {
+        try {
+            const r = await call('GET', '/api/v1/stage-art', { timeoutMs: ART_TIMEOUT_MS });
+            const o = r.out;
+            if (!r.ok || !o || typeof o !== 'object' || typeof o.available !== 'boolean') return { ...ART_DOWN };
+            if (o.available === true) return { available: true };
+            const reason = typeof o.reason === 'string' && o.reason.trim() ? o.reason.trim().slice(0, 200) : 'Make art is off.';
+            return { available: false, code: typeof o.code === 'string' && ART_CODE.test(o.code) ? o.code : 'off', reason };
+        } catch (e) {
+            log.warn(`[Bot] stage art status: ${e.message}`);
+            return { ...ART_DOWN };
+        }
+    }
+
+    return { share, listing, search, url, origin, art };
 }
 
 // ── Sharing and taking a game: the same steps for the Stage page, the API, the listing's "Use on your robot" and agents ──
@@ -143,4 +165,4 @@ async function useListing({ store, stageGames, robot, subject, listing }) {
     return { element: await store.get(robot.id, el.id), files, replaced: !!had };
 }
 
-module.exports = { createStageGallery, shareGame, useListing, filesOf, GAME_DOC, LISTING_ID };
+module.exports = { createStageGallery, shareGame, useListing, filesOf, GAME_DOC, LISTING_ID, ART_DOWN };
