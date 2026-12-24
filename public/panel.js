@@ -294,6 +294,55 @@
         botWake();
     }
     if (BOT_VIEW !== 'panel') main.addEventListener('pointerdown', () => { try { main.focus({ preventScroll: true }); } catch { /* older browser */ } });
+    // Over the picture, a robot's controls only while it answers (12-24, the owner on a channel at 390 px: "Device
+    // offline", and its two pads and the arrow buttons still lay over the stream under the player's "Tap for sound").
+    // The server draws them hidden; the first report that the robot is online shows them, a drop of up to 10 s (a Bot
+    // deploy, Link dialling back) keeps them, and a longer one fades them out. "Robot offline" says so for a few seconds,
+    // once each time it goes. The panel under the video keeps saying "Device offline".
+    const OVERLAY_DROP_MS = 10000;
+    const AWAY_CHIP_MS = 4000;
+    const presenceEl = BOT_VIEW === 'overlay' ? $('.bot-overlay[data-bot-presence]', main) : null;
+    const awayEl = presenceEl ? $('[data-bot-away]', main) : null;
+    let presenceShown = false;
+    let awaySaid = false;
+    let dropTimer = 0; let leaveTimer = 0; let awayTimer = 0;
+    function sayAway(on) {
+        if (!awayEl) return;
+        clearTimeout(awayTimer); awayTimer = 0;
+        awayEl.classList.remove('is-fading');
+        if (!on) { awayEl.hidden = true; return; }
+        awayEl.hidden = false;
+        awayTimer = setTimeout(() => {
+            awayEl.classList.add('is-fading');
+            awayTimer = setTimeout(() => { awayTimer = 0; awayEl.hidden = true; awayEl.classList.remove('is-fading'); }, 400);
+        }, AWAY_CHIP_MS);
+    }
+    function leaveOverlay() {
+        dropTimer = 0;
+        presenceEl.classList.add('is-leaving');
+        leaveTimer = setTimeout(() => {
+            leaveTimer = 0;
+            presenceShown = false;
+            presenceEl.hidden = true;
+            presenceEl.classList.remove('is-leaving');
+            releaseAll('offline');
+        }, 300);
+        if (!awaySaid) { awaySaid = true; sayAway(true); }
+    }
+    function overlayPresence(online) {
+        if (!presenceEl) return;
+        if (online) {
+            clearTimeout(dropTimer); dropTimer = 0;
+            clearTimeout(leaveTimer); leaveTimer = 0;
+            presenceEl.classList.remove('is-leaving');
+            awaySaid = false;
+            sayAway(false);
+            if (!presenceShown) { presenceShown = true; presenceEl.hidden = false; botWake(); }
+            return;
+        }
+        if (presenceShown) { if (!dropTimer && !leaveTimer) dropTimer = setTimeout(leaveOverlay, OVERLAY_DROP_MS); return; }
+        if (!awaySaid) { awaySaid = true; sayAway(true); }
+    }
 
     const commandOf = (el) => { const s = el.closest('[data-command]'); return s ? JSON.parse(s.dataset.command) : null; };
     const kindOf = (el) => { const c = commandOf(el); return c ? c.kind : null; };
@@ -2086,6 +2135,7 @@
         const now = onlineNow(state);
         setOnline(now === 'online' ? 'online' : now === 'reconnecting' ? 'disconnected' : 'offline', now === 'online' ? 'Online' : now === 'reconnecting' ? 'Reconnecting…' : 'Device offline');
         paintBotPill(state);
+        overlayPresence(!!state.online);
         main.dataset.deviceOnline = String(!!state.online);
         // The channel owner, on a stream whose robot is offline: which robot this is, and how to show another (12-02).
         for (const el of $$('[data-owner-offline]')) el.hidden = !(now === 'offline' && myRole === 'owner');
@@ -2453,6 +2503,7 @@
             stopTurnTimer();
             joined = false;
             enableControls();
+            overlayPresence(false);   // no word from the robot either: the same 10 s before the controls go
             setOnline('disconnected', 'Reconnecting…');
             if (e.code === 4002 && driving) { stopDriving('Press Drive to take the controls again.'); setTimeout(connect, 0); return; }
             if (e.code === 4002) { setOnline('disconnected', 'Signed out'); notice('Sign in again to drive this robot.'); return; }
@@ -2513,6 +2564,12 @@
         const d = e.data || {};
         // The page says the pointer moved on it (the empty parts of the overlay are click-through there): wake.
         if (fromParent && d.type === 'ov-bot-activity') { botWake(); return; }
+        // How much of the picture's foot the page's own controls cover (ov-bot-safe, as the stage reads it): the pads,
+        // the line and "Robot offline" keep above it.
+        if (fromParent && d.type === 'ov-bot-safe' && (d.robot_id == null || d.robot_id === ROBOT_ID)) {
+            main.style.setProperty('--bot-keep-b', `${Math.max(0, Math.min(240, Math.round(Number(d.bottom) || 0)))}px`);
+            return;
+        }
         // The page's keys and gamepad while this panel drives (announceControls): the same handlers as this frame's own.
         // A key's release always goes through, so nothing stays held when driving ends between press and release.
         if (fromParent && d.robot_id === ROBOT_ID && d.type === 'ov-bot-key' && typeof d.code === 'string') {
