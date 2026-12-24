@@ -245,7 +245,7 @@ function createApp(opts = {}) {
     // publishing a Stage module carries the same code cap.
     app.use(/^\/api\/v1\/robots\/[^/]+\/stage\/elements(\/[^/]+)?$/, express.json({ limit: '512kb' }));
     app.use(/^\/api\/v1\/stage\/modules$/, express.json({ limit: '512kb' }));
-    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames, stageGallery, identity }));
+    app.use('/api/v1', express.json({ limit: '64kb' }), (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); }, apiAuth.middleware, v1Router({ domain, apiAuth, limits, hub, jobs, config, submissions, routines, webhooks, claims, stageGames, stageGallery, identity, now }));
     // Stage modules are also named without the version prefix (POST /api/stage/modules, GET /api/stage/modules/@owner/name/1).
     const stageModAlias = express.Router();
     require('./stage/api').stageModuleRoutes(stageModAlias, {
