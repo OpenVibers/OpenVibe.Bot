@@ -37,9 +37,9 @@ async function startNetworkStub() {
         const d = await testDb();
         try {
             const missing = await uncovered(d.db, {
-                tables: TABLES,
-               
-                taskKeyed: ["robot_routines","robot_webhooks"],
+                // A robot's routines and webhooks are its owner's (only the owner adds one): extraExport exports them and
+                // extraErase removes them with the robot (robot_id REFERENCES robots ON DELETE CASCADE).
+                tables: [...TABLES, 'robot_routines', 'robot_webhooks'],
                 exempt: {"account_data_events":"the ledger of requests itself: which export and deletion Bot applied"},
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);
@@ -79,6 +79,9 @@ async function startNetworkStub() {
                 ('dev_01JZ0000000000000000000MB1', '[]'::jsonb, 'Bob laptop', 'server', '{}'::jsonb, NULL, $2, $3, $3)`, [alex.subject, bob.subject, at]);
             await db.exec(`INSERT INTO command_audit (robot_id, operator_subject, operator_kind, role, kind, result, at) VALUES
                 ($1, $2, 'user', 'operator', 'drive', 'ack', $4), ($3, $5, 'user', 'operator', 'drive', 'ack', $4)`, [theirs.id, alex.subject, mine.id, at, bob.subject]);
+            // A command an agent drove for each, as an agent-stream step (server/agent-steps.js).
+            await db.exec(`INSERT INTO robot_agent_steps (robot_id, subject_id, kind, title, status, value, at) VALUES
+                ($1, $2, 'say', 'Say alex step', 'passed', '{}'::jsonb, $4), ($3, $5, 'say', 'Say bob step', 'passed', '{}'::jsonb, $4)`, [mine.id, alex.subject, theirs.id, at, bob.subject]);
             // A job of each not yet answered, its inline sound waiting to be sent again (server/jobs/input-refs.js).
             for (const [id, dev, who] of [['job_01JZ0000000000000000000JA1', 'dev_01JZ0000000000000000000MA1', alex], ['job_01JZ0000000000000000000JB1', 'dev_01JZ0000000000000000000MB1', bob]]) {
                 await db.exec(`INSERT INTO run_jobs (id, node_id, subject, class, job, state, created_at, updated_at, args_inline_ended)
@@ -96,6 +99,7 @@ async function startNetworkStub() {
             assert.deepStrictEqual(files['robots.json'].map((x) => x.name), ['Alex rover']);
             assert.deepStrictEqual(files['machines.json'].map((x) => x.name), ['Alex desktop']);
             assert.ok(files['operating.json'].some((o) => o.robot_id === theirs.id));
+            assert.deepStrictEqual((files['agent-steps.json'] || []).map((x) => x.title), ['Say alex step'], 'her agent steps, and not bob\'s');
             assert.ok(!JSON.stringify(part.body).includes(bob.subject));
             assert.ok(!/credential|publish_key/i.test(JSON.stringify(part.body)), 'no device secret');
         });
@@ -113,6 +117,8 @@ async function startNetworkStub() {
             assert.strictEqual(await count('SELECT count(*) FROM command_audit WHERE operator_subject = $1', [alex.subject]), 0);
             assert.strictEqual(await count('SELECT count(*) FROM command_audit WHERE robot_id = $1 AND operator_subject IS NULL', [theirs.id]), 1, 'bob keeps his robot\'s history, without her id');
             assert.strictEqual(await count('SELECT count(*) FROM robots WHERE id = $1', [theirs.id]), 1, 'bob\'s robot stays');
+            assert.strictEqual(await count('SELECT count(*) FROM robot_agent_steps WHERE subject_id = $1', [alex.subject]), 0, 'her agent steps go');
+            assert.strictEqual(await count('SELECT count(*) FROM robot_agent_steps WHERE subject_id = $1', [bob.subject]), 1, 'bob\'s stay');
             assert.strictEqual(await count("SELECT count(*) FROM run_job_inputs WHERE job_id = 'job_01JZ0000000000000000000JA1'", []), 0, 'her waiting sound goes');
             assert.strictEqual(await count("SELECT count(*) FROM run_jobs WHERE id = 'job_01JZ0000000000000000000JA1'", []), 1, 'her job stays, a billing record');
             assert.strictEqual(await count("SELECT count(*) FROM run_job_inputs WHERE job_id = 'job_01JZ0000000000000000000JB1'", []), 1, 'bob\'s stays');
