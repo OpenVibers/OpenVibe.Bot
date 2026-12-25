@@ -1587,7 +1587,8 @@ function renderSharePage({ token, name, control, label, desk = 'main' }) {
 ${control ? `<div class="share-controls">
 <button type="button" class="primary" data-share-start hidden>Start the screen</button>
 <label class="check share-use"><input type="checkbox" data-share-use> Use the mouse and keyboard</label>
-<button type="button" class="button quiet" data-share-stop>Stop the screen</button>
+${desk && desk !== 'main' ? `<button type="button" class="button" data-share-hold aria-pressed="false" title="The agent waits on this desk until you give it back">Take over</button>
+` : ''}<button type="button" class="button quiet" data-share-stop>Stop the screen</button>
 <span class="muted small" data-share-note role="status"></span></div>` : ''}
 </main>`;
     return page(`${name}: shared screen`, body, { scripts: ['/panel/panel.js', ...(control ? ['/panel/screen-share.js'] : [])], bodyClass: 'share-body', description: 'A shared computer screen on OpenVibe.Bot.' });

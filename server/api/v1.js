@@ -899,6 +899,13 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const { device, subject } = await screenOwner(req);
         res.json({ machine_id: device.id, ...(await machineScreen.input(device, subject, req.body || {})) });
     }));
+    // "Take over" / "Give back" the desk on show (plan item 22): the agent's browser steps there wait while the person
+    // holds it. As the owner only (screen_stream is not a bot.command@1 kind); the machine checks the desk is on show.
+    r.post('/machines/:id/screen/hold', manage, wrap(async (req, res) => {
+        const { device, subject, principal } = await screenOwner(req);
+        const desk = req.body?.desk == null ? undefined : String(req.body.desk);
+        res.json({ machine_id: device.id, ...(await machineScreen.hold(device, subject, principal, req.body?.take, { desk })) });
+    }));
     // Official or community (12-13, the owner: "only owner rank should be able to mark a node official"). An official
     // machine is OpenVibe's own: Run places everyone's work there by default; a community machine only takes the work of
     // people who chose to use community machines.

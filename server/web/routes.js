@@ -866,6 +866,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.post('/screen/:token/start', ...shareLimit, shareJson(async (req) => await shares.start(req.params.token)));
     r.post('/screen/:token/stop', ...shareLimit, shareJson(async (req) => await shares.stop(req.params.token)));
     r.post('/screen/:token/input', ...shareLimit, express.json({ limit: '2kb' }), shareJson(async (req) => await shares.input(req.params.token, req.body || {})));
+    r.post('/screen/:token/take', ...shareLimit, shareJson(async (req) => await shares.hold(req.params.token, true)));
+    r.post('/screen/:token/give', ...shareLimit, shareJson(async (req) => await shares.hold(req.params.token, false)));
 
     // Link on your phone (plan 2026-11-07 §13.2): the code the Android app pairs with, and the QR it can scan. A code
     // is minted on the visit, never for a cross-site navigation or a prefetch. The machines hub it belongs to is Link's.
