@@ -6,11 +6,11 @@
   "port": 4630,
   "domain": "openvibe.bot (www -> apex; /device and /control WebSockets; /install)",
   "contracts": "openvibe-contracts v0.499.0",
-  "sdk": "openvibe-sdk v0.247.0",
+  "sdk": "openvibe-sdk v0.248.0",
   "shared": "openvibe-shared v4.523.0",
   "packages": [
     "openvibe-contracts v0.499.0",
-    "openvibe-sdk v0.247.0",
+    "openvibe-sdk v0.248.0",
     "openvibe-shared v4.523.0"
   ],
   "capabilities": [
