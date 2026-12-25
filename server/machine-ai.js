@@ -14,6 +14,16 @@ function aiOf(capabilities) {
     return null;
 }
 
+/**
+ * Whether a machine's models are offered to the network (OpenVibe Link ai plugin 0.3.0): the owner turned on "Offer to
+ * the network" and the offer names its models. The one rule for both the gate (api/v1.js communityAi) and what the
+ * machines page says about sharing (machine-ai-uses.js).
+ */
+function offersToNetwork(ai) {
+    const offer = isObj(ai) ? ai.offer : null;
+    return Boolean(isObj(offer) && offer.enabled === true && Array.isArray(offer.models) && offer.models.length);
+}
+
 /** The computer kinds a machine offers: its computer plugin's capabilities, with its models from the ai plugin. */
 function computerCaps(capabilities) {
     const c = isObj(capabilities) && isObj(capabilities.computer) ? capabilities.computer : null;
@@ -22,4 +32,4 @@ function computerCaps(capabilities) {
     return ai && !isObj(c.ai) ? { ...c, ai } : c;
 }
 
-module.exports = { aiOf, computerCaps };
+module.exports = { aiOf, computerCaps, offersToNetwork };

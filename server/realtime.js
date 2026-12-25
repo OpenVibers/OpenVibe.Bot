@@ -1137,6 +1137,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             if (conn.batteryFilter) conn.batteryFilter.reset();
         }
         conn.telemetry = msg;
+        conn.telemetryAt = now();   // when it was stored: an old reading never shows as what the machine does now
         if (msg.sensors && typeof msg.sensors === 'object') lookFromTelemetry(conn, msg.sensors.look);
         if (urgent && !conn.sim) {
             // The guided first run's steps ride these events (OpenVibe Link's docs/install.md#first-run): store the
@@ -1942,7 +1943,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return any;
     }
     function closeDevice(deviceId, reason = 'revoked') { const c = deviceConns.get(deviceId); if (c) { try { c.ws.close(4003, reason); } catch { /* gone */ } dropDevice(c); } }
-    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, rtt_ms: c.rttMs, telemetry: c.telemetry, status: c.status } : { online: false, rtt_ms: null, telemetry: null, status: null }; }
+    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
 
     // A device may report battery the legacy way (a 0..1 fraction) or the Node's top-level percent (0..100), or as
     // OpenVibe Link does ({volts, percent}). The LOOI tray's p7_battery.pct is a last resort; its `at` and
