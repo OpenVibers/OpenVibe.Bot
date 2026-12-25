@@ -140,6 +140,25 @@ function sharePage() {
         assert.strictEqual((await stateOf(deskUse)).held, true);
     });
 
+    await check('a restarted Bot still says the person holds the desk, while the machine keeps it', async () => {
+        // A deploy restarts Bot, not the machine: its live screen and the hold go on, so the page must not offer
+        // Take over (the agent "has" it) while the agent's steps there still wait. A fresh copy of the module is
+        // what the next process loads.
+        const file = require.resolve('../server/machine-screen');
+        const loaded = require.cache[file];
+        delete require.cache[file];
+        try {
+            const { createMachineScreen } = require(file);
+            const device = await t.domain.devices.get(deviceId);
+            const restarted = createMachineScreen({ domain: t.domain, hub: t.hub });
+            assert.strictEqual((await restarted.state(device, alex.subject, { desk: 'desk-a' })).held, true, 'held after a restart');
+            // No live screen runs past 30 minutes, and the machine gives the desk back with it: no hold outlives that.
+            const later = createMachineScreen({ domain: t.domain, hub: t.hub, now: () => Date.now() + 31 * 60000 });
+            assert.strictEqual((await later.state(device, alex.subject, { desk: 'desk-a' })).held, false, 'past the longest screen');
+        } finally { require.cache[file] = loaded; }
+        assert.strictEqual((await stateOf(deskUse)).held, true);
+    });
+
     await check('the owner\'s API holds and gives the same desk; nobody else may', async () => {
         const hold = (user, body) => t.call('POST', `/api/v1/machines/${deviceId}/screen/hold`, { user, body });
         let r = await hold(alex, { take: false, desk: 'desk-a' });

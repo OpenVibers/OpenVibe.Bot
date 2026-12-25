@@ -44,12 +44,11 @@ function inputValue(value) {
     return out;
 }
 const FPS = { min: 1, max: 5, default: 2 };
-// Who holds a desk now, as the machine last answered (this process; both API and page instances share it): the live
-// screen's state says so after a reload. A new or stopped screen ends every hold (the Link gives the desk back then).
-const HELD = new Set();
-const PENDING = new Set();
+// Who holds a desk now, as the machine last answered: kept in machine_desk_holds (migrations/0059), so the live screen's
+// state says so after a reload and after Bot restarts, while the machine still holds it. A new or stopped screen ends
+// every hold (the Link gives the desk back then), and none outlives the longest screen.
+const PENDING = new Set();     // one press at a time per desk (this process; the API and the page share it)
 const heldKey = (deviceId, desk) => `${deviceId}|${desk}`;
-const dropHolds = (deviceId) => { for (const k of HELD) if (k.startsWith(`${deviceId}|`)) HELD.delete(k); };
 
 function whole(v, { min, max, default: dflt }, name) {
     if (v == null || v === '') return dflt;
@@ -64,6 +63,20 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
     const shown = new Map();
     const owner = (subject) => ({ kind: 'user', sub: subject });
     const rate = new Map();
+    const db = domain && domain.db;
+    const holds = {
+        async has(deviceId, desk) {
+            return !!(await db.maybe('SELECT 1 AS held FROM machine_desk_holds WHERE device_id = $1 AND desk = $2 AND expires_at > $3', [deviceId, desk, new Date(now())]));
+        },
+        async set(deviceId, desk, held) {
+            if (!held) return void await db.query('DELETE FROM machine_desk_holds WHERE device_id = $1 AND desk = $2', [deviceId, desk]);
+            await db.query(`INSERT INTO machine_desk_holds (device_id, desk, expires_at) VALUES ($1, $2, $3)
+                ON CONFLICT (device_id, desk) DO UPDATE SET expires_at = EXCLUDED.expires_at`, [deviceId, desk, new Date(now() + SECONDS.max * 1000)]);
+        },
+        async drop(deviceId) {
+            await db.query('DELETE FROM machine_desk_holds WHERE device_id = $1 OR expires_at <= $2', [deviceId, new Date(now())]);
+        },
+    };
     return {
         DESK,
         limits: { SECONDS, FPS },
@@ -104,7 +117,7 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
             const data = r.data && typeof r.data === 'object' ? r.data : {};
             const until = Number.isFinite(data.until_ms) ? new Date(data.until_ms).toISOString() : new Date(now() + seconds * 1000).toISOString();
             shown.set(device.id, desk);
-            dropHolds(device.id);
+            await holds.drop(device.id);
             return { streaming: true, seconds, fps, until, desk, ...(live ? { live: { channel_url: key.live.channel_url } } : {}) };
         },
         async state(device, subject, opts = {}) {
@@ -113,7 +126,8 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
             const url = state === 'live' ? await domain.machines.screen.live(device, subject) : null;
             // Held only while the screen is live: a screen that ended by its time gave the desk back on the machine.
             const desk = opts.desk || shown.get(device.id) || 'main';
-            return { live: !!url, signaling_url: url, state, online: !!(hub && hub.isOnline(device.id)), desk, held: state === 'live' && HELD.has(heldKey(device.id, desk)) };
+            const held = state === 'live' && desk !== 'main' && await holds.has(device.id, desk);
+            return { live: !!url, signaling_url: url, state, online: !!(hub && hub.isOnline(device.id)), desk, held };
         },
         /**
          * "Take over" (take true) or "Give back" (false) for the desk on show (plan item 22, OpenVibe Link #293): while
@@ -142,7 +156,7 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
             }
             const data = r.data && typeof r.data === 'object' ? r.data : {};
             if (typeof data.held !== 'boolean') throw new BotError(502, 'bot.device_refused', 'the computer did not say who holds the desk');
-            if (data.held) HELD.add(k); else HELD.delete(k);
+            await holds.set(device.id, desk, data.held);
             return { held: data.held, desk };
         },
         /**
@@ -171,7 +185,7 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
             }
             const ended = await domain.machines.screen.end(device, subject);
             shown.delete(device.id);
-            if (told) dropHolds(device.id);
+            if (told) await holds.drop(device.id);
             return { stopped: told || ended };
         },
     };
