@@ -150,5 +150,57 @@ const byKey = (rows) => Object.fromEntries(rows.map((r) => [r.key, r]));
         assert.deepStrictEqual(away.ai_uses.map((x) => [x.key, x.on]), [['own', true], ['sharing', true], ['desktop', false]]);
     });
 
+    /** A second fake Link with the ai plugin, sharing off, that answers every ai command; resolves once Bot stored it. */
+    async function link(node) {
+        const p = t.network.addNode(node);
+        const s = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(p)}` } });
+        const id = (await s.waitFor((m) => m.type === 'hello')).device_id;
+        await s.waitFor((m) => m.type === 'config');
+        s.ws.on('message', (raw) => {
+            let m; try { m = JSON.parse(raw.toString()); } catch { return; }
+            if (m.type === 'command' && m.kind === 'ai') s.send(frame('ack', { id: m.id, data: { model: m.value.model, message: { role: 'assistant', content: 'ok' } } }));
+        });
+        s.send(frame('status', { capabilities: { ai: { ai: ai() } }, drivers: [], faults: [] }));
+        const end = Date.now() + 8000;
+        while (Date.now() < end) {
+            const d = await t.db.maybe('SELECT capabilities FROM devices WHERE id = $1', [id]);
+            if (d && d.capabilities && d.capabilities.ai) return { s, id };
+            await t.wait(30);
+        }
+        throw new Error('the status was never stored');
+    }
+
+    await check('sharing Off is true: the own-use switch never lets a community request in', async () => {
+        const { s, id } = await link({ owner: alex.subject, ref: `worker:${alex.subject}`, name: 'own-only' });
+        // The owner lets their own AI use the models, and shares nothing.
+        const on = await t.call('POST', `/api/v1/machines/${id}/ai-models`, { sub: 'svc:network', cap: ['bot.machine.manage'], headers: { 'X-OV-Subject': alex.subject }, body: { on: true } });
+        assert.strictEqual(on.status, 200, on.text);
+        const row = byKey(on.json.machine.computer.ai_uses);
+        assert.deepStrictEqual([row.own.on, row.sharing.on, row.sharing.says], [true, false, 'Off. Other people\'s requests never come here.']);
+        const ask = (model) => t.call('POST', `/api/v1/machines/${id}/commands`, { sub: 'svc:ai', cap: ['bot.machine.ai'], headers: { 'X-OV-Subject': alex.subject },
+            body: { kind: 'ai', value: { model, messages: [{ role: 'user', content: 'x' }] } } });
+        const community = await ask('community/llama3.1:8b');
+        assert.deepStrictEqual([community.status, community.json && community.json.code], [403, 'bot.agent_not_allowed'], community.text);
+        assert.match(community.json.detail || '', /not offered/);
+        // The owner's own request still runs there.
+        const own = await ask('llama3.1:8b');
+        assert.deepStrictEqual([own.status, own.json && own.json.result], [200, 'ack'], own.text);
+        s.ws.close();
+    });
+
+    await check('the Link\'s raw ai.uses reaches no other route: a robot\'s devices list leaves it out too', async () => {
+        const { robot } = await t.robot(alex);
+        const { s, id } = await link({ owner: alex.subject, ref: robot.id, name: 'robot-pc' });
+        const list = await t.call('GET', `/api/v1/robots/${robot.id}/devices`, { user: alex });
+        assert.strictEqual(list.status, 200, list.text);
+        const dev = list.json.devices.find((d) => d.id === id);
+        assert.ok(dev, list.text);
+        assert.doesNotMatch(JSON.stringify(dev), /use the models on this machine/);
+        assert.ok(!('uses' in dev.capabilities.ai.ai), JSON.stringify(dev.capabilities));
+        // The rest of what the Link declared stays as it was.
+        assert.deepStrictEqual([dev.capabilities.ai.ai.models, dev.capabilities.ai.ai.offer.enabled, dev.capabilities.ai.ai.local.confirmed], [['llama3.1:8b', 'qwen2.5:7b'], false, false]);
+        s.ws.close();
+    });
+
     await done();
 })();

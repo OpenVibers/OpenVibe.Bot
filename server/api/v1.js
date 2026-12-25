@@ -725,9 +725,10 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const ownerSubject = device && !device.revoked_at ? await domain.devices.ownerOf(device) : null;
         if (!ownerSubject || ownerSubject !== subject) fail(404, 'bot.device_not_found', 'no such machine of yours');
         // A community run is the machine's own offer to the network, which is its own opt-in; anything else AI asks
-        // of it (the owner's own models) still needs "Let my AI use this computer's models".
+        // of it (the owner's own models) still needs "Let my AI use this computer's models". A community run needs the
+        // offer itself: the own-use switch never lets other people's requests in (the sharing row says Off then).
         const community = Boolean(svc && svc.community && req.body && req.body.value && typeof req.body.value.model === 'string' && req.body.value.model.startsWith('community/'));
-        if (agentNeedsOptIn && svc && !device[svc.flag] && !(community && communityAi(device.capabilities))) {
+        if (agentNeedsOptIn && svc && (community ? !communityAi(device.capabilities) : !device[svc.flag])) {
             fail(403, 'bot.agent_not_allowed', community ? 'the owner has not offered this computer\'s models to the network' : svc.off);
         }
         return { device, subject };
