@@ -576,10 +576,28 @@ body.bot-mode-compact main#panel.bot-surface { margin: 0; padding: 0; max-width:
 .bot-overlay { position: absolute; inset: 0; transition: opacity 0.25s ease; }
 .bot-overlay.is-idle { opacity: 0.45; }
 @media (prefers-reduced-motion: reduce) { .bot-overlay { transition: none; } }
+/* The player's own controls over the same picture (12-24, the owner at 390 px: the robot's pads lay under "Tap for
+   sound"): its pill at the top left, picture-in-picture at the top right, and, when the page says so (ov-bot-safe), its
+   bar at the foot. The robot's pads and buttons keep out of those corners at every size. */
+.bot-surface { --bot-keep-t: 56px; --bot-keep-l: 168px; --bot-keep-r: 68px; --bot-keep-b: 0px; }
+/* Shown only while the robot answers (panel.js): it comes in softly and fades out when the robot has gone. */
+.bot-overlay[data-bot-presence] { animation: bot-overlay-in 0.3s ease backwards; }
+.bot-overlay[data-bot-presence].is-leaving { opacity: 0; }
+@keyframes bot-overlay-in { from { opacity: 0; } }
+.bot-away {
+  position: absolute; left: calc(12px + env(safe-area-inset-left)); bottom: calc(12px + var(--bot-keep-b) + env(safe-area-inset-bottom));
+  margin: 0; padding: 6px 10px; border-radius: 999px; font-size: 12px; line-height: 1.2; pointer-events: none;
+  color: rgba(255, 255, 255, 0.85); background: rgba(8, 12, 22, 0.42); border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: opacity 0.4s ease;
+}
+.bot-away.is-fading { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .bot-overlay[data-bot-presence] { animation: none; } .bot-away { transition: none; } }
+html[data-ov-motion="off"] .bot-overlay[data-bot-presence] { animation: none; }
+html[data-ov-motion="off"] .bot-away { transition: none; }
 
 /* The robot's name and state, one small pill at the top left. */
 .bot-pill {
-  position: absolute; top: calc(16px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left));
+  position: absolute; top: calc(var(--bot-keep-t, 16px) + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left));
   display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 152px); height: 36px; padding: 0 12px;
   border-radius: 999px; font-size: 12px; line-height: 1; white-space: nowrap;
 }
@@ -593,7 +611,7 @@ body.bot-mode-compact main#panel.bot-surface { margin: 0; padding: 0; max-width:
 
 /* The first stick, 132 px at the bottom left. The scrim is the circle; the stick itself is transparent. */
 .bot-stick {
-  position: absolute; left: calc(16px + env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom));
+  position: absolute; left: calc(16px + env(safe-area-inset-left)); bottom: calc(16px + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom));
   width: 132px; height: 132px; border-radius: 50%; display: grid; place-items: center;
 }
 .bot-stick .bot-widget { width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; display: grid; place-items: center; min-width: 0; }
@@ -602,7 +620,7 @@ body.bot-mode-compact main#panel.bot-surface { margin: 0; padding: 0; max-width:
 
 /* The first slider, a 44 × 132 vertical track at the bottom right. */
 .bot-slider {
-  position: absolute; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom));
+  position: absolute; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom));
   width: 44px; height: 132px; border-radius: 22px; display: grid; place-items: center; padding: 8px 0;
 }
 .bot-slider .bot-widget { width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; display: grid; place-items: center; min-width: 0; }
@@ -613,7 +631,7 @@ body.bot-mode-compact main#panel.bot-surface { margin: 0; padding: 0; max-width:
 
 /* The way to the full panel, 44 px at the top right. */
 .bot-more {
-  position: absolute; right: calc(16px + env(safe-area-inset-right)); top: calc(16px + env(safe-area-inset-top));
+  position: absolute; right: calc(16px + env(safe-area-inset-right)); top: calc(var(--bot-keep-t, 16px) + env(safe-area-inset-top));
   width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border-radius: 50%;
   justify-content: center; font-size: 16px; font-weight: 700; letter-spacing: 0.04em; line-height: 1;
 }
@@ -640,11 +658,11 @@ body.bot-mode-compact .bot-compact .bot-control { background: transparent; borde
 .bot-slider { width: 44px; }
 .bot-slider input[type="range"] { height: calc(var(--bot-sz) - 20px); }
 @media (max-height: 300px) {
-  .bot-overlay { --bot-sz: clamp(84px, calc(100vh - 78px), 132px); --bot-gap: 10px; }
-  .bot-pill { top: calc(var(--bot-gap) + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); height: 32px; max-width: calc(100% - 132px); }
-  .bot-stick { left: calc(12px + env(safe-area-inset-left)); bottom: calc(var(--bot-gap) + env(safe-area-inset-bottom)); }
-  .bot-slider { right: calc(12px + env(safe-area-inset-right)); bottom: calc(var(--bot-gap) + env(safe-area-inset-bottom)); }
-  .bot-more { right: calc(12px + env(safe-area-inset-right)); top: calc(var(--bot-gap) + env(safe-area-inset-top)); }
+  .bot-overlay { --bot-sz: clamp(64px, calc(100vh - var(--bot-keep-t, 0px) - var(--bot-keep-b, 0px) - 18px), 132px); --bot-gap: 10px; }
+  .bot-pill { top: calc(var(--bot-gap) + env(safe-area-inset-top)); left: calc(var(--bot-keep-l, 12px) + 8px + env(safe-area-inset-left)); height: 32px; max-width: calc(100% - 132px); }
+  .bot-stick { left: calc(12px + env(safe-area-inset-left)); bottom: calc(var(--bot-gap) + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); }
+  .bot-slider { right: calc(12px + env(safe-area-inset-right)); bottom: calc(var(--bot-gap) + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); }
+  .bot-more { right: calc(var(--bot-keep-r, 12px) + 4px + env(safe-area-inset-right)); top: calc(var(--bot-gap) + env(safe-area-inset-top)); }
 }
 /* The stick: a frosted base, a light thumb that reads on any picture, four soft direction marks; pressed, the thumb
    takes the accent and a halo. */
@@ -726,7 +744,7 @@ html.embed-page[data-bot-view="panel"] .hint { display: block; }
 /* Beside the way to the full panel (.bot-more, 44 px at the top right), never under it (12-01, Maticus: on a desktop-tall
    frame the round ••• sat on top of Drive; only short frames moved it aside). */
 .bot-drive {
-  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + 44px + 8px + env(safe-area-inset-right));
+  position: absolute; top: calc(var(--bot-keep-t, 16px) + env(safe-area-inset-top)); right: calc(16px + 44px + 8px + env(safe-area-inset-right));
   height: 44px; min-height: 44px; padding: 0 14px 0 12px; gap: 6px; border-radius: 22px; font-size: 13px; font-weight: 700;
   background: var(--fill-accent); border-color: color-mix(in srgb, var(--fill-accent) 70%, #fff); color: var(--on-fill-accent);
 }
@@ -735,10 +753,10 @@ html.embed-page[data-bot-view="panel"] .hint { display: block; }
   position: absolute; left: 50%; top: calc(16px + env(safe-area-inset-top)); transform: translateX(-50%);
   max-width: min(22rem, calc(100% - 32px)); margin: 0; padding: 6px 12px; border-radius: 12px; font-size: 12px; line-height: 1.35; text-align: center;
 }
-.bot-overlay .bot-notice { top: auto; bottom: calc(16px + env(safe-area-inset-bottom)); }
+.bot-overlay .bot-notice { top: auto; bottom: calc(16px + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); }
 @media (max-height: 300px) {
-  .bot-drive { top: calc(var(--bot-gap) + env(safe-area-inset-top)); right: calc(12px + 44px + 8px + env(safe-area-inset-right)); }
-  .bot-overlay .bot-notice { bottom: calc(var(--bot-gap) + env(safe-area-inset-bottom)); max-width: calc(100% - 2 * var(--bot-sz) - 24px); }
+  .bot-drive { top: calc(var(--bot-gap) + env(safe-area-inset-top)); right: calc(var(--bot-keep-r, 12px) + 4px + 44px + 8px + env(safe-area-inset-right)); }
+  .bot-overlay .bot-notice { bottom: calc(var(--bot-gap) + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); max-width: calc(100% - 2 * var(--bot-sz) - 24px); }
 }
 
 /* The one row, as a small remote: the stick at the left, the name over the slider, Drive over "more".
@@ -793,15 +811,15 @@ body.bot-mode-compact .bot-compact .bot-notice { color: var(--warn); background:
 [data-ov-custom] [data-ov-part][data-ov-dock] { position: absolute; }
 [data-ov-custom] [data-ov-part][data-ov-dock="left"] { left: calc(16px + env(safe-area-inset-left)); right: auto; }
 [data-ov-custom] [data-ov-part][data-ov-dock="right"] { right: calc(16px + env(safe-area-inset-right)); left: auto; }
-[data-ov-custom] [data-ov-part][data-ov-dock="top"] { top: calc(16px + env(safe-area-inset-top)); bottom: auto; }
-[data-ov-custom] [data-ov-part][data-ov-dock="bottom"] { bottom: calc(16px + env(safe-area-inset-bottom)); top: auto; }
+[data-ov-custom] [data-ov-part][data-ov-dock="top"] { top: calc(var(--bot-keep-t, 16px) + env(safe-area-inset-top)); bottom: auto; }
+[data-ov-custom] [data-ov-part][data-ov-dock="bottom"] { bottom: calc(16px + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); top: auto; }
 [data-ov-custom] [data-ov-part][data-ov-dock="left"][data-ov-order="0"],
-[data-ov-custom] [data-ov-part][data-ov-dock="right"][data-ov-order="0"] { top: calc(16px + env(safe-area-inset-top)); bottom: auto; }
+[data-ov-custom] [data-ov-part][data-ov-dock="right"][data-ov-order="0"] { top: calc(var(--bot-keep-t, 16px) + env(safe-area-inset-top)); bottom: auto; }
 [data-ov-custom] [data-ov-part][data-ov-dock="left"][data-ov-order="1"],
-[data-ov-custom] [data-ov-part][data-ov-dock="right"][data-ov-order="1"] { bottom: calc(16px + env(safe-area-inset-bottom)); top: auto; }
+[data-ov-custom] [data-ov-part][data-ov-dock="right"][data-ov-order="1"] { bottom: calc(16px + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); top: auto; }
 [data-ov-custom] [data-ov-part][data-ov-dock="left"][data-ov-order="2"],
-[data-ov-custom] [data-ov-part][data-ov-dock="right"][data-ov-order="2"] { bottom: calc(80px + env(safe-area-inset-bottom)); top: auto; }
-[data-ov-custom] [data-ov-part="more"][data-ov-dock="right"] { top: calc(68px + env(safe-area-inset-top)); bottom: auto; }
+[data-ov-custom] [data-ov-part][data-ov-dock="right"][data-ov-order="2"] { bottom: calc(80px + var(--bot-keep-b, 0px) + env(safe-area-inset-bottom)); top: auto; }
+[data-ov-custom] [data-ov-part="more"][data-ov-dock="right"] { top: calc(var(--bot-keep-t, 16px) + 52px + env(safe-area-inset-top)); bottom: auto; }
 [data-ov-custom] [data-ov-part="slider"][data-ov-dock="bottom"] { left: 50%; transform: translateX(-50%); }
 
 /* ── Controls v2 (ask 368, 2026-11-11: the owner circled the pad, the Stop, the head slider and the readouts:
@@ -1234,7 +1252,7 @@ html[data-ov-motion="off"] .bot-stick .pad--slide .hold { transition: none; }
    way to the full panel, which says "Panel" where there is room and has a tooltip everywhere. A person's own docked
    overlay keeps its parts where they put them. */
 .bot-overlay .bot-actions {
-  position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+  position: absolute; top: calc(var(--bot-keep-t, 16px) + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
   display: flex; align-items: center; gap: 8px; pointer-events: none;
 }
 .bot-overlay .bot-actions > .bot-drive, .bot-overlay .bot-actions > .bot-more { position: static; }
@@ -1250,10 +1268,18 @@ html[data-ov-motion="off"] .bot-stick .pad--slide .hold { transition: none; }
   .bot-overlay .bot-more-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 }
 @media (max-height: 300px) {
-  .bot-overlay .bot-actions { top: calc(var(--bot-gap) + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); }
+  /* A phone's player: the pads take the height under the corners, so the row sits in the top band between them, and
+     the name gives way to it where both do not fit. Drive keeps its words for a screen reader on a narrow one. */
+  .bot-overlay .bot-actions { top: calc(var(--bot-gap) + env(safe-area-inset-top)); right: calc(var(--bot-keep-r, 12px) + 4px + env(safe-area-inset-right)); }
 }
-/* The name pill never runs under the row. */
+@media (max-height: 300px) and (max-width: 559px) { .bot-overlay .bot-pill { display: none; } }
+@media (max-height: 300px) and (max-width: 379px) {
+  .bot-overlay .bot-drive { width: 44px; min-width: 44px; padding: 0; justify-content: center; }
+  .bot-overlay .bot-drive > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* The name pill never runs under the row: on a short frame both share the band between the player's corners. */
 .bot-overlay .bot-pill { max-width: max(7.5rem, calc(100% - 15rem)); }
+@media (max-height: 300px) { .bot-overlay .bot-pill { max-width: calc(100% - var(--bot-keep-l, 0px) - var(--bot-keep-r, 0px) - 172px); } }
 /* The lights (an RGB robot's): the headlights' round glass, warm when on. */
 .bot-lights { display: grid; border-radius: 50%; }
 .bot-lights[hidden] { display: none; }
@@ -1508,6 +1534,8 @@ html[data-ov-motion="off"] .stage-meter-fill { transition: none; }
 .se-upload.is-busy span::after { content: '…'; }
 .se-ai { padding: 14px; border-radius: 16px; background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid var(--line); }
 .se-ai p { margin: 0; line-height: 1.45; }
+.se-art:empty { display: none; }
+.se-art { margin-top: 10px; }
 .se-sheet { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.45); }
 .se-sheet-card { box-sizing: border-box; width: 100%; max-height: 92vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
     border-radius: 18px 18px 0 0; background: var(--bg); color: var(--text); box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35); animation: se-rise var(--ov-dur-2, 0.22s) var(--ov-ease-out, ease-out); }

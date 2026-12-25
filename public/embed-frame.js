@@ -11,7 +11,8 @@
  *   ov-bot-size   { height, mode, minWidth, minHeight, hit? } ← the embed's own content height, its view, the size
  *                 it needs, and for an overlay the rectangles the controls occupy (so the page can let presses
  *                 through everywhere else), sent on load and when it changes, at most five times a second (a
- *                 trailing edge, so the last size always goes).
+ *                 trailing edge, so the last size always goes). An overlay with nothing shown sends one 1 px box
+ *                 just past its right edge, never an empty list.
  *   ov-bot-mode   { mode: 'panel' | 'overlay' | 'compact' } → the frame reloads itself in that view, so a host can
  *                 offer the same switch the query (?mode=) does without rebuilding the frame itself.
  *
@@ -116,6 +117,10 @@
                 out.push({ x: Math.max(0, Math.floor(r.left)), y: Math.max(0, Math.floor(r.top)), w: Math.ceil(r.width), h: Math.ceil(r.height) });
                 if (out.length >= 12) break;
             }
+            // Nothing shown (the robot is offline, 12-24): one 1 px box just past the frame's right edge, so the page keeps
+            // a clip that leaves nothing inside the frame. With no boxes at all Live drops its clip, and the transparent
+            // frame would take every press on the picture.
+            if (!out.length) out.push({ x: Math.max(0, Math.ceil(win.innerWidth || 0)), y: 0, w: 1, h: 1 });
             return out;
         };
         const post = (message) => {
