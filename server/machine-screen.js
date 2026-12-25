@@ -14,6 +14,9 @@
  *                                                         telemetry: live or off)
  *   stop(device, subject, principal)                      screen_stream stop to the machine (when online) and the
  *                                                         stream's key retired with its session → { stopped }
+ *   hold(device, subject, principal, take, { desk })      "Take over" / "Give back" (plan item 22, Link #293):
+ *                                                         screen_stream take or give for the desk on show, so the
+ *                                                         agent's browser steps there wait for the person → { held, desk }
  *
  * OpenVibe Link's computer plugin captures the frames and its core publishes them (Link v0.12.0, docs/computer.md).
  */
@@ -41,6 +44,11 @@ function inputValue(value) {
     return out;
 }
 const FPS = { min: 1, max: 5, default: 2 };
+// Who holds a desk now, as the machine last answered: kept in machine_desk_holds (migrations/0059), so the live screen's
+// state says so after a reload and after Bot restarts, while the machine still holds it. A new or stopped screen ends
+// every hold (the Link gives the desk back then), and none outlives the longest screen.
+const PENDING = new Set();     // one press at a time per desk (this process; the API and the page share it)
+const heldKey = (deviceId, desk) => `${deviceId}|${desk}`;
 
 function whole(v, { min, max, default: dflt }, name) {
     if (v == null || v === '') return dflt;
@@ -55,6 +63,20 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
     const shown = new Map();
     const owner = (subject) => ({ kind: 'user', sub: subject });
     const rate = new Map();
+    const db = domain && domain.db;
+    const holds = {
+        async has(deviceId, desk) {
+            return !!(await db.maybe('SELECT 1 AS held FROM machine_desk_holds WHERE device_id = $1 AND desk = $2 AND expires_at > $3', [deviceId, desk, new Date(now())]));
+        },
+        async set(deviceId, desk, held) {
+            if (!held) return void await db.query('DELETE FROM machine_desk_holds WHERE device_id = $1 AND desk = $2', [deviceId, desk]);
+            await db.query(`INSERT INTO machine_desk_holds (device_id, desk, expires_at) VALUES ($1, $2, $3)
+                ON CONFLICT (device_id, desk) DO UPDATE SET expires_at = EXCLUDED.expires_at`, [deviceId, desk, new Date(now() + SECONDS.max * 1000)]);
+        },
+        async drop(deviceId) {
+            await db.query('DELETE FROM machine_desk_holds WHERE device_id = $1 OR expires_at <= $2', [deviceId, new Date(now())]);
+        },
+    };
     return {
         DESK,
         limits: { SECONDS, FPS },
@@ -95,13 +117,47 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
             const data = r.data && typeof r.data === 'object' ? r.data : {};
             const until = Number.isFinite(data.until_ms) ? new Date(data.until_ms).toISOString() : new Date(now() + seconds * 1000).toISOString();
             shown.set(device.id, desk);
+            await holds.drop(device.id);
             return { streaming: true, seconds, fps, until, desk, ...(live ? { live: { channel_url: key.live.channel_url } } : {}) };
         },
-        async state(device, subject) {
+        async state(device, subject, opts = {}) {
             const sensors = hub ? ((hub.deviceState(device.id).telemetry || {}).sensors || {}) : {};
             const state = sensors.computer_screen_stream === 'live' ? 'live' : 'off';
             const url = state === 'live' ? await domain.machines.screen.live(device, subject) : null;
-            return { live: !!url, signaling_url: url, state, online: !!(hub && hub.isOnline(device.id)), desk: shown.get(device.id) || 'main' };
+            // Held only while the screen is live: a screen that ended by its time gave the desk back on the machine.
+            const desk = opts.desk || shown.get(device.id) || 'main';
+            const held = state === 'live' && desk !== 'main' && await holds.has(device.id, desk);
+            return { live: !!url, signaling_url: url, state, online: !!(hub && hub.isOnline(device.id)), desk, held };
+        },
+        /**
+         * "Take over" (take true) or "Give back" (false) for the desk on show (plan item 22, OpenVibe Link #293): while
+         * the person holds it the machine refuses the agent's browser steps there and never stops the desk under them;
+         * each take fences the steps that were waiting. Only a desk, never the person's own screen; the machine takes it
+         * only while its live screen shows that very desk. One at a time per desk; only the machine's own answer counts.
+         */
+        async hold(device, subject, principal, take, opts = {}) {
+            if (!hub) throw unavailable();
+            if (typeof take !== 'boolean') throw new BotError(422, 'bot.invalid_input', 'take is true or false');
+            const desk = String(opts.desk || shown.get(device.id) || 'main');
+            if (!DESK.test(desk)) throw new BotError(422, 'bot.invalid_input', 'desk is private or desk-<name>');
+            if (desk === 'main') throw new BotError(422, 'bot.desk_only', 'only a desk is taken over: on your own screen, your mouse and keyboard already come first');
+            if (take && /^desk-/.test(desk) && await domain.deskLeases.get(device.id, desk)) throw new BotError(409, 'bot.desk_leased', 'that desk is held by an OpenVibe.Run session');
+            if (!hub.isOnline(device.id)) throw new BotError(409, 'bot.device_offline', 'the machine is offline');
+            const k = heldKey(device.id, desk);
+            if (PENDING.has(k)) throw new BotError(409, 'bot.command_pending', 'the computer is still answering the last press');
+            PENDING.add(k);
+            let r;
+            try { r = await hub.machineScreen(device.id, principal, subject, { action: take ? 'take' : 'give', desk }); } finally { PENDING.delete(k); }
+            if (r.result !== 'ack') {
+                if (r.result === 'expired') throw new BotError(504, 'bot.device_timeout', 'the computer did not answer: press again to check');
+                // A refusal is Bot's own gate (its code); a nack is the machine's, in its words (a desk not on show, an older Link).
+                const code = r.result === 'refused' && r.code && String(r.code).startsWith('bot.') ? r.code : 'bot.device_refused';
+                throw new BotError(409, code, `the computer did not do it: ${r.reason || r.code || r.result}`.slice(0, 300));
+            }
+            const data = r.data && typeof r.data === 'object' ? r.data : {};
+            if (typeof data.held !== 'boolean') throw new BotError(502, 'bot.device_refused', 'the computer did not say who holds the desk');
+            await holds.set(device.id, desk, data.held);
+            return { held: data.held, desk };
         },
         /**
          * The owner's own mouse or keyboard on the screen shown now (Desks plan D4, "Take over"): sent as the owner, so
@@ -129,6 +185,7 @@ function createMachineScreen({ domain, hub, now = () => Date.now() }) {
             }
             const ended = await domain.machines.screen.end(device, subject);
             shown.delete(device.id);
+            if (told) await holds.drop(device.id);
             return { stopped: told || ended };
         },
     };

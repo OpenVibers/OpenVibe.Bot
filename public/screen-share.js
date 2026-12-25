@@ -15,6 +15,7 @@
     const startBtn = main.querySelector('[data-share-start]');
     const stopBtn = main.querySelector('[data-share-stop]');
     const note = main.querySelector('[data-share-note]');
+    const holdBtn = main.querySelector('[data-share-hold]');
     const say = (t) => { if (note) note.textContent = t || ''; };
 
     async function post(path, body) {
@@ -26,13 +27,35 @@
 
     // Start when the screen is off; the state comes from the same JSON panel.js reads.
     async function refresh() {
+        const pressed = holdPresses;
         try {
             const r = await fetch(base + '/state.json', { headers: { Accept: 'application/json' }, cache: 'no-store', credentials });
             const s = r.ok ? await r.json() : null;
             if (startBtn) startBtn.hidden = !s || s.live || !s.online;
+            // A look that started before a press answered is older than that answer: it does not undo the button.
+            if (holdBtn && s && !holdBusy && pressed === holdPresses) showHeld(!!s.held && !!s.live);
             if (s && !s.online) say('The computer is offline.');
         } catch (e) { /* the next look tries again */ }
     }
+    // Take over / Give back (a desk link only): while the person holds the desk, the agent's browser steps there wait.
+    // The button follows the computer's own answer; one press at a time.
+    let holdBusy = false;
+    let holdPresses = 0;
+    function showHeld(held) {
+        holdBtn.textContent = held ? 'Give back' : 'Take over';
+        holdBtn.setAttribute('aria-pressed', held ? 'true' : 'false');
+        holdBtn.title = held ? 'The agent goes on with its work on this desk' : 'The agent waits on this desk until you give it back';
+    }
+    if (holdBtn) holdBtn.addEventListener('click', async () => {
+        if (holdBusy) return;
+        const take = holdBtn.getAttribute('aria-pressed') !== 'true';
+        holdBusy = true; holdBtn.disabled = true;
+        try {
+            const r = await post(take ? '/take' : '/give');
+            showHeld(!!r.held);
+            say(r.held ? 'You have the desk. The agent waits until you give it back.' : 'The agent has the desk again.');
+        } catch (e) { say(e.message); } finally { holdPresses += 1; holdBusy = false; holdBtn.disabled = false; }
+    });
     refresh();
     setInterval(refresh, 5000);
     if (startBtn) startBtn.addEventListener('click', async () => {

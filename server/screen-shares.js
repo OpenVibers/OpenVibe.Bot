@@ -22,6 +22,8 @@
  *   state(token) / start(token) / stop(token)        the screen, through the link
  *   input(token, value)                             a `bot.command@1` input value (click, double_click, right_click,
  *                                                   move, scroll, type, key) → the machine's answer
+ *   hold(token, take)                               "Take over" / "Give back" the link's own desk (a use link on a
+ *                                                   desk only, never the owner's screen) → { held, desk }
  */
 const { BotError, prefixedId, sha256, token: newToken } = require('./util');
 const { inputValue, ACTIONS, DESK } = require('./machine-screen');
@@ -101,7 +103,7 @@ function createScreenShares({ db, domain, hub, machineScreen, now = () => Date.n
 
     async function state(t) {
         const s = await must(t);
-        const st = await machineScreen.state(s.device, s.share.owner_subject);
+        const st = await machineScreen.state(s.device, s.share.owner_subject, { desk: s.share.desk || 'main' });
         return { ...st, name: s.device.name || 'A computer', control: !!s.share.control, label: s.share.label || null, desk: s.share.desk || 'main' };
     }
 
@@ -131,7 +133,13 @@ function createScreenShares({ db, domain, hub, machineScreen, now = () => Date.n
         throw new BotError(r && r.result === 'expired' ? 504 : 409, code.startsWith('bot.') ? code : 'bot.device_refused', `the computer did not do it: ${(r && (r.reason || r.result)) || 'no answer'}`.slice(0, 300));
     }
 
-    return { create, list, revoke, open, state, start, stop, input, DAYS, MINUTES };
+    /** Take the link's desk over from its agent, or give it back: as the owner, on the link's own desk only. */
+    async function hold(t, take) {
+        const s = await must(t, { control: true });
+        return await machineScreen.hold(s.device, s.share.owner_subject, asShare(s), take, { desk: s.share.desk || 'main' });
+    }
+
+    return { create, list, revoke, open, state, start, stop, input, hold, DAYS, MINUTES };
 }
 
 module.exports = { createScreenShares, ACTIONS };
