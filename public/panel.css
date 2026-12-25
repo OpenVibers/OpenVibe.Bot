@@ -1383,6 +1383,17 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
    Only what takes a press takes pointer events; everything else lets the press reach the controls or the player. */
 .stage-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .stage-layer.is-overlay { position: fixed; z-index: 0; }
+/* An open sheet (your shrimp, your moves, the picker, the tools, the players) is in front of the robot's own buttons over
+   the video (12-23, plan card 84 at 390 px: the way to the full panel sat on the You sheet's ×, and a press there opened
+   the panel). Only the sheet: raising the whole layer put your card, the chips and the picture in front of the robot's
+   stick too (600 px, the stick under the You card). A fixed box is always a stacking context, so while a sheet is open
+   the layer is the same box placed absolute, its chrome takes no z-index of its own, and the sheet's 2 is above the
+   robot's controls; the stream's elements keep their z-indexes among themselves, under the controls as before. The
+   chrome is fully shown then (it never idles with a sheet open): mid-fade from idle it was a stacking context of its
+   own, and a sheet opened just after a touch lay under the robot's buttons until the fade ended. */
+.stage-layer.is-overlay:has(.stage-sheet) { position: absolute; z-index: auto; overflow: clip; }
+.stage-layer.is-overlay:has(.stage-sheet) .stage-chrome { z-index: auto; opacity: 1; transition: none; }
+.stage-layer.is-overlay:has(.stage-sheet) .stage-elements { isolation: isolate; }
 .stage-canvas, .stage-elements { position: absolute; inset: 0; pointer-events: none; }
 .stage-canvas { touch-action: none; }
 .stage-hit { position: absolute; pointer-events: none; }
