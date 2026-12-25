@@ -790,6 +790,7 @@ When no kind draws what you want, write it: a `mod` element's `code` is HTML wit
 | `GET /api/v1/robots/<id>/stage/gallery?q=` | stage games on the gallery |
 | `POST /api/v1/robots/<id>/stage/gallery/<listing id>/use` | put one on this stage (it becomes the game) |
 | `GET /api/v1/robots/<id>/stage/art` | can a picture be made now: `{ available: true }`, or `{ available: false, code, reason }` from OpenVibe.Design's Stage art gate (off unless its owner turns it on) |
+| `POST /api/v1/robots/<id>/stage/art/picture` | `{ prompt }`: one picture made by OpenVibe.Design within its owner's budget, as you (your own token), kept in the stage's pictures → `{ asset, credit }`; a no carries Design's plain reason in `detail`. One at a time per stage |
 | `POST /api/v1/robots/<id>/stage/play { code?, seconds?, players? }` | pretend viewers play it (the code, or the stage's own game): `{ ok, error?, tally, frames, game }` |
 | `POST /api/v1/robots/<id>/stage/elements { kind: 'game', name, code, props: { options, styles, settings } }` | add the game |
 | `PATCH /api/v1/robots/<id>/stage/elements/<element id> { code, props }` | change it (new code starts a new world; `props` is replaced whole) |
