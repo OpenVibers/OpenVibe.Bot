@@ -19,6 +19,9 @@
  *   POST   /robots/:id/stage/gallery/:listing/use   put one on this stage (checked again; it replaces the game)
  *   GET    /robots/:id/stage/art                can a picture be made now (OpenVibe.Design's Stage art gate) → { available }
  *                                               or { available: false, code, reason }; the editor shows Make art or why not
+ *   POST   /robots/:id/stage/art/picture        { prompt } → one picture made by OpenVibe.Design within its owner's budget,
+ *                                               as the owner (their own token), kept in Pictures → { asset, credit }; a
+ *                                               refusal carries Design's plain reason. One at a time per stage.
  *   POST   /robots/:id/stage/assets?name=       a picture's bytes (image/png, image/webp, image/gif; 1 MB, 4096 px)
  *   DELETE /robots/:id/stage/assets/:aid
  *   POST   /robots/:id/stage/actions            { action, args } an owner tool of the game: food, reset, remove …
@@ -29,7 +32,7 @@
 const express = require('express');
 const { fail } = require('../util');
 const { KINDS, robotPaths } = require('./catalog');
-const { present, sniffImage, sniffAudio } = require('./store');
+const { present, sniffImage, sniffAudio, MAX_ASSETS } = require('./store');
 const { TEMPLATES, templateCode } = require('./games');
 const packs = require('./pack');
 const { fetchPublic } = require('../net/fetch-public');
@@ -39,6 +42,9 @@ const { shareGame, useListing, ART_DOWN } = require('./gallery');
 const personToken = (req) => (req.cookies && req.cookies.ov_token) || (/^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || '')) || [])[1] || null;
 
 const MAX_ASSET = 1024 * 1024;
+// The stages making a picture now, shared by both mounts: a second press (a double click, a retry after the page gave
+// up) while one is out would be a second paid picture.
+const making = new Set();
 const MAX_SOUND = 512 * 1024;   // an event sound: short
 const SOUND_TYPES = ['audio/mpeg', 'audio/mp3', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/wave'];
 const MAX_SIDE = 4096;
@@ -257,6 +263,30 @@ function stageRoutes(r, { domain, owner, manage, wrap, me, stageGames, stageGall
         await owner(req, req.params.id);
         res.setHeader('Cache-Control', 'no-store');
         res.json(stageGallery && typeof stageGallery.art === 'function' ? await stageGallery.art() : { ...ART_DOWN });
+    }));
+    r.post(`${P}/art/picture`, ...m, wrap(async (req, res) => {
+        ready();
+        const robot = await owner(req, req.params.id);
+        res.setHeader('Cache-Control', 'no-store');
+        const prompt = typeof (req.body && req.body.prompt) === 'string' ? req.body.prompt.trim().slice(0, 1000) : '';
+        if (!prompt) fail(422, 'bot.invalid_prompt', 'Say what the picture should show.');
+        if (!stageGallery || typeof stageGallery.picture !== 'function') fail(503, 'bot.stage_art_refused', ART_DOWN.reason);
+        if (making.has(robot.id)) fail(409, 'bot.stage_art_busy', 'A picture is being made for this stage. It shows in Pictures when it is ready.');
+        making.add(robot.id);   // before any wait, so two presses at the same moment are still one picture
+        try {
+            // A full stage could not keep it, so it is not made (and paid for) at all.
+            if ((await store.assets(robot.id)).length >= MAX_ASSETS) fail(409, 'bot.too_many_assets', `A stage keeps at most ${MAX_ASSETS} pictures and sounds: remove one first.`);
+            const out = await stageGallery.picture({ token: personToken(req), prompt });
+            if (!out.ok) fail(out.status, 'bot.stage_art_refused', out.reason);
+            // It may have taken minutes: the robot must still be this person's before the picture goes on its stage.
+            await owner(req, req.params.id);
+            const asset = await keepAsset(store, robot.id, me(req), out.bytes, prompt.slice(0, 60)).catch((e) => {
+                fail(e.status || 422, 'bot.stage_art_not_kept', `The picture was made, but it could not be kept: ${e.detail || e.message}`);
+            });
+            res.status(201).json({ asset, credit: out.credit || null });
+        } finally {
+            making.delete(robot.id);
+        }
     }));
     r.post(`${P}/assets`, ...m, express.raw({ type: ['image/png', 'image/webp', 'image/gif', ...SOUND_TYPES], limit: MAX_ASSET }), wrap(async (req, res) => {
         ready();
