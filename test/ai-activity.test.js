@@ -79,7 +79,9 @@ const PROJECT = `prj_${ids.ulid()}`;
         const rows = await activity();
         assert.strictEqual(rows.length, 1, JSON.stringify(rows));
         const env = rows[0];
-        assert.deepStrictEqual(env.subject, { type: 'job', id: job.id });
+        // Bot itself, never the job: Events answers anything else 403 events.activity_metadata, and 160 counts were lost to it (12-26).
+        assert.deepStrictEqual([env.actor, env.subject], [{ type: 'service', id: 'bot' }, { type: 'service', id: 'bot' }]);
+        assert.ok(!JSON.stringify(env).includes(job.id), 'nothing in the event names the job');
         assert.strictEqual(env.payload.kind, 'agent_work');
         assert.strictEqual(env.payload.site, 'bot');
         assert.strictEqual(env.payload.actor, null);

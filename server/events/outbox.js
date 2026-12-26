@@ -44,9 +44,10 @@ function createBotOutbox({ db, config, fetchImpl, now, log = console }) {
  * minute, counts, and actor — null here because Bot cannot verify Network's consent switches (a
  * future consumer rechecks consent itself). A no-op until the app binds its outbox.
  */
-async function emitActivityIn(t, subject, payload) {
+async function emitActivityIn(t, payload) {
     if (!sharedOutbox) return;
-    await sharedOutbox.emitIn(t, { ...ENVELOPE, priority: 'low', event_type: 'ai.activity', subject, payload });
+    // Actor and subject are Bot itself, never the job: Events refuses anything else for ai.activity (events.activity_metadata).
+    await sharedOutbox.emitIn(t, { ...ENVELOPE, priority: 'low', event_type: 'ai.activity', subject: ACTOR, payload });
 }
 
 module.exports = { createBotOutbox, emitActivityIn, TABLE, ACTOR, ENVELOPE };
