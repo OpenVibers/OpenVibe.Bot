@@ -133,6 +133,12 @@ Sitemap entries use the release commit time for these code-backed pages.
   - **Reporting:** a machine's Link reports its model server's models (`capabilities.ai.ai`, read by
     `server/machine-ai.js`) and, from v0.29.0, how fast the last one answered there (`ai_tokens_per_s`). The API has it
     as `computer.ai` and `computer.ai_speed`.
+  - **Own use, sharing and the desktop** (plan card 15 AW-03, `server/machine-ai-uses.js`): the Link's `ai.uses` reaches
+    the API only as `computer.ai_uses`, three separate rows (`own`, `sharing`, `desktop`), each with `on`, `state`,
+    the Link's sentence `says` and the state's `now_says`. A state comes from the telemetry (`ai_own`, `ai_sharing`)
+    only while the machine is online and the reading is at most 15 s old. Sharing is on exactly when Bot's gate lets a
+    community request in. The desktop is always off here: that is the computer plugin's own switch. Until the Link's
+    `ai.local.confirmed` says a privacy review confirmed it, the own row says nothing about where prompts go.
   - **Who may ask:** the owner, or OpenVibe.AI (`svc:ai` with `bot.machine.ai`, acting for the owner) once the owner
     turned on "Let my AI use this computer's models" (`devices.ai_models`, migration 0025;
     `POST /api/v1/machines/:id/ai-models`). OpenVibe.AI sends kind `ai` only, and lists only machines with the switch
