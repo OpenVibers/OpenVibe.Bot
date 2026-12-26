@@ -37,9 +37,10 @@ async function startNetworkStub() {
         const d = await testDb();
         try {
             const missing = await uncovered(d.db, {
-                // A robot's routines and webhooks are its owner's (only the owner adds one): extraExport exports them and
-                // extraErase removes them with the robot (robot_id REFERENCES robots ON DELETE CASCADE).
-                tables: [...TABLES, 'robot_routines', 'robot_webhooks'],
+                // A robot's routines and webhooks are its owner's (only the owner adds one, so created_by is the owner):
+                // extraExport exports them and extraErase removes them with the robot (robot_id REFERENCES robots ON
+                // DELETE CASCADE).
+                tables: [...TABLES, { table: 'robot_routines', handles: ['created_by'] }, { table: 'robot_webhooks', handles: ['created_by'] }],
                 exempt: {"account_data_events":"the ledger of requests itself: which export and deletion Bot applied"},
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);
