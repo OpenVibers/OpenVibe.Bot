@@ -330,7 +330,7 @@ async function convert({ input, apply = false, db = null, domain = null, log = c
         const quiet = { log() {}, warn() {}, error: (...a) => log.error(...a) };
         await migrate(config, { serving: own, log: quiet });
         await seedProfiles(own, { log: quiet });
-        const app = createApp({ config, db: own, log: quiet });
+        const app = createApp({ config, db: own, log: quiet, traffic: null });   // a one-off command: no requests to count
         db = own; domain = app.locals.domain;
     }
     try {
