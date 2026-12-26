@@ -54,6 +54,27 @@ const { createBotReadiness, registerBotGauges } = require('./observability');
 
 const VERSION = require('../package.json').version;
 
+/**
+ * Where the route a request matched was mounted, for request analytics. An error leaves its router through next(err)
+ * and Express puts req.baseUrl back to the app's (''), so the error handler's answer (a 409 from
+ * /api/v1/robots/:id/queue/:action) would be counted as /robots/:id/queue/:action. Express sets req.route when it
+ * dispatches to a route, while req.baseUrl is still that router's; this keeps the two together.
+ */
+const ROUTE_MOUNT = Symbol('bot.routeMount');
+function keepRouteMount(req, _res, next) {
+    let route = req.route;
+    Object.defineProperty(req, 'route', {
+        configurable: true, enumerable: true,
+        get: () => route,
+        set(value) { route = value; req[ROUTE_MOUNT] = req.baseUrl; },
+    });
+    next();
+}
+/** In the error handler: the matched route's own mount back, so the answer is counted where the route lives. */
+function restoreRouteMount(req) {
+    if (req.route && typeof req[ROUTE_MOUNT] === 'string') req.baseUrl = req[ROUTE_MOUNT];
+}
+
 function createApp(opts = {}) {
     const config = opts.config || loadConfig();
     const db = opts.db || openDb(config);
@@ -135,10 +156,12 @@ function createApp(opts = {}) {
     const traffic = opts.traffic !== undefined ? opts.traffic : require('openvibe-sdk/analytics').forService({
         service: 'Bot', baseUrl: config.baseUrl, networkUrl: config.network.internalUrl,
         clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
-        mounts: ['/api/v1', '/api/v1/resources', '/api/v1/resources/control', '/api', '/auth', '/shared'],
+        // The SDK names a prefix one router layer at a time: '/api/v1' on the app, then '/resources' and
+        // '/resources/control' as the v1 router mounts them (server/api/v1.js). The full prefixes are its fallback.
+        mounts: ['/api/v1', '/resources/control', '/resources', '/api/v1/resources/control', '/api/v1/resources', '/api', '/auth', '/shared'],
         drill: config.drill, env: opts.env || process.env, log, fetch: fetchImpl,
     });
-    if (traffic) app.use(traffic);
+    if (traffic) app.use(traffic, keepRouteMount);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
@@ -343,6 +366,7 @@ function createApp(opts = {}) {
     });
     // eslint-disable-next-line no-unused-vars
     app.use((err, req, res, next) => {
+        restoreRouteMount(req);
         if (err && err.type === 'entity.parse.failed') return http.sendProblem(res, 400, 'request.malformed_json', { ctx: req.ov });
         if (err && err.type === 'entity.too.large') return http.sendProblem(res, 413, 'request.too_large', { ctx: req.ov });
         const refused = inputError(err);
