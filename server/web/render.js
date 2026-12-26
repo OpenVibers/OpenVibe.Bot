@@ -983,6 +983,43 @@ ${field('Furthest right', 'pan_max', v('pan', 1))}
 }
 
 /**
+ * An online device's drivers under its row (server/device-drivers.js): pairing only lets it connect, and the owner reads
+ * here whether a driver actually runs. Nothing for a device that never listed drivers (the phone, the LOOI app).
+ * `install` is the installer's --driver for this robot's profile ('none' when it needs no special driver).
+ */
+// What a report says of the robot moving: 'none', 'practice' (only when the profile names a real driver to install),
+// 'stopped' or 'running'. The status pill and the note under the row both read it, so they never disagree.
+function driversState(report, install) {
+    if (!report) return null;
+    if (!report.drivers.length) return 'none';
+    if (report.practice && install && install !== 'none') return 'practice';
+    if (!report.running) return 'stopped';
+    return 'running';
+}
+const STUCK_PILL = { none: 'Online · no driver', practice: 'Online · practice driver only', stopped: 'Online · drivers stopped' };
+
+function deviceDrivers(report, install) {
+    const state = driversState(report, install);
+    if (!state) return '';
+    const flag = install && install !== 'none' ? ` Install it on that computer: OpenVibe Link <code>--driver ${esc(install)}</code>.` : '';
+    const note = state === 'none' ? `Paired, but no driver runs on it yet, so the robot cannot move.${flag}`
+        : state === 'practice' ? `Only the practice driver runs, so the robot does not move.${flag}`
+            : state === 'stopped' ? 'Its drivers have stopped, so the robot cannot move.' : '';
+    const chips = report.drivers.map((x) => `<li data-state="${esc(x.state || '')}">${esc(x.name)}: ${esc(x.words)}</li>`).join('');
+    const faults = report.faults.map((f) => `<li>${esc([f.driver, f.message || f.code].filter(Boolean).join(': '))}</li>`).join('');
+    return `<div class="device-drivers" data-drivers="${state}">${chips ? `<ul class="device-driver-list" aria-label="Drivers">${chips}</ul>` : ''}`
+        + `${note ? `<p class="setting-note" role="status">${note}</p>` : ''}${faults ? `<ul class="device-faults" aria-label="Faults">${faults}</ul>` : ''}</div>`;
+}
+
+// A device's pill: "drives" only for the device commands go to and only when its report does not say it cannot move.
+function devicePill(d, state, offline) {
+    if (!d.online) return `<span class="pill">${esc(offline)}</span>`;
+    const stuck = STUCK_PILL[state];
+    if (stuck) return `<span class="pill online warn"><span class="dot"></span>${stuck}</span>`;
+    return `<span class="pill online"><span class="dot"></span>${d.drives ? 'Online · drives' : 'Online now'}</span>`;
+}
+
+/**
  * The robot's devices (the owner's page; Maticus, 11-23): what connects as this robot, online now or when it was last
  * seen, and Revoke for one no longer used (its credential, its Network link and its video key go; it disconnects at once).
  * Revoking asks once more, inline.
@@ -997,7 +1034,8 @@ function devicesCard(robot, info) {
     };
     const rows = list.map((d) => `<li class="device-row"><span class="device-name"><b>${esc(d.name || (d.link ? 'OpenVibe Link' : 'Device'))}</b>`
         + `<small>${esc([d.kind, d.agent_version].filter(Boolean).join(' · '))}</small></span>`
-        + `<span class="pill${d.online ? ' online' : ''}">${d.drives ? '<span class="dot"></span>Online · drives' : d.online ? '<span class="dot"></span>Online now' : esc(seen(d.last_seen))}</span>`
+        + devicePill(d, driversState(d.report, info.install), seen(d.last_seen))
+        + deviceDrivers(d.report, info.install)
         + `<details class="device-revoke"><summary>Revoke</summary><form method="post" action="/robots/${esc(robot.id)}/devices/${esc(d.id)}/revoke">`
         + `<p class="setting-note">It disconnects now and can never connect again; pair it afresh to use it.</p><button type="submit" class="danger">Revoke this device</button></form></details></li>`).join('');
     return `<section class="setting-card" id="devices" aria-labelledby="devices-h"><h2 id="devices-h">Devices</h2>

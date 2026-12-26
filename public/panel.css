@@ -1116,6 +1116,12 @@ html.embed-page[data-bot-view="panel"] .seg button { min-height: 38px; font-size
 .device-name b, .device-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-name small { color: var(--muted); }
 .device-revoke { grid-column: 1 / -1; }
+.device-drivers { grid-column: 1 / -1; display: grid; gap: 0.35rem; min-width: 0; }
+.device-drivers .setting-note { margin: 0; }
+.device-driver-list, .device-faults { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+.device-driver-list li { padding: 0.15rem 0.6rem; border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
+.device-driver-list li[data-state="ready"], .device-driver-list li[data-state="up"] { color: var(--text); }
+.device-faults li { color: var(--danger-text, var(--danger)); font-size: 0.85rem; overflow-wrap: anywhere; }
 .device-revoke summary { cursor: pointer; color: var(--danger-text, var(--danger)); font-weight: 600; font-size: 0.85rem; min-height: var(--tap); display: inline-flex; align-items: center; }
 .device-revoke form { display: grid; gap: 0.5rem; justify-items: start; }
 .device-revoke .danger { min-height: var(--tap); padding: 0 1rem; border-radius: 999px; border: 0; background: var(--fill-danger); color: #fff; font-weight: 700; cursor: pointer; }

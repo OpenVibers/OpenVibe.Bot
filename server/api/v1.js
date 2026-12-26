@@ -55,6 +55,7 @@ const { createMachineScreen } = require('../machine-screen');
 const { createScreenShares } = require('../screen-shares');
 const { getProfile, listProfiles, checkProfile } = require('../profiles');
 const machineRoles = require('../machine-roles');
+const { driverReport } = require('../device-drivers');
 const kits = require('../kits');
 const resourceIndex = require('./resource-index');
 const resourceControl = require('./resource-control');
@@ -513,9 +514,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
 
     // ── Devices ───────────────────────────────────────────────────────────────────────────────────
     r.get('/robots/:id/devices', wrap(async (req, res) => {
-        await member(req, req.params.id);
+        const { role } = await member(req, req.params.id);
         const rows = await domain.devices.listForRobot(req.params.id);
-        res.json({ devices: rows.map((d) => ({ ...domain.present.device(d), online: hub.isOnline(d.id) })) });
+        // The owner (or a reading service) also gets each online device's drivers and faults, as the owner's Devices
+        // card shows them (server/device-drivers.js); an operator or viewer does not read the device's own fault text.
+        const report = (d) => (role === 'owner' || role === 'service' ? { driver_report: hub.isOnline(d.id) && hub.deviceState ? driverReport(hub.deviceState(d.id).status) : null } : {});
+        res.json({ devices: rows.map((d) => ({ ...domain.present.device(d), online: hub.isOnline(d.id), ...report(d) })) });
     }));
     r.post('/devices/:id/rotate', manage, wrap(async (req, res) => {
         fence(req);
