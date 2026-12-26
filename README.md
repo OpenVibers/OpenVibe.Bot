@@ -133,6 +133,12 @@ Sitemap entries use the release commit time for these code-backed pages.
   - **Reporting:** a machine's Link reports its model server's models (`capabilities.ai.ai`, read by
     `server/machine-ai.js`) and, from v0.29.0, how fast the last one answered there (`ai_tokens_per_s`). The API has it
     as `computer.ai` and `computer.ai_speed`.
+  - **Own use, sharing and the desktop** (plan card 15 AW-03, `server/machine-ai-uses.js`): the Link's `ai.uses` reaches
+    the API only as `computer.ai_uses`, three separate rows (`own`, `sharing`, `desktop`), each with `on`, `state`,
+    the Link's sentence `says` and the state's `now_says`. A state comes from the telemetry (`ai_own`, `ai_sharing`)
+    only while the machine is online and the reading is at most 15 s old. Sharing is on exactly when Bot's gate lets a
+    community request in. The desktop is always off here: that is the computer plugin's own switch. Until the Link's
+    `ai.local.confirmed` says a privacy review confirmed it, the own row says nothing about where prompts go.
   - **Who may ask:** the owner, or OpenVibe.AI (`svc:ai` with `bot.machine.ai`, acting for the owner) once the owner
     turned on "Let my AI use this computer's models" (`devices.ai_models`, migration 0025;
     `POST /api/v1/machines/:id/ai-models`). OpenVibe.AI sends kind `ai` only, and lists only machines with the switch
@@ -146,6 +152,14 @@ Sitemap entries use the release commit time for these code-backed pages.
 - A server-side ONVIF camera (`camera.onvif`) is not installed on a machine: it gets no `--driver` and Bot attaches it itself from `BOT_ONVIF_CAMERAS` (see Deploy), so its panel works as soon as the camera answers.
 - The robot's panel is `openvibe.bot/panel/<rob_…>` (`GET /panel/:id`, rendered from the profile; `docs/protocol.md` §3). The device-side bring-up steps for the Adeept ADR036 kit live with the driver, in OpenVibe Link's `docs/hardware-adeept.md` (T15 step 1).
 - A robot can use its own `local.rob_…` profile, stored with that robot and validated against `bot.robot-profile@1` and Bot's capability, driver and widget registries. On the owner's robot page, the Buttons form adds or removes rows and saves each button's name, label, optional keyboard key, cooldown in milliseconds and hold setting. The Video click checkbox enables a separate point cooldown. Only the owner can save or return to the robot's catalogue profile; each change is audited.
+- **The microphone while the motors run** (OpenVibe Link 0.90.0 brings a speech denoiser in only while the drive motors
+  run): `node scripts/mic-motor-check.js --audio stream.wav --start <first sample, ISO> --audit audit.json [--speech
+  speech.json] [--plain plain.wav]` lines up the robot's own stream audio (owned or synthetic) with the owner's
+  `GET /api/v1/robots/:id/audit` (every page, down to the empty one) and reports idle room against motors, speech over
+  each, the change at each start, and what the denoiser changed against the plain chain. A drive runs at most the
+  robot's `max_command_ms` (`--hold-ms`, 300 by default). It reads no person or device from the audit; an expired drive,
+  the end of a crowd run and anything before the oldest audit row given count as neither idle nor motor, and a
+  recording it cannot judge exits 2.
 - Profiles declare `button` commands by name and `point` commands for normalised video coordinates in `[0, 1]`. A hold button sends `down` while pressed and `up` on release; each `down` has the device deadline used for held controls. The command gate checks declarations, roles, robot limits and control specific cooldowns. The panel and read-only embed render the profile's labels, with buttons disabled for anyone who cannot drive.
 
 ## Depends on
@@ -155,7 +169,7 @@ Sitemap entries use the release commit time for these code-backed pages.
 - OpenVibe.Network: user and service tokens, node tokens, pairing when the authority is `network`, and identity resolution (a `@username` to a subject, and subjects to names, for the panel's People card).
 - OpenRestream: the WHIP ingest base (`BOT_WHIP_BASE`) devices publish to.
 - OpenVibe.Billing: job usage readings go to `billing.usage.record` (`BOT_BILLING_URL`; Bot mints its own Network service token for audience `openvibe.billing` with `billing.usage.record`, and `BOT_BILLING_TOKEN` overrides it); unset, they wait in `run_usage_outbox`.
-- `openvibe-contracts` v0.419.0, `openvibe-sdk` v0.161.0 and `openvibe-shared` v4.492.0 (package.json).
+- `openvibe-contracts` v0.419.0, `openvibe-sdk` v0.161.0 and `openvibe-shared` v4.532.0 (package.json).
 - Account export and deletion (ADR-033): Network grants `events.subscription.manage` (openvibe.events) for the two
   subscriptions created at boot, then, last and once the release is live, `network.account.export.contribute` and
   `network.account.deletion.confirm` (openvibe.network).
@@ -246,7 +260,7 @@ Set `BOT_ONVIF_CAMERAS` (JSON, unset by default) to the server-side cameras Bot 
 OpenVibe.Sites no longer generates `deploy/nginx/openvibe.bot.conf` (sites.json marks the vhost as owned by OpenVibe.Bot), and Bot serves nothing from a Sites checkout: the legal pages, `robots.txt`, `sitemap.xml`, `manifest.webmanifest` and the 404 page all come from the app. A Sites deploy leaves an installed vhost it no longer generates in place, so the current Sites vhost keeps serving openvibe.bot until Bot's first deploy installs this file over it; later Sites deploys never overwrite Bot's `/device` and `/control` routes.
 
 <!-- versions:start -->
-- openvibe-contracts: v0.490.0
-- openvibe-sdk: v0.239.0
-- openvibe-shared: v4.492.0
+- openvibe-contracts: v0.507.0
+- openvibe-sdk: v0.250.0
+- openvibe-shared: v4.532.0
 <!-- versions:end -->

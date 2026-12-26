@@ -10,7 +10,8 @@
  *                       (domain.devices.revoke): run jobs reference devices and are billing records, so the device
  *                       row stays, revoked, without its name.
  *   elsewhere           their operator role and queue place on other people's robots go; their id leaves other
- *                       robots' command history (operator_subject), pairing codes and invitations.
+ *                       robots' command history (operator_subject), pairing codes and invitations; the steps an agent
+ *                       drove for them (robot_agent_steps) go.
  *   their machines      the worker machines they added (no robot, plan T14/T16) are exported, then revoked and kept
  *                       without a name or an owner (run jobs reference them).
  *   kept                run jobs they started: usage seconds reported to Billing, counted as retained.
@@ -25,6 +26,9 @@ const TABLES = [
     { table: 'robot_operators', subject: 'subject', file: 'operating.json', columns: ['robot_id', 'role', 'created_at'] },
     { table: 'robot_queue', subject: 'subject', file: null },
     { table: 'command_audit', subject: 'operator_subject', file: 'commands.json', columns: ['robot_id', 'kind', 'result', 'reason', 'at'], order: 'at', erase: anonymize },
+    // The commands an agent drove for them, as agent-stream steps (server/agent-steps.js): exported, and erased with the
+    // account (a "Say" title carries their words; the table has no link to robots, so nothing else removes them).
+    { table: 'robot_agent_steps', subject: 'subject_id', file: 'agent-steps.json', columns: ['robot_id', 'agent_stream_id', 'kind', 'title', 'status', 'reason', 'value', 'at'], order: 'at' },
     { table: 'pairing_codes', subject: 'created_by', file: null, erase: anonymize },
     { table: 'robot_operators', subject: 'added_by', file: null, erase: anonymize },
     // Sole control names the person it admits and who granted it; the audit names the actor and the subject. Both are
@@ -44,6 +48,9 @@ const TABLES = [
     // A device's request to be added (server/claims.js): who approved or denied it. Short-lived; erased with the account.
     { table: 'device_claims', subject: 'owner_subject', file: null },
     { table: 'run_jobs', subject: 'subject', value: (usr) => [usr, `user:${usr}`], file: 'run-jobs.json', columns: ['id', 'class', 'state', 'wall_ms', 'exit_reason', 'created_at', 'finished_at'], erase: { keep: 'usage seconds reported to Billing' } },
+    // The inline input copy of a job not yet answered (a 10 s piece of their voice, server/jobs/input-refs.js): never
+    // exported (it lives minutes and the job names its ref); erased with the account, and the job is then not sent again.
+    { table: 'run_job_inputs', subject: 'subject', value: (usr) => [usr, `user:${usr}`], file: null },
     // Community robot profiles: the person's own submissions are exported; on deletion the ones still waiting, refused or
     // withdrawn go (extraErase) and an approved one stays in the catalogue, authorless (robots may use it).
     { table: 'profile_submissions', subject: 'submitter_subject', file: 'robot-submissions.json', columns: ['profile_id', 'profile_version', 'profile', 'driver_url', 'guide_url', 'license', 'notes', 'status', 'review_note', 'created_at'], order: 'created_at', erase: { keep: 'approved profiles stay in the catalogue, authorless (extraErase)' } },
@@ -73,19 +80,21 @@ function create({ domain, log = console } = {}) {
         const machines = await t.many('SELECT id FROM devices WHERE owner_subject = ANY($1::text[]) AND revoked_at IS NULL', [subjects]);
         for (const d of machines) await domain.devices.revoke(d.id);
         // (The table map's `devices` entry already counts them as retained.)
-        await t.exec('UPDATE devices SET owner_subject = NULL, name = NULL WHERE owner_subject = ANY($1::text[])', [subjects]);
+        // Nor what its agents had left: plan windows and credit balances are the person's (Codes C9c, plan card 59).
+        await t.exec('UPDATE devices SET owner_subject = NULL, name = NULL, fleet = NULL, fleet_at = NULL WHERE owner_subject = ANY($1::text[])', [subjects]);
         // A submission that never reached the catalogue is the person's alone; an approved one stays, without its author.
         counts.add(counts.erased, 'profile_submissions', await t.exec("DELETE FROM profile_submissions WHERE submitter_subject = ANY($1::text[]) AND status <> 'approved'", [subjects]));
         await t.exec("UPDATE profile_submissions SET submitter_subject = NULL WHERE submitter_subject = ANY($1::text[])", [subjects]);
         const robots = await t.many('SELECT id FROM robots WHERE owner_subject = ANY($1::text[])', [subjects]);
         const ids = robots.map((r) => r.id);
         if (ids.length) {
-            // Devices that served only these robots: revoked (run jobs reference them), and their name goes.
+            // Devices that served only these robots: revoked (run jobs reference them), and their name goes, and so does
+            // what their agents last reported (plan windows and credit balances): the robot owner's, like a worker's above.
             const devices = await t.many(`SELECT id FROM devices WHERE revoked_at IS NULL AND jsonb_array_length(robot_ids) > 0
                 AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))`, [ids]);
             for (const d of devices) await domain.devices.revoke(d.id);
             counts.add(counts.retained, 'devices', devices.length);
-            await t.exec(`UPDATE devices SET name = NULL WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))
+            await t.exec(`UPDATE devices SET name = NULL, fleet = NULL, fleet_at = NULL WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(robot_ids) r WHERE NOT (r = ANY($1::text[])))
                 AND jsonb_array_length(robot_ids) > 0`, [ids]);
             counts.add(counts.erased, 'command_audit', await t.exec('DELETE FROM command_audit WHERE robot_id = ANY($1::text[])', [ids]));
             counts.add(counts.erased, 'robot_operator_audit', await t.exec('DELETE FROM robot_operator_audit WHERE robot_id = ANY($1::text[])', [ids]));

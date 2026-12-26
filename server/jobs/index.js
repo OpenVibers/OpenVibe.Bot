@@ -19,6 +19,7 @@
 const { dispatch, cancel, stdin, createJobFrames } = require('./dispatch');
 const store = require('./store');
 const { json } = require('../util');
+const inputRefs = require('./input-refs');
 
 function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now() }) {
     const frames = createJobFrames({ db: getDb, usage, log, now });
@@ -45,8 +46,9 @@ function presentJob(row) {
         sent_at: row.sent_at, started_ms: row.started_ms, finished_at: row.finished_at,
         exit_reason: row.exit_reason, exit_code: row.exit_code, wall_ms: row.wall_ms,
         usage_read: row.usage_read, result: json(row.result, null), job: json(row.job, null),
-        // Set once an ended job's long text arguments have left `job.args`: each one's { sha256, bytes } by name (./args-end.js).
-        args_ended: json(row.args_ended, null),
+        // Each text that has left `job.args`, by name: { sha256, bytes }. An ended job's long texts (./args-end.js), and an
+        // inline input copy beside its ref (./input-refs.js), which is never shown, even while the row still holds it.
+        args_ended: inputRefs.endedOf(row),
         created_at: row.created_at, updated_at: row.updated_at,
     };
 }

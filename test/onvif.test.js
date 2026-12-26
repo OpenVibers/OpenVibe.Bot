@@ -330,7 +330,8 @@ function unitOnvif({ fetchImpl, log = { warn() {} } } = {}) {
         const { robot } = await t.robot(alex, { profile_id: 'camera.onvif' });
         assert.strictEqual(await t.app.locals.onvif.attach(plot(robot.id, skewed.url)), true);
         assert.ok(await poll(() => skewed.calls.some((c) => c.body.includes('GetSystemDateAndTime')), 2000), 'the clock was read');
-        const other = skewed.calls.find((c) => c.body.includes('GetStatus'));
+        // GetStatus goes out only once the camera's time has come back and been read: wait for it as for the clock read.
+        const other = await poll(() => skewed.calls.find((c) => c.body.includes('GetStatus')), 2000);
         assert.ok(other, 'a GetStatus followed the clock sync');
         const before = skewed.calls.length;
         const op = await t.ws('/control', { headers: { Authorization: `Bearer ${t.network.signUser(alex)}` } });

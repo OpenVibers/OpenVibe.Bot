@@ -665,7 +665,10 @@ module.exports = {
 
 - Who may play: signed-in people, and guests only while the owner allows them.
 - The tap pace (`settings.tap_ms`), the cap on players (`settings.max_players`, 40) and the robot's time-outs.
-- The owner's tools only for the owner and Mods; the rules only for the owner.
+- The owner's tools only for the owner and Mods. A Mod has only your `tools`, an owner button the owner placed
+  (pressed as placed, with its own `args`), and `remove` and `reset`; any other `owner` action you handle is the
+  owner's alone (their agent, the API, a rule), and a Mod's is refused before your game hears it. The rules only for
+  the owner.
 - Progress (`saves`) only for signed-in players. A game ticks only while someone watches.
 - Nothing from a game runs in a viewer's browser: drawings, shapes and effects are data.
 
@@ -789,6 +792,8 @@ When no kind draws what you want, write it: a `mod` element's `code` is HTML wit
 | `POST /api/v1/robots/<id>/stage/share { name, description }` | share the stage's game on the gallery (the owner's own token) |
 | `GET /api/v1/robots/<id>/stage/gallery?q=` | stage games on the gallery |
 | `POST /api/v1/robots/<id>/stage/gallery/<listing id>/use` | put one on this stage (it becomes the game) |
+| `GET /api/v1/robots/<id>/stage/art` | can a picture be made now: `{ available: true }`, or `{ available: false, code, reason }` from OpenVibe.Design's Stage art gate (off unless its owner turns it on) |
+| `POST /api/v1/robots/<id>/stage/art/picture` | `{ prompt }`: one picture made by OpenVibe.Design within its owner's budget, as you (your own token), kept in the stage's pictures → `{ asset, credit }`; a no carries Design's plain reason in `detail`. One at a time per stage |
 | `POST /api/v1/robots/<id>/stage/play { code?, seconds?, players? }` | pretend viewers play it (the code, or the stage's own game): `{ ok, error?, tally, frames, game }` |
 | `POST /api/v1/robots/<id>/stage/elements { kind: 'game', name, code, props: { options, styles, settings } }` | add the game |
 | `PATCH /api/v1/robots/<id>/stage/elements/<element id> { code, props }` | change it (new code starts a new world; `props` is replaced whole) |

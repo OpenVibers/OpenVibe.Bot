@@ -1,0 +1,121 @@
+'use strict';
+/**
+ * A job's big input named by reference (plan-captions-1223 §1, caption system 3/4). A caption job used to carry 10 s
+ * of a stream's sound inline (`args.audio_b64`, ~426 KB), and run_jobs kept it until the sweep (./args-end.js). Now an
+ * argument may name the input instead:
+ *
+ *   args.audio = { ref, sha256, bytes, type }     the bytes sit in the short-lived job-inputs store, not in the job
+ *
+ * Bot never opens the ref: the worker does. Bot hands the worker the job with the ref.
+ *
+ * For one release a caller may still send the old field beside it (`audio_b64` beside `audio`), so a Link that only
+ * reads the old field still works. Then:
+ *   - the inline copy must be the very bytes the ref names (SHA-256 and size), or the job is refused: an old and a new
+ *     worker never hear different sound;
+ *   - the job goes to the device whole every time it is sent: on dispatch, when the same request is sent again, and on
+ *     the resend after a reconnect while the Link has not answered it (an old Link gets the sound even when the first
+ *     send failed, or went out on a socket that closed before the frame arrived);
+ *   - run_jobs never holds the sound: it keeps the job without the copy in `job` and the copy's SHA-256 and size in
+ *     `args_inline_ended` (for good: a repeat of the request is still the same request, and GET /jobs/:id shows them).
+ *     The copy itself waits in run_job_inputs only while the job may still be sent again: the Link's ack, nack,
+ *     job_started or job_exit, a cancel or a refusal by Bot deletes it (./store.js), and so does the end of the job's
+ *     own ttl (created_at + ttl_ms: never read after it, swept within a minute) and the account's deletion. A requeue
+ *     writes it again from the request, which carries it. A reconnect never sends such a job without its copy: it is
+ *     refused `bot.input_gone` instead.
+ *   - `args_ended` stays the 6 h sweep's own (NULL until it looked), so another long text of the job still leaves the
+ *     row hours after the end, as before.
+ *
+ * An object is a ref only when its keys are exactly these four; any other object is an ordinary argument, as before.
+ * The ref and its type follow the grammar of Run, the only caller (OpenVibe.Run server/jobs/input-refs.js): a job Run
+ * took is never refused here for a ref Run found good (a media type with parameters, `audio/webm; codecs=opus`).
+ */
+const { createHash } = require('crypto');
+const { fail, json } = require('../util');
+
+const KEYS = ['bytes', 'ref', 'sha256', 'type'];
+const REF_RE = /^[A-Za-z0-9._:-]{1,200}$/;   // opaque: never a URL, a path or a credential (no `/`)
+const SHA_RE = /^[0-9a-f]{64}$/;
+const TYPE_RE = /^[a-z0-9.+-]{1,40}\/[A-Za-z0-9.+-]{1,80}(; ?[A-Za-z0-9.+-]{1,40}=[A-Za-z0-9.+",-]{1,80})*$/;
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+const INLINE = '_b64';
+
+const isObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+/** Exactly the four keys, by count and by name: a key that merely joins to the same text (`"bytes,ref,sha256,type"`) is not. */
+const isRef = (v) => isObject(v) && Object.keys(v).length === KEYS.length && KEYS.every((k) => own(v, k));
+const digest = (v) => ({ sha256: createHash('sha256').update(v, 'utf8').digest('hex'), bytes: Buffer.byteLength(v, 'utf8') });
+
+/** The names of the inline copies a ref stands beside: `<name>_b64` for every ref `<name>`. */
+function inlineCopies(args) {
+    if (!isObject(args)) return [];
+    return Object.keys(args).filter((k) => isRef(args[k]) && own(args, `${k}${INLINE}`)).map((k) => `${k}${INLINE}`);
+}
+
+/** Refuse (422 bot.invalid_job) a malformed ref, or an inline copy that is not the bytes its ref names. */
+function check(args) {
+    if (!isObject(args)) return;
+    for (const [k, v] of Object.entries(args)) {
+        if (!isRef(v)) continue;
+        if (typeof v.ref !== 'string' || !REF_RE.test(v.ref)) fail(422, 'bot.invalid_job', `args.${k}.ref is not a job input reference`);
+        if (typeof v.sha256 !== 'string' || !SHA_RE.test(v.sha256)) fail(422, 'bot.invalid_job', `args.${k}.sha256 must be 64 lowercase hex digits`);
+        if (!Number.isSafeInteger(v.bytes) || v.bytes < 1) fail(422, 'bot.invalid_job', `args.${k}.bytes must be a whole number above 0`);
+        if (typeof v.type !== 'string' || !TYPE_RE.test(v.type)) fail(422, 'bot.invalid_job', `args.${k}.type must be a media type`);
+    }
+    for (const name of inlineCopies(args)) {
+        const ref = args[name.slice(0, -INLINE.length)];
+        const text = args[name];
+        if (typeof text !== 'string' || !B64_RE.test(text)) fail(422, 'bot.invalid_job', `args.${name} must be base64`);
+        const bytes = Buffer.from(text, 'base64');
+        if (bytes.length !== ref.bytes || createHash('sha256').update(bytes).digest('hex') !== ref.sha256) {
+            fail(422, 'bot.invalid_job', `args.${name} is not the input args.${name.slice(0, -INLINE.length)} names`);
+        }
+    }
+}
+
+/**
+ * The job as run_jobs keeps it: every inline copy out of `job`, the copies by name (`inline`, for run_job_inputs) and
+ * their SHA-256 and size by name (`ended`, for args_inline_ended). → { job, inline, ended } (both null when nothing
+ * was left out: the row is the request, as before)
+ */
+function rowForm(job) {
+    const names = inlineCopies(job && job.args);
+    if (!names.length) return { job, inline: null, ended: null };
+    const args = { ...job.args };
+    const inline = {};
+    const ended = {};
+    for (const n of names) { inline[n] = args[n]; ended[n] = digest(args[n]); delete args[n]; }
+    return { job: { ...job, args }, inline, ended };
+}
+
+/** The job a row sends again (store.unacked): its `job` with the inline copies it still has (`args_inline`) put back. */
+function sendable(row) {
+    const job = json(row.job, {});
+    const inline = json(row.args_inline, null);
+    return isObject(inline) && isObject(job.args) ? { ...job, args: { ...job.args, ...inline } } : job;
+}
+
+/** Whether a row (store.unacked) was made with inline copies that it no longer has: their ttl ran out, or they were erased. */
+function inlineGone(row) {
+    const ended = json(row.args_inline_ended, null);
+    if (!isObject(ended) || !Object.keys(ended).length) return false;
+    const inline = json(row.args_inline, null);
+    return !isObject(inline) || Object.keys(ended).some((k) => typeof inline[k] !== 'string');
+}
+
+/** Every text the row keeps only as { sha256, bytes }: the inline copies, and the long texts the sweep took. → or null */
+function endedOf(row) {
+    const inline = json(row.args_inline_ended, null);
+    const swept = json(row.args_ended, null);
+    if (!isObject(inline)) return swept;
+    return { ...inline, ...(isObject(swept) ? swept : {}) };
+}
+
+/** The request's own digests under the names a row keeps only as digests, so the two compare (./args-end.js identity). */
+function endedLike(args, rowEnded) {
+    if (!isObject(args) || !isObject(rowEnded)) return null;
+    const out = {};
+    for (const k of Object.keys(rowEnded)) if (typeof args[k] === 'string') out[k] = digest(args[k]);
+    return out;
+}
+
+module.exports = { isRef, check, rowForm, sendable, inlineGone, endedOf, endedLike };

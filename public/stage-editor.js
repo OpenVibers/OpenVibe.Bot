@@ -9,6 +9,8 @@
  *   the sheet    an element's fields; Place (drag it on a 16:9 box, resize from the corner); a game's Rules, Look (a
  *                sprite sheet for each style, its frames and animations, previewed) and Code (Try it, Save)
  *   Pictures     upload (PNG, WebP, GIF), remove
+ *   Make art     shown only when OpenVibe.Design's Stage art gate says yes (GET /art); otherwise its plain reason.
+ *                Make a picture (POST /art/picture) puts one in Pictures, or says Design's reason why not
  */
 (function () {
     const root = document.querySelector('[data-stage-editor]');
@@ -29,10 +31,65 @@
         const r = await fetch(API + path, opts);
         if (r.status === 204) return {};
         const j = await r.json().catch(() => ({}));
-        if (!r.ok) { const e = new Error(j.detail || j.code || `It did not work (${r.status}).`); e.status = r.status; throw e; }
+        if (!r.ok) { const e = new Error(j.detail || j.code || `It did not work (${r.status}).`); e.status = r.status; e.code = j.code || null; throw e; }
         return j;
     }
+    /**
+     * Make art (plan 368): Design's owner gate (a switch, an approved model, a daily budget) answers through GET /art.
+     * The button is there only on a plain yes; any other answer, or none, shows the reason in words and no button.
+     */
+    async function showArt() {
+        const box = $('[data-se-art]');
+        if (!box) return;
+        let a;
+        try { a = await call('GET', '/art'); } catch { a = null; }
+        box.textContent = '';
+        if (a && a.available === true) {
+            const b = el('button', 'se-btn is-primary', { type: 'button', text: 'Make art', 'data-se-make-art': '' });
+            b.addEventListener('click', () => { const f = pictureForm(); b.replaceWith(f); f.querySelector('input').focus(); });
+            box.append(b);
+            return;
+        }
+        const why = a && typeof a.reason === 'string' && a.reason ? a.reason : 'Make art could not be checked. Try again in a minute.';
+        box.append(el('p', 'se-hint', { text: `Make art: ${why}`, 'data-se-art-why': '' }));
+    }
+    /**
+     * Make a picture: the words go to POST /art/picture, which asks OpenVibe.Design as the owner (Design prices it and
+     * keeps it within its owner's budget). The button is off while one is out, so a double tap is one picture. Design's
+     * reason is shown when it says no. A page that gave up waiting looks again in a minute, as the picture may still come.
+     */
+    function pictureForm() {
+        const form = el('form', 'se-art-form', { 'data-se-art-form': '' });
+        const words = el('input', 'se-input', { type: 'text', maxlength: '1000', required: true, autocomplete: 'off', 'data-se-art-prompt': '' });
+        const go = el('button', 'se-btn is-primary', { type: 'submit', text: 'Make a picture', 'data-se-make-picture': '' });
+        const said = el('p', 'se-hint', { role: 'status', 'data-se-art-said': '' });
+        form.append(field('What should the picture show?', words), go, said);
+        form.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            if (go.disabled) return;
+            const prompt = words.value.trim();
+            if (!prompt) { said.textContent = 'Say what the picture should show.'; return; }
+            go.disabled = true;
+            go.textContent = 'Making…';
+            said.textContent = 'Making the picture. This can take a minute or two.';
+            try {
+                const r = await call('POST', '/art/picture', { prompt });
+                said.textContent = `Made. It is in Pictures as ${r.asset.name}.${r.credit ? ` ${r.credit}.` : ''}`;
+                words.value = '';
+                await load();
+            } catch (err) {
+                // No answer of Bot's own (the page's wait ran out): it may still be made and kept.
+                if (!err.code) { said.textContent = 'It is taking longer than usual. It shows in Pictures when it is ready.'; setTimeout(load, 60_000); } else said.textContent = err.message;
+            } finally {
+                go.disabled = false;
+                go.textContent = 'Make a picture';
+            }
+        });
+        return form;
+    }
+    let artAsked = false;
     async function load() {
+        if (!artAsked) { artAsked = true; showArt(); }
         try {
             state = await call('GET'); render();
             if (!modulesMounted) {

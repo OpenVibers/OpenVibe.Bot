@@ -24,6 +24,15 @@ const { json } = require('../util');
 const CONTRACT = 'platform.resource-offer@1';
 const CLASSES = new Set(['function', 'code', 'browser', 'linux', 'desktop', 'gpu']);
 
+/** A worker's free slots by runtime class: Link's max_jobs minus the jobs Bot already holds on that device. */
+function workerCapacity(worker, classes, active, nodeId) {
+    const max = Number(worker && worker.max_jobs);
+    if (!Number.isSafeInteger(max) || max < 0) return undefined;
+    const workers = {};
+    for (const c of classes) workers[c] = Math.max(0, max - (active.get(`${nodeId}\0${c}`) || 0));
+    return { workers };
+}
+
 /** The ai plugin's offer, or null when it is off or incomplete (an incomplete one is left out, never half reported). */
 function aiOfferOf(capabilities) {
     // The Link reports each plugin's describe under its name, so the ai plugin's {ai: {models, offer}} arrives as
@@ -57,16 +66,22 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
              WHERE d.revoked_at IS NULL AND d.capabilities -> 'worker' IS NOT NULL
              ORDER BY d.id`);
         const at = new Date(now()).toISOString();
+        const active = new Map();
+        const counts = await db.many(`SELECT node_id, class, COUNT(*)::int AS n FROM run_jobs
+            WHERE state IN ('queued', 'placed', 'running') AND node_id IS NOT NULL GROUP BY node_id, class`);
+        for (const r of counts) active.set(`${r.node_id}\0${r.class}`, Number(r.n) || 0);
         const offers = [];
         for (const row of rows) {
             const worker = json(row.capabilities, {}).worker || {};
             const classes = (Array.isArray(worker.runtime_classes) ? worker.runtime_classes : []).filter((c) => CLASSES.has(c));
             const owner = row.owner_subject || row.robot_owner;
             if (!classes.length || !owner) continue;
+            const capacity = workerCapacity(worker, classes, active, row.id);
             const offer = {
                 offer_id: `node:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
                 trust: 'user-owned', owner,
                 capabilities: classes.map((c) => `worker:${c}`),
+                ...(capacity ? { capacity } : {}),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'free-allowance', marginal_usd_per_unit: 0 },
                 updated_at: at,
@@ -118,10 +133,12 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
             const classes = (Array.isArray(worker.runtime_classes) ? worker.runtime_classes : []).filter((c) => CLASSES.has(c));
             const owner = row.owner_subject || row.robot_owner;
             if (worker.serve_others !== true || !classes.length || !owner) continue;
+            const capacity = workerCapacity(worker, classes, active, row.id);
             const offer = {
                 offer_id: `jobs:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
                 trust: row.official ? 'first-party' : 'community',
                 capabilities: classes.map((c) => `worker:${c}`),
+                ...(capacity ? { capacity } : {}),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'free-allowance', marginal_usd_per_unit: 0 },
                 updated_at: at,
