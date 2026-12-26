@@ -19,6 +19,7 @@ const {
 } = require('../util');
 const { getProfile, validateProfile, reservedKeyReason } = require('../profiles');
 const machineRoles = require('../machine-roles');
+const { withoutUses } = require('../machine-ai');   // a device's capabilities leave without the ai plugin's raw uses (AW-03)
 const { ENVELOPE } = require('../events/outbox');
 /** A person's subject (the owner a worker machine's pairing names). */
 const USER_SUBJECT = /^usr_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -115,7 +116,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     // A device is presented without any hash: the credential and the publish key are shown once only.
     const presentDevice = (d) => (d ? {
         id: d.id, robot_ids: json(d.robot_ids, []), name: d.name || null, kind: d.kind,
-        agent_version: d.agent_version || null, drivers: json(d.drivers, []), capabilities: json(d.capabilities, {}),
+        agent_version: d.agent_version || null, drivers: json(d.drivers, []), capabilities: withoutUses(json(d.capabilities, {})),
         last_seen: d.last_seen ? iso(new Date(d.last_seen).getTime()) : null, revoked_at: d.revoked_at ? iso(new Date(d.revoked_at).getTime()) : null,
         created_at: iso(new Date(d.created_at).getTime()), updated_at: iso(new Date(d.updated_at).getTime()),
     } : null);
