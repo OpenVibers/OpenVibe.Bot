@@ -95,7 +95,9 @@ const byKey = (rows) => Object.fromEntries(rows.map((r) => [r.key, r]));
     });
 
     // End to end: a Link's status and telemetry over /device, read by the network's hub as the person.
-    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0' } });
+    // The grace outlasts the clock jump below ("grown old while the machine kept beating"): with none, the heartbeat
+    // sweep could land inside the jump, before the next beat, and mark the still-connected machine offline for good.
+    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0', BOT_OFFLINE_GRACE_MS: String(4 * AI_USES_FRESH_MS) } });
     const alex = t.network.newUser('alex');
     let seq = 0;
     const frame = (type, fields) => ({ v: 1, seq: ++seq, ts: Date.now(), type, ...fields });
