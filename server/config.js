@@ -225,6 +225,12 @@ function loadConfig(env = process.env) {
             enabled: env.BOT_JOBS !== 'off',
             intervalMs: int(env.BOT_JOBS_INTERVAL_MS, 5000),
         },
+        // AI at work (item 172, server/events/ai-activity.js): the anonymous ai.activity producer for a job's first
+        // succeeded exit. Off unless BOT_AI_ACTIVITY is on; even then a job counts only with Run's public-work
+        // attestation and both people's current "Show my AI activity" choice, read fresh from Network at exit.
+        aiActivity: {
+            enabled: bool(env.BOT_AI_ACTIVITY, false),
+        },
         // Video: a device publishes its camera to the WHIP ingest at <whipBase>/<its publish key>, returned
         // as `whip_url` by the pairing and rotation answers only. The O30 value is OpenRestream's WHIP
         // ingest, https://ingest.openre.stream/whip. Unset or empty (the default) means no whip_url at all,
