@@ -136,4 +136,16 @@ const finish = (db, id, { reason, code, result, wallMs, startedMs, detail = null
     [id, stateOfExit(reason, code), reason, code, result === undefined || result === null ? null : JSON.stringify(result), wallMs, startedMs, at,
         detail]);
 
-module.exports = { put, inputsEnd, get, ofNode, unacked, sweepInputs, cancelPending, markSent, markPlaced, markRefused, BUSY_FAULTS, BOT_FAULTS, requeue, markStarted, requestCancel, advanceUsage, finish, stateOfExit };
+/**
+ * A job its machine took and never ended: past its own wall limit (which the Link enforces) by ten minutes, with no
+ * job_exit. The machine restarted while it ran, or its Link did. $n is the time now. On 2026-12-23 fourteen of these, some
+ * a month old, counted as running and left the shared node no free slot for three days.
+ */
+const LOST = (row, n) => `(${row}.state IN ('placed', 'running') AND ${row}.exit_reason IS NULL AND ${row}.job->'limits'->>'wall_ms' ~ '^[0-9]{1,12}$'
+    AND COALESCE(${row}.started_ms, ${row}.sent_at, ${row}.created_at) + (${row}.job->'limits'->>'wall_ms')::bigint + 600000 < ${n})`;
+/** The lost jobs end: cancelled where that was asked, else failed. A job_exit that still comes says how it really ended (finish). → how many */
+const endLost = async (db, at) => (await db.many(dropping(
+    `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = COALESCE(fault_code, 'bot.job_lost'),
+            finished_at = COALESCE(finished_at, $1), updated_at = $1 WHERE ${LOST('run_jobs', '$1')} RETURNING id`), [at])).length;
+
+module.exports = { LOST, endLost, put, inputsEnd, get, ofNode, unacked, sweepInputs, cancelPending, markSent, markPlaced, markRefused, BUSY_FAULTS, BOT_FAULTS, requeue, markStarted, requestCancel, advanceUsage, finish, stateOfExit };
