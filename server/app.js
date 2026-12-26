@@ -127,6 +127,18 @@ function createApp(opts = {}) {
     const release = require('openvibe-shared/release').createRelease({ service: 'bot', root: path.join(__dirname, '..') });
 
     const app = express();
+    app.disable('x-powered-by');
+    app.set('trust proxy', config.trustProxy);
+    // Request analytics (openvibe-sdk analytics.forService), before every route: Bot's requests counted at Network's
+    // ingest, the route named with the prefix it is mounted at. Null, and nothing mounted, without ANALYTICS_INGEST_URL
+    // or in a restore drill (BOT_DRILL=1); null with one log line without the credentials or ANALYTICS_VISITOR_KEY.
+    const traffic = opts.traffic !== undefined ? opts.traffic : require('openvibe-sdk/analytics').forService({
+        service: 'Bot', baseUrl: config.baseUrl, networkUrl: config.network.internalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        mounts: ['/api/v1', '/api/v1/resources', '/api/v1/resources/control', '/api', '/auth', '/shared'],
+        drill: config.drill, env: opts.env || process.env, log, fetch: fetchImpl,
+    });
+    if (traffic) app.use(traffic);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
@@ -146,8 +158,6 @@ function createApp(opts = {}) {
         }
         res.set('Cache-Control', 'public, max-age=3600').set('Access-Control-Allow-Origin', '*').json({ ...doc, paths });
     });
-    app.disable('x-powered-by');
-    app.set('trust proxy', config.trustProxy);
 
     const registry = opts.registry || require('openvibe-shared/metrics').createRegistry();
     const gauges = registerBotGauges(registry, { db, hub, now, log });
@@ -344,7 +354,7 @@ function createApp(opts = {}) {
         return res.status(500).type('text/plain').send('Something went wrong\n');
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape, traffic });
     return app;
 }
 

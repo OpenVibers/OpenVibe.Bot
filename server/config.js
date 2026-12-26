@@ -120,6 +120,8 @@ function loadConfig(env = process.env) {
         host: env.HOST || '127.0.0.1',
         baseUrl,
         trustProxy: env.TRUST_PROXY != null ? Number(env.TRUST_PROXY) : 1,
+        // A restore drill (BOT_DRILL=1, a second Bot on a restored copy): request analytics stays off.
+        drill: bool(env.BOT_DRILL),
 
         // PostgreSQL (ADR-035): DATABASE_URL is the pooled runtime role through PgBouncer (transaction
         // mode), DATABASE_DIRECT_URL the owner role on a direct connection, for migrations at boot.
