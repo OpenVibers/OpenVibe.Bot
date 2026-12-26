@@ -441,7 +441,7 @@ ${code(COMPUTER_APPROVE)}
 <li><b>It says so.</b> The desktop shows a notice when it starts, and <code>openvibe-link status</code> shows it while it runs.</li>
 <li><b>Stopping it.</b> <b>Stop showing my screen</b> ends it, and so do its time running out and <code>openvibe-link stop</code> on the computer, at once. To never offer it, set <code>allow_screen_stream: false</code> in the plugin's config.</li>
 </ul>
-<p>From the API, with your own token: <code>POST /api/v1/machines/:id/screen</code> (<code>seconds</code>, <code>fps</code> from 1 to 5) starts it, <code>GET</code> answers <code>signaling_url</code> once the computer is sending, and <code>DELETE</code> stops it.</p></section>
+<p>From the API, with your own token: <code>POST /api/v1/machines/:id/screen</code> (<code>seconds</code>, <code>fps</code> from 1 to 5) starts it, <code>GET</code> answers <code>signaling_url</code> once the computer is sending, and <code>DELETE</code> stops it. On a desk, <code>POST /api/v1/machines/:id/screen/hold</code> (<code>take</code> true or false) takes it over from the agent or gives it back: while you have it, the agent's browser steps there wait. A desk link to use it has the same <b>Take over</b> button.</p></section>
 
 <section class="card" aria-labelledby="api-c-h"><h2 id="api-c-h">The API</h2>
 <p>Your own token reaches your own computers. The answer comes back in <code>data</code>:</p>

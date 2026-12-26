@@ -446,4 +446,4 @@ function sniffAudio(buf) {
     return null;
 }
 
-module.exports = { sniffAudio, createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_CODE, MAX_ABOUT, EXT };
+module.exports = { sniffAudio, createStageStore, present, presentAsset, sniffImage, ELEMENT_ID, ASSET_ID, MAX_ASSETS, MAX_CODE, MAX_ABOUT, EXT };

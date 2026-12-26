@@ -113,7 +113,10 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     async function elementsOf(robotId, fresh = false) {
         const hit = elementsCache.get(robotId);
         if (hit && !fresh && now() - hit.at < 30000) return hit.list;
-        const list = await store.list(robotId);
+        let list;
+        // A failed reload forgets the list it should have replaced: a button the owner just took away is not kept for
+        // a Mod (modMay reads this cache), and the next read asks the store again.
+        try { list = await store.list(robotId); } catch (e) { elementsCache.delete(robotId); throw e; }
         elementsCache.set(robotId, { at: now(), list });
         return list;
     }
@@ -445,7 +448,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         else go(null);
     }
 
-    /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). */
+    /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). The owner wrote the game
+     *  and may send it any action (their agent, the API, a rule); a Mod has only what the game declared (meta.tools), an
+     *  owner button the owner placed, and the Players sheet's Remove and Reset: the game never hears the rest (plan card 84). */
     function owner(viewer, msg, reply) {
         const g = games.get(viewer.robotId);
         if (!g || !g.loaded) return { ok: false, error: 'There is no game running here.' };
@@ -461,11 +466,23 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                 .then(() => changed(g.robotId)).then(() => reply && reply({ ok: true }), (e) => reply && reply({ ok: false, error: e.message }));
             return { ok: true, pending: true };
         }
+        if (viewer.role !== 'owner' && !modMay(g, action, args)) return { ok: false, error: 'That is not one of this game\'s tools.' };
         if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); }
         if (action === 'reset') { g.players.clear(); g.came.clear(); }
         g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
         if (!g.timer && !g.error) start(g);
         return { ok: true, pending: true };
+    }
+
+    /** A Mod's tool: declared by the game, or placed as a button by the owner (the list as last saved: a button taken
+     *  away is gone at once, and no list known is no button). A placed button is pressed as the owner placed it: its
+     *  args, never ones the Mod wrote. */
+    function modMay(g, action, args) {
+        if (MOD_TOOLS.includes(action) || ((g.meta && g.meta.tools) || []).some((t) => t.name === action)) return true;
+        const list = (elementsCache.get(g.robotId) || {}).list || [];
+        const sent = sameArgs(args);
+        return list.some((e) => e.kind === 'button' && e.enabled && e.props && e.props.action === 'game.owner' && e.props.name === action
+            && sameArgs(e.props.args) === sent);
     }
 
     /** A viewer's last connection to the robot closed: their player leaves (the game decides how long it stays). */
@@ -846,6 +863,14 @@ function metaOf(meta, fallbackName) {
         // Where its buttons sit unless the owner says otherwise (the game element's props.controls).
         ...(m.controls ? { controls: cleanControls(m.controls) } : {}),
     };
+}
+// Bot's own tools for the owner and Mods on any game (the Players sheet): take one player out, start again.
+const MOD_TOOLS = ['remove', 'reset'];
+/** Args as one comparable string, whatever the order of their keys (an owner button's against a Mod's press). */
+function sameArgs(v) {
+    const sort = (x) => (Array.isArray(x) ? x.map(sort) : x && typeof x === 'object'
+        ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, sort(x[k])])) : x);
+    return JSON.stringify(sort(v && typeof v === 'object' ? v : {}));
 }
 // A game written before meta.tools (a copy of Shrimp Quest's code) that drops food keeps the food tools it had.
 const LEGACY_TOOLS = [

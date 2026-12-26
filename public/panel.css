@@ -1116,6 +1116,12 @@ html.embed-page[data-bot-view="panel"] .seg button { min-height: 38px; font-size
 .device-name b, .device-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-name small { color: var(--muted); }
 .device-revoke { grid-column: 1 / -1; }
+.device-drivers { grid-column: 1 / -1; display: grid; gap: 0.35rem; min-width: 0; }
+.device-drivers .setting-note { margin: 0; }
+.device-driver-list, .device-faults { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+.device-driver-list li { padding: 0.15rem 0.6rem; border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 0.82rem; overflow-wrap: anywhere; }
+.device-driver-list li[data-state="ready"], .device-driver-list li[data-state="up"] { color: var(--text); }
+.device-faults li { color: var(--danger-text, var(--danger)); font-size: 0.85rem; overflow-wrap: anywhere; }
 .device-revoke summary { cursor: pointer; color: var(--danger-text, var(--danger)); font-weight: 600; font-size: 0.85rem; min-height: var(--tap); display: inline-flex; align-items: center; }
 .device-revoke form { display: grid; gap: 0.5rem; justify-items: start; }
 .device-revoke .danger { min-height: var(--tap); padding: 0 1rem; border-radius: 999px; border: 0; background: var(--fill-danger); color: #fff; font-weight: 700; cursor: pointer; }
@@ -1383,6 +1389,17 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
    Only what takes a press takes pointer events; everything else lets the press reach the controls or the player. */
 .stage-layer { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .stage-layer.is-overlay { position: fixed; z-index: 0; }
+/* An open sheet (your shrimp, your moves, the picker, the tools, the players) is in front of the robot's own buttons over
+   the video (12-23, plan card 84 at 390 px: the way to the full panel sat on the You sheet's ×, and a press there opened
+   the panel). Only the sheet: raising the whole layer put your card, the chips and the picture in front of the robot's
+   stick too (600 px, the stick under the You card). A fixed box is always a stacking context, so while a sheet is open
+   the layer is the same box placed absolute, its chrome takes no z-index of its own, and the sheet's 2 is above the
+   robot's controls; the stream's elements keep their z-indexes among themselves, under the controls as before. The
+   chrome is fully shown then (it never idles with a sheet open): mid-fade from idle it was a stacking context of its
+   own, and a sheet opened just after a touch lay under the robot's buttons until the fade ended. */
+.stage-layer.is-overlay:has(.stage-sheet) { position: absolute; z-index: auto; overflow: clip; }
+.stage-layer.is-overlay:has(.stage-sheet) .stage-chrome { z-index: auto; opacity: 1; transition: none; }
+.stage-layer.is-overlay:has(.stage-sheet) .stage-elements { isolation: isolate; }
 .stage-canvas, .stage-elements { position: absolute; inset: 0; pointer-events: none; }
 .stage-canvas { touch-action: none; }
 .stage-hit { position: absolute; pointer-events: none; }
@@ -1536,6 +1553,10 @@ html[data-ov-motion="off"] .stage-meter-fill { transition: none; }
 .se-ai p { margin: 0; line-height: 1.45; }
 .se-art:empty { display: none; }
 .se-art { margin-top: 10px; }
+.se-art-form { display: grid; gap: 10px; max-width: 40rem; }
+.se-art-form .se-btn { justify-self: start; }
+.se-art-form .se-hint { margin: 0; overflow-wrap: anywhere; }
+.se-art-form .se-hint:empty { display: none; }
 .se-sheet { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.45); }
 .se-sheet-card { box-sizing: border-box; width: 100%; max-height: 92vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
     border-radius: 18px 18px 0 0; background: var(--bg); color: var(--text); box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.35); animation: se-rise var(--ov-dur-2, 0.22s) var(--ov-ease-out, ease-out); }

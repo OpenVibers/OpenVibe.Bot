@@ -58,6 +58,7 @@ const { createScreenShares } = require('../screen-shares');
 const { renderDocsIndex, renderDriversPage, renderProfilesPage, renderAutomationPage, renderComputersPage, renderStagePage } = require('./docs');
 const { renderSdCard } = require('./sd-card');
 const { checkProfile } = require('../profiles');
+const { driverReport } = require('../device-drivers');
 const { renderHome, renderUpdates, renderNotFound, HOME_CSP } = require('./home');
 const { renderDirectory, renderModels, renderModel, renderRobotPage, renderAddRobot, renderSubmit, renderSubmissions, modelOf, sortModels } = require('./directory');
 const { createNetworkReads } = require('./network-reads');
@@ -866,6 +867,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.post('/screen/:token/start', ...shareLimit, shareJson(async (req) => await shares.start(req.params.token)));
     r.post('/screen/:token/stop', ...shareLimit, shareJson(async (req) => await shares.stop(req.params.token)));
     r.post('/screen/:token/input', ...shareLimit, express.json({ limit: '2kb' }), shareJson(async (req) => await shares.input(req.params.token, req.body || {})));
+    r.post('/screen/:token/take', ...shareLimit, shareJson(async (req) => await shares.hold(req.params.token, true)));
+    r.post('/screen/:token/give', ...shareLimit, shareJson(async (req) => await shares.hold(req.params.token, false)));
 
     // Link on your phone (plan 2026-11-07 §13.2): the code the Android app pairs with, and the QR it can scan. A code
     // is minted on the visit, never for a cross-site navigation or a prefetch. The machines hub it belongs to is Link's.
@@ -1424,7 +1427,10 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
                     id: d.id, name: d.name || null, kind: d.kind || null, agent_version: d.agent_version || null,
                     last_seen: d.last_seen ? new Date(d.last_seen).toISOString() : null, online: !!(hub && hub.isOnline(d.id)),
                     drives: !!(hub && hub.drivingDeviceOf && hub.drivingDeviceOf(robot.id) === d.id),
-                    link: !!d.node_principal })) }
+                    link: !!d.node_principal,
+                    // Its drivers as its last report says, only while it is online (plan 265: paired is not driving).
+                    report: hub && hub.isOnline(d.id) && hub.deviceState ? driverReport(hub.deviceState(d.id).status) : null })),
+                install: domain.pairing.driverForProfile(robot.profile_id) }
             : null;
         // Two OpenRestream reads, run together. Only the owner's own page shows the streaming switches, greyed out
         // with a reason when OpenRestream does not answer; the live session is for the camera tile of every page,

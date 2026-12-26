@@ -55,10 +55,12 @@ const { createMachineScreen } = require('../machine-screen');
 const { createScreenShares } = require('../screen-shares');
 const { getProfile, listProfiles, checkProfile } = require('../profiles');
 const machineRoles = require('../machine-roles');
+const { driverReport } = require('../device-drivers');
 const kits = require('../kits');
 const resourceIndex = require('./resource-index');
 const resourceControl = require('./resource-control');
-const { aiOf, computerCaps } = require('../machine-ai');
+const { aiOf, computerCaps, offersToNetwork } = require('../machine-ai');
+const { aiUses } = require('../machine-ai-uses');
 const deskLeases = require('./desk-leases');
 const agentSteps = require('../agent-steps');
 const { readiness } = require('../fleet');
@@ -114,9 +116,7 @@ const MACHINE_SERVICES = {
  * whether AI may send a community run here at all.
  */
 function communityAi(capabilities) {
-    const ai = aiOf(capabilities);
-    const offer = ai && ai.offer;
-    return Boolean(offer && offer.enabled === true && Array.isArray(offer.models) && offer.models.length);
+    return offersToNetwork(aiOf(capabilities));
 }
 // The network's machines hub (plan L34): the one service that acts for a person on their own machines. The
 // capability alone is not enough: any service holding it could name any person in X-OV-Subject, so the hub is
@@ -513,9 +513,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
 
     // ── Devices ───────────────────────────────────────────────────────────────────────────────────
     r.get('/robots/:id/devices', wrap(async (req, res) => {
-        await member(req, req.params.id);
+        const { role } = await member(req, req.params.id);
         const rows = await domain.devices.listForRobot(req.params.id);
-        res.json({ devices: rows.map((d) => ({ ...domain.present.device(d), online: hub.isOnline(d.id) })) });
+        // The owner (or a reading service) also gets each online device's drivers and faults, as the owner's Devices
+        // card shows them (server/device-drivers.js); an operator or viewer does not read the device's own fault text.
+        const report = (d) => (role === 'owner' || role === 'service' ? { driver_report: hub.isOnline(d.id) && hub.deviceState ? driverReport(hub.deviceState(d.id).status) : null } : {});
+        res.json({ devices: rows.map((d) => ({ ...domain.present.device(d), online: hub.isOnline(d.id), ...report(d) })) });
     }));
     r.post('/devices/:id/rotate', manage, wrap(async (req, res) => {
         fence(req);
@@ -726,9 +729,10 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const ownerSubject = device && !device.revoked_at ? await domain.devices.ownerOf(device) : null;
         if (!ownerSubject || ownerSubject !== subject) fail(404, 'bot.device_not_found', 'no such machine of yours');
         // A community run is the machine's own offer to the network, which is its own opt-in; anything else AI asks
-        // of it (the owner's own models) still needs "Let my AI use this computer's models".
+        // of it (the owner's own models) still needs "Let my AI use this computer's models". A community run needs the
+        // offer itself: the own-use switch never lets other people's requests in (the sharing row says Off then).
         const community = Boolean(svc && svc.community && req.body && req.body.value && typeof req.body.value.model === 'string' && req.body.value.model.startsWith('community/'));
-        if (agentNeedsOptIn && svc && !device[svc.flag] && !(community && communityAi(device.capabilities))) {
+        if (agentNeedsOptIn && svc && (community ? !communityAi(device.capabilities) : !device[svc.flag])) {
             fail(403, 'bot.agent_not_allowed', community ? 'the owner has not offered this computer\'s models to the network' : svc.off);
         }
         return { device, subject };
@@ -740,6 +744,9 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const offered = hub.computerOf(device.id) || computerCaps(device.capabilities);
         const sensors = st.telemetry && st.telemetry.sensors && typeof st.telemetry.sensors === 'object' ? st.telemetry.sensors : {};
         const pick = (cap) => (offered && offered[cap] && typeof offered[cap] === 'object' ? offered[cap] : null);
+        // The Link's ai.uses leaves only as ai_uses (below), checked: its raw sentences may say where prompts go.
+        const ai = pick('ai');
+        const aiOut = ai && 'uses' in ai ? (({ uses, ...rest }) => rest)(ai) : ai;
         return {
             id: device.id, name: device.name || null, online: !!st.online, agent_computer: !!device.agent_computer, ai_models: !!device.ai_models, watch_probe: !!device.watch_probe,
             shared_desks: !!device.shared_desks,
@@ -770,7 +777,7 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
             voice: { on: !!device.voice_on, call_word: device.call_word || DEFAULT_CALL_WORD },
             computer: offered ? {
                 level: typeof sensors.computer_level === 'string' ? sensors.computer_level : ((pick('files') || pick('terminal') || pick('screen') || {}).level || null),
-                terminal: pick('terminal'), files: pick('files'), screen: pick('screen'), probe: pick('probe'), input: pick('input'), browser: pick('browser'), desk: pick('desk'), ai: pick('ai'),
+                terminal: pick('terminal'), files: pick('files'), screen: pick('screen'), probe: pick('probe'), input: pick('input'), browser: pick('browser'), desk: pick('desk'), ai: aiOut,
                 waiting: Number.isInteger(sensors.computer_waiting) ? sensors.computer_waiting : null,
                 // Desks running now (the Link's telemetry): where an agent's next desk has room (Desks plan D6, placement).
                 desks_running: Number.isInteger(sensors.computer_desks) ? sensors.computer_desks : null,
@@ -780,6 +787,9 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
                 // How fast its last model answered there (Link v0.29.0's ai plugin): for choosing where a model runs.
                 ai_speed: typeof sensors.ai_tokens_per_s === 'number' && sensors.ai_tokens_per_s > 0 && typeof sensors.ai_model === 'string'
                     ? { model: sensors.ai_model.slice(0, 120), tokens_per_s: sensors.ai_tokens_per_s } : null,
+                // Own use, sharing and the desktop as three separate rows (plan card 15 AW-03, Link's ai.uses), each with
+                // the Link's own sentence; a state only from a current reading. null: the Link does not report them.
+                ai_uses: aiUses(ai, sensors, { online: !!st.online, at: st.telemetry_at }, now()),
             } : null,
         };
     };
@@ -898,6 +908,13 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
     r.post('/machines/:id/screen/input', manage, wrap(async (req, res) => {
         const { device, subject } = await screenOwner(req);
         res.json({ machine_id: device.id, ...(await machineScreen.input(device, subject, req.body || {})) });
+    }));
+    // "Take over" / "Give back" the desk on show (plan item 22): the agent's browser steps there wait while the person
+    // holds it. As the owner only (screen_stream is not a bot.command@1 kind); the machine checks the desk is on show.
+    r.post('/machines/:id/screen/hold', manage, wrap(async (req, res) => {
+        const { device, subject, principal } = await screenOwner(req);
+        const desk = req.body?.desk == null ? undefined : String(req.body.desk);
+        res.json({ machine_id: device.id, ...(await machineScreen.hold(device, subject, principal, req.body?.take, { desk })) });
     }));
     // Official or community (12-13, the owner: "only owner rank should be able to mark a node official"). An official
     // machine is OpenVibe's own: Run places everyone's work there by default; a community machine only takes the work of

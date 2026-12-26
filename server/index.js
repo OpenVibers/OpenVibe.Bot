@@ -34,7 +34,7 @@ async function main() {
     const valkey = createValkey({ url: config.valkey.url, prefix: config.valkey.prefix });
 
     const app = createApp({ config, db, valkey, registry });
-    const { domain, keys, outbox, usage, meter, hub, offers, sim, onvif, routines, webhooks, claims, setupKeys, stageTape } = app.locals;
+    const { domain, keys, outbox, usage, meter, hub, offers, sim, onvif, routines, webhooks, claims, setupKeys, stageTape, traffic } = app.locals;
     keys.start().catch(() => { /* logged by the JWKS client */ });
 
     const timers = [];
@@ -48,6 +48,7 @@ async function main() {
         every(1000, async () => { for (const robotId of await domain.queue.sweep()) hub.broadcast(robotId); });
         timers.push(require('./jobs/args-end').start(db));   // ended jobs' long arguments leave their rows
         every(60 * 1000, () => require('./jobs/store').sweepInputs(db, Date.now()));   // inline input copies past their job's ttl (server/jobs/input-refs.js)
+        every(60 * 1000, async () => { const n = await require('./jobs/store').endLost(db, Date.now()); if (n) console.warn(`[Bot] ${n} job(s) ended: their machine never said how`); });
         outbox.start();
         usage.start();
         routines.start();   // scheduled routines (server/routines.js)
@@ -111,13 +112,23 @@ async function main() {
             () => meter.close().catch(() => {}),
             () => { if (subscriptions) subscriptions.stop(); },
         ],
-        close: [
-            async () => { if (telemetryRetention) await telemetryRetention.stop(); await telemetry.stop(); },
-            () => db.close().catch(() => {}),
-            () => valkey && valkey.close().catch(() => {}),
-        ],
+        close: closeSteps({ telemetryRetention, telemetry, db, valkey, traffic }),
     });
     return { app, server, shutdown };
+}
+
+/**
+ * What the graceful stop closes once the server has drained, in order. Request analytics is last: its final batch
+ * waits for nothing else and the SDK holds it to its own stopMs (1 s), so it never eats the deadline the steps before
+ * it need.
+ */
+function closeSteps({ telemetryRetention, telemetry, db, valkey, traffic }) {
+    return [
+        async () => { if (telemetryRetention) await telemetryRetention.stop(); await telemetry.stop(); },
+        () => db.close().catch(() => {}),
+        () => valkey && valkey.close().catch(() => {}),
+        () => traffic?.stop(),
+    ];
 }
 
 if (require.main === module) {
@@ -127,4 +138,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main };
+module.exports = { main, closeSteps };

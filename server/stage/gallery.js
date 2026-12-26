@@ -14,17 +14,28 @@
  *                                             gate (plan 368: a switch, an approved model, a daily budget, all off by
  *                                             default) → { available: true } or { available: false, code, reason }.
  *                                             Anything but a plain yes (Design down, a broken answer) is a no.
+ *   picture({ token, prompt })                one picture for the owner's stage: POST <design>/api/v1/stage-art/picture
+ *                                             with their own Network token. Design checks the gate, prices it, keeps it
+ *                                             within the budget and makes it; Bot then fetches the picture (public
+ *                                             HTTPS only) → { ok: true, bytes, credit } or { ok: false, status, code,
+ *                                             reason } with Design's own words.
  *
  * Design shows the code as text and never runs it; a copy taken here is checked again before it plays.
  */
+const { fetchPublic } = require('../net/fetch-public');
+
 const GAME_DOC = 'bot.stage-game@1';
 const LISTING_ID = /^[A-Za-z0-9_-]{3,120}$/;
 const TIMEOUT_MS = 8000;
 const ART_TIMEOUT_MS = 4000;
 const ART_CODE = /^[a-z][a-z_]{0,39}$/;
 const ART_DOWN = Object.freeze({ available: false, code: 'unavailable', reason: 'OpenVibe.Design did not answer, so Make art is off for now.' });
+// Longer than Design's own worst case (a free quote, then the make, each up to its 120 s AI deadline): giving up first
+// would lose a picture Design made and counted.
+const PICTURE_TIMEOUT_MS = 300_000;
+const PICTURE_MAX_BYTES = 1024 * 1024;
 
-function createStageGallery({ config, fetchImpl = globalThis.fetch, log = console } = {}) {
+function createStageGallery({ config, fetchImpl = globalThis.fetch, fetchUrl = fetchPublic, log = console } = {}) {
     const base = String((config.design && config.design.url) || 'https://openvibe.design').replace(/\/+$/, '');
     const publicBase = String((config.design && config.design.publicUrl) || 'https://openvibe.design').replace(/\/+$/, '');
 
@@ -104,7 +115,42 @@ function createStageGallery({ config, fetchImpl = globalThis.fetch, log = consol
         }
     }
 
-    return { share, listing, search, url, origin, art };
+    /**
+     * Design decides and counts the money; Bot only asks as the person and keeps what comes back. Only a 201 with a
+     * picture is a picture: an error, a broken answer or no answer is a refusal, never a success.
+     */
+    async function picture({ token, prompt }) {
+        if (!token) return { ok: false, status: 401, code: 'sign_in', reason: 'Sign in again to make a picture.' };
+        let r;
+        try {
+            r = await call('POST', '/api/v1/stage-art/picture', { token, body: { prompt }, timeoutMs: PICTURE_TIMEOUT_MS });
+        } catch (e) {
+            log.warn(`[Bot] stage art picture: ${e.message}`);
+            return { ok: false, status: 504, code: 'unavailable', reason: 'OpenVibe.Design did not answer. If the picture was made, its price stays counted, so wait a few minutes before you try again.' };
+        }
+        const o = r.out && typeof r.out === 'object' ? r.out : null;
+        const m = r.status === 201 && o && o.ok === true && Array.isArray(o.media) ? o.media[0] : null;
+        if (m && typeof m.url === 'string') {
+            const credit = typeof m.credit === 'string' ? m.credit.slice(0, 120) : null;
+            try {
+                return { ok: true, bytes: (await fetchUrl(m.url, { maxBytes: PICTURE_MAX_BYTES, timeoutMs: 30_000 })).bytes, credit };
+            } catch (e) {
+                log.warn(`[Bot] stage art picture fetch: ${e.message}`);
+                return { ok: false, status: 502, code: 'not_kept', reason: `The picture was made, but Bot could not get it (${e.message}). It is at ${m.url.slice(0, 300)}` };
+            }
+        }
+        if (r.ok || !o) return { ok: false, status: 502, code: 'unavailable', reason: 'OpenVibe.Design could not make the picture just now. Try again later.' };
+        const code = typeof o.code === 'string' ? o.code.replace(/^stage_art\./, '') : '';
+        const said = typeof o.reason === 'string' && o.reason.trim() ? o.reason : o.detail;
+        return {
+            ok: false,
+            status: r.status >= 400 && r.status < 600 ? r.status : 502,
+            code: ART_CODE.test(code) ? code : 'refused',
+            reason: typeof said === 'string' && said.trim() ? said.trim().slice(0, 200) : 'The picture could not be made.',
+        };
+    }
+
+    return { share, listing, search, url, origin, art, picture };
 }
 
 // ── Sharing and taking a game: the same steps for the Stage page, the API, the listing's "Use on your robot" and agents ──

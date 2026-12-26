@@ -14,6 +14,30 @@ function aiOf(capabilities) {
     return null;
 }
 
+/**
+ * Whether a machine's models are offered to the network (OpenVibe Link ai plugin 0.3.0): the owner turned on "Offer to
+ * the network" and the offer names its models. The one rule for both the gate (api/v1.js communityAi) and what the
+ * machines page says about sharing (machine-ai-uses.js).
+ */
+function offersToNetwork(ai) {
+    const offer = isObj(ai) ? ai.offer : null;
+    return Boolean(isObj(offer) && offer.enabled === true && Array.isArray(offer.models) && offer.models.length);
+}
+
+/**
+ * A machine's declared capabilities as they may leave Bot outside its machine view: without the ai plugin's raw `uses`
+ * (plan card 15 AW-03). Its unchecked sentences may say where prompts go; they leave only as machineOut's checked
+ * computer.ai_uses (machine-ai-uses.js). Everything else stays as declared.
+ */
+function withoutUses(capabilities) {
+    if (!isObj(capabilities)) return capabilities;
+    const strip = (ai) => (isObj(ai) && 'uses' in ai ? (({ uses, ...rest }) => rest)(ai) : ai);
+    let out = capabilities;
+    if (isObj(out.ai) && isObj(out.ai.ai) && 'uses' in out.ai.ai) out = { ...out, ai: { ...out.ai, ai: strip(out.ai.ai) } };
+    if (isObj(out.computer) && isObj(out.computer.ai) && 'uses' in out.computer.ai) out = { ...out, computer: { ...out.computer, ai: strip(out.computer.ai) } };
+    return out;
+}
+
 /** The computer kinds a machine offers: its computer plugin's capabilities, with its models from the ai plugin. */
 function computerCaps(capabilities) {
     const c = isObj(capabilities) && isObj(capabilities.computer) ? capabilities.computer : null;
@@ -22,4 +46,4 @@ function computerCaps(capabilities) {
     return ai && !isObj(c.ai) ? { ...c, ai } : c;
 }
 
-module.exports = { aiOf, computerCaps };
+module.exports = { aiOf, computerCaps, offersToNetwork, withoutUses };

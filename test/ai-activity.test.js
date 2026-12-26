@@ -62,16 +62,36 @@ function eventsAccepts(env, service) {
     assert.match(env.trace_id, /^[0-9a-f]{32}$/);
     assert.strictEqual(eventsAccepts(env, 'bot'), null, 'Events accepts the envelope from Bot');
 
-    // Bot's migrations: one number each, so main's 0054-0056 and the public-work column never share a number (a shared
-    // number orders by name and leaves one of the two unapplied where the other already ran).
+    // Bot's migrations: one number each, and the public-work column numbered after every migration main had when it
+    // merged (0058, 0059): the SDK refuses a migration older than one already applied, so a lower number stops boot
+    // on a database that ran main's. Proven at the boundary: a database migrated with only the files numbered below
+    // the public-work one (main's included) takes it on the next boot.
     {
         const fs = require('fs');
+        const os = require('os');
+        const path = require('path');
+        const { createTestDb } = require('openvibe-sdk/testing');
         const { MIGRATIONS } = require('../server/db');
-        const numbers = fs.readdirSync(MIGRATIONS).filter((f) => /^\d{4}_.*\.sql$/.test(f)).map((f) => f.slice(0, 4));
+        const files = fs.readdirSync(MIGRATIONS).filter((f) => /^\d{4,}_.*\.sql$/.test(f)).sort();
+        const numbers = files.map((f) => f.split('_')[0]);
         const twice = numbers.filter((n, i) => numbers.indexOf(n) !== i);
         assert.deepStrictEqual(twice, [], `each migration number is used once: ${twice.join(', ')}`);
-        const publicWork = fs.readdirSync(MIGRATIONS).filter((f) => /public_work/.test(f));
-        assert.deepStrictEqual(publicWork, ['0057_job_public_work.sql'], 'the public-work column comes after main\'s 0056');
+        const publicWork = files.filter((f) => /public_work/.test(f));
+        assert.deepStrictEqual(publicWork, ['0060_job_public_work.sql']);
+        for (const mains of ['0058_job_args_inline.sql', '0059_machine_desk_holds.sql']) {
+            assert.ok(files.includes(mains) && mains < publicWork[0], `${publicWork[0]} comes after main's ${mains}`);
+        }
+        const below = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-public-work-'));
+        try {
+            for (const f of files.filter((f) => f < publicWork[0])) fs.copyFileSync(path.join(MIGRATIONS, f), path.join(below, f));
+            const { db, close } = await createTestDb({ service: 'bot', store: 'pglite', migrations: below, log: { log() {}, warn() {} } });
+            try {
+                fs.copyFileSync(path.join(MIGRATIONS, publicWork[0]), path.join(below, publicWork[0]));
+                const out = await db.migrate({ dir: below, log: { log() {}, warn() {} } });
+                assert.deepStrictEqual(out.applied.map((m) => m.id), [publicWork[0].split('_')[0]], 'the next boot applies the public-work column');
+                assert.ok(await db.maybe("SELECT 1 FROM information_schema.columns WHERE table_name = 'run_jobs' AND column_name = 'public_work'"));
+            } finally { await close(); }
+        } finally { fs.rmSync(below, { recursive: true, force: true }); }
     }
 
     // The switch is off by default, and an off (or consent-less) producer never asks or queues.
@@ -185,7 +205,8 @@ function eventsAccepts(env, service) {
         assert.deepStrictEqual(ev.payload.counts, { actions: 1, minutes: 2 }, 'positive-partial-minute: the 61 s job counts 2 started minutes');
         assert.ok(validate('ai.activity@1', ev.payload).valid);
         assert.strictEqual(ev.visibility, 'internal');
-        assert.deepStrictEqual(ev.subject, { type: 'service', id: 'bot' });
+        // Bot itself, never the job (main #887): Events answers anything else 403 events.activity_metadata.
+        assert.deepStrictEqual([ev.actor, ev.subject], [{ type: 'service', id: 'bot' }, { type: 'service', id: 'bot' }]);
         assert.strictEqual(ev.payload.actor, null);
         assert.match(ev.timestamp, /:00\.000Z$/, 'the envelope timestamp is minute-rounded');
         assert.strictEqual(ev.timestamp, ev.payload.at);
@@ -311,7 +332,8 @@ function eventsAccepts(env, service) {
         const scored = await activities();
         assert.strictEqual(scored.length, before + 1);
         const ev = scored.at(-1);
-        assert.deepStrictEqual(ev.subject, { type: 'service', id: 'bot' });
+        // Bot itself, never the job (main #887): Events answers anything else 403 events.activity_metadata.
+        assert.deepStrictEqual([ev.actor, ev.subject], [{ type: 'service', id: 'bot' }, { type: 'service', id: 'bot' }]);
         assert.strictEqual(ev.payload.kind, 'agent_work');
         assert.strictEqual(ev.payload.actor, null);
         assert.deepStrictEqual(ev.payload.counts, { actions: 1, minutes: 2 });
