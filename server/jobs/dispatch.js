@@ -346,7 +346,7 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // The owner's own-work jobs and failed/limited exits emit nothing, and nobody is named:
             // Bot cannot verify Network's consent switches, so actor stays null.
             if (store.stateOfExit(msg.reason, msg.code) === 'succeeded' && servesOthers(await liveDevice(t, row.node_id))) {
-                await emitActivityIn(t, { type: 'job', id: row.id }, {
+                await emitActivityIn(t, {
                     kind: 'agent_work', site: 'bot',
                     at: new Date(Math.floor(now() / 60000) * 60000).toISOString(),
                     counts: { actions: 1, minutes: Math.ceil(wallMs / 60000) },
