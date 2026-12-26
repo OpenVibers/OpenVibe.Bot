@@ -20,11 +20,12 @@
  */
 const { validate } = require('openvibe-contracts');
 const { json } = require('../util');
+const { LOST } = require('./store');
 
 const CONTRACT = 'platform.resource-offer@1';
 const CLASSES = new Set(['function', 'code', 'browser', 'linux', 'desktop', 'gpu']);
 
-/** A worker's free slots by runtime class: Link's max_jobs minus the jobs Bot already holds on that device. */
+/** A worker's free slots by runtime class: Link's max_jobs minus the jobs Bot already holds on that device (a lost one holds none). */
 function workerCapacity(worker, classes, active, nodeId) {
     const max = Number(worker && worker.max_jobs);
     if (!Number.isSafeInteger(max) || max < 0) return undefined;
@@ -67,8 +68,8 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
              ORDER BY d.id`);
         const at = new Date(now()).toISOString();
         const active = new Map();
-        const counts = await db.many(`SELECT node_id, class, COUNT(*)::int AS n FROM run_jobs
-            WHERE state IN ('queued', 'placed', 'running') AND node_id IS NOT NULL GROUP BY node_id, class`);
+        const counts = await db.many(`SELECT node_id, class, COUNT(*)::int AS n FROM run_jobs r
+            WHERE state IN ('queued', 'placed', 'running') AND node_id IS NOT NULL AND NOT ${LOST('r', '$1')} GROUP BY node_id, class`, [now()]);
         for (const r of counts) active.set(`${r.node_id}\0${r.class}`, Number(r.n) || 0);
         const offers = [];
         for (const row of rows) {

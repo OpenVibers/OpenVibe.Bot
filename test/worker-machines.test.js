@@ -79,6 +79,21 @@ const { boot, check, done } = require('./helpers/app');
         const ok = await send(`user:${alex.subject}`);
         assert.strictEqual(ok.sent, true);
         assert.deepStrictEqual((await offers.build()).find((o) => o.node_id === mine.deviceId).capacity, { workers: { code: 1 } }, 'an active job reduces the reported free slots');
+        // A machine that restarts mid-job never says the job ended. Past its wall limit it holds no slot, and it ends
+        // (2026-12-23: fourteen such jobs left the shared node "full", and no Linux job ran anywhere for three days).
+        const free = async () => (await offers.build()).find((o) => o.node_id === mine.deviceId).capacity.workers.code;
+        const store = require('../server/jobs/store');
+        const id = ok.job ? ok.job.id : (await t.db.maybe('SELECT id FROM run_jobs WHERE node_id = $1', [mine.deviceId])).id;
+        const wall = Number((await store.get(t.db, id)).job.limits.wall_ms);
+        const running = async (startedMs) => { await t.db.exec("UPDATE run_jobs SET state = 'running', started_ms = $2 WHERE id = $1", [id, startedMs]); };
+        await running(Date.now() - wall);
+        assert.strictEqual(await free(), 1, 'a job at its limit still holds its slot: its machine is ending it');
+        assert.strictEqual(await store.endLost(t.db, Date.now()), 0);
+        await running(Date.now() - wall - 11 * 60_000);
+        assert.strictEqual(await free(), 2, 'a lost job holds no slot');
+        assert.strictEqual(await store.endLost(t.db, Date.now()), 1);
+        const lost = await store.get(t.db, id);
+        assert.deepStrictEqual([lost.state, lost.fault_code, lost.finished_at != null], ['failed', 'bot.job_lost', true]);
         for (const subject of [`user:${bob.subject}`, null, 'service:watch', alex.subject]) {
             await assert.rejects(send(subject), (e) => e.status === 403 && e.code === 'bot.not_owner', String(subject));
         }

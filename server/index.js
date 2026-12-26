@@ -48,6 +48,7 @@ async function main() {
         every(1000, async () => { for (const robotId of await domain.queue.sweep()) hub.broadcast(robotId); });
         timers.push(require('./jobs/args-end').start(db));   // ended jobs' long arguments leave their rows
         every(60 * 1000, () => require('./jobs/store').sweepInputs(db, Date.now()));   // inline input copies past their job's ttl (server/jobs/input-refs.js)
+        every(60 * 1000, async () => { const n = await require('./jobs/store').endLost(db, Date.now()); if (n) console.warn(`[Bot] ${n} job(s) ended: their machine never said how`); });
         outbox.start();
         usage.start();
         routines.start();   // scheduled routines (server/routines.js)
