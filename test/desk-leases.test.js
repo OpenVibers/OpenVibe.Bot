@@ -8,7 +8,9 @@ const assert = require('assert');
 const { boot, check, done } = require('./helpers/app');
 
 (async () => {
-    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0' } });
+    // This test checks lease states, not missed-heartbeat expiry. Give the fixture the same
+    // grace as worker-machines.test.js so a busy runner does not expire an open synthetic socket.
+    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0', BOT_OFFLINE_GRACE_MS: '30000' } });
     const alex = t.network.newUser('alex');   // runs a desk host for other people
     const bob = t.network.newUser('bob');     // uses it, and has a machine of his own
     const carol = t.network.newUser('carol');
@@ -37,7 +39,7 @@ const { boot, check, done } = require('./helpers/app');
         });
         const beat = setInterval(() => { try { c.send(frame('heartbeat', { t: Date.now() })); } catch { /* closed */ } }, Math.max(100, Math.floor(config.heartbeat_ms / 2)));
         c.ws.on('close', () => clearInterval(beat));
-        await poll(() => t.hub.computerOf(deviceId) !== null);
+        assert.ok(await poll(() => t.hub.computerOf(deviceId) !== null), 'fixture reports its machine state before the lease checks');
         return { c, deviceId };
     }
     const run = (cap = ['bot.desk.session']) => t.network.signService({ sub: 'svc:run', cap });
