@@ -28,10 +28,11 @@ const pageHtml = render.renderPanel({
     arrange: {
         catalog, parts: surface.partsOf(profile), layout: defaults, device: 'phone', signedIn: true, layoutSource: 'default',
         gallery: 'https://network.example/layouts?surface=bot.controls', openShared: '/panel/r1/arrange/open-shared',
-        src: '/shared/ov-arrange.js', save: '/panel/r1/arrange', suggest: '/panel/r1/arrange/suggest', share: '/panel/r1/arrange/share',
+        src: '/shared/ov-arrange.js', save: '/panel/r1/arrange', suggest: '/panel/r1/arrange/suggest', share: '/panel/r1/arrange/share', reset: '/panel/r1/arrange/reset',
     },
 });
-const calls = { save: null, suggest: null, hold: null };
+// hold / holdReset / holdShare: while an array, that request waits at the stub until a test releases it.
+const calls = { save: null, saves: 0, suggest: null, hold: null, holdReset: null, holdShare: null, noCore: false };
 // The public layouts the stub Network has, by link token: a = battery hidden, b = battery moved to row 6,
 // h = the hidden Stop in the stick's cells (the SDK allows it: a hidden part covers nothing), x = gone.
 const shared = (token) => {
@@ -59,6 +60,16 @@ const server = http.createServer((req, res) => {
         });
         return;
     }
+    if (req.method === 'POST' && (u.pathname === '/panel/r1/arrange/reset' || u.pathname === '/panel/r1/arrange/share')) {
+        const reset = u.pathname.endsWith('/reset'), held = reset ? calls.holdReset : calls.holdShare;
+        req.on('data', () => {});
+        req.on('end', () => {
+            const answer = () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(reset ? '{"ok":true}' : JSON.stringify({ ok: true, url: 'https://network.example/layouts/s/' + 'z'.repeat(32) })); };
+            if (held) return held.push(answer);
+            return answer();
+        });
+        return;
+    }
     if (req.method === 'POST' && (u.pathname === '/panel/r1/arrange' || u.pathname === '/panel/r1/arrange/suggest')) {
         let body = '';
         req.on('data', (c) => { body += c; });
@@ -74,7 +85,7 @@ const server = http.createServer((req, res) => {
                 stick.place = { x: 2, y: 0, w: 2, h: 2 };
                 return res.end(JSON.stringify({ ok: true, layout, summary: 'Stop is first, beside the stick.', reasons: [] }));
             }
-            calls.save = got;
+            calls.save = got; calls.saves++;
             if (calls.hold) return calls.hold.push(() => res.end('{"ok":true}'));
             return res.end('{"ok":true}');
         });
@@ -85,6 +96,7 @@ const server = http.createServer((req, res) => {
         const file = path.join(__dirname, '..', 'public', u.pathname.slice('/panel/'.length));
         if (fs.existsSync(file)) { res.writeHead(200, { 'content-type': file.endsWith('.css') ? 'text/css' : 'application/javascript' }); return res.end(fs.readFileSync(file)); }
     }
+    if (calls.noCore && u.pathname === '/shared/ov-arrange-core.js') { res.writeHead(404); return res.end('no'); }
     if (u.pathname.startsWith('/shared/')) {
         const file = path.join(sharedRoot, u.pathname.slice('/shared/'.length));
         if (fs.existsSync(file) && fs.statSync(file).isFile()) { res.writeHead(200, { 'content-type': file.endsWith('.css') ? 'text/css' : 'application/javascript' }); return res.end(fs.readFileSync(file)); }
@@ -163,11 +175,55 @@ const server = http.createServer((req, res) => {
         assert.match(await evalv(linkStatus), /Save to keep/, 'the hidden-overlap preview opens');
         assert.deepEqual((await partOf('stop')).place, (await partOf('stick')).place);
         assert.equal((await partOf('stop')).visible, false);
+        // hidden-overlap-save: the editor's own Save judges it by the same rules, so what opened can be saved.
+        assert.equal(await evalv(`document.querySelector('.ov-arrange-bar [data-save]').disabled`), false, 'the hidden-overlap preview is saveable');
+        calls.saves = 0;
+        await evalv(`document.querySelector('.ov-arrange-bar [data-save]').click()`);
+        assert.ok(await until(`document.querySelector('.ov-arrange-bar [data-status]').textContent.startsWith('Saved')`), 'the hidden-overlap layout was saved: ' + await evalv(`document.querySelector('.ov-arrange-bar [data-status]').textContent`));
+        assert.equal(calls.saves, 1, 'Save posted the hidden-overlap layout once');
+        assert.deepEqual(calls.save.layout.parts.find(p => p.id === 'stop').place, calls.save.layout.parts.find(p => p.id === 'stick').place);
+        calls.save = null;
         // A visible part over Stop is still refused by the same rules.
         assert.equal(sdk.validate(catalog, { ...shared('h'.repeat(32)), parts: shared('h'.repeat(32)).parts.map(p => p.id === 'stop' ? { ...p, visible: true } : p) }).ok, false);
         await openLink('a');
         assert.ok(await until(`${linkStatus}.includes('Save to keep')`), 'back to an ordinary preview');
         assert.equal(calls.save, null, 'opening layouts saves nothing');
+        // overlapping-acks: Save A is still pending when Reset resolves, then B is read. B waits for A too: A's answer
+        // must not mark B saved (Save stays on, no "Saved." for B) and B lands on the parts.
+        await evalv(`window.__said = []; new MutationObserver(() => window.__said.push(document.querySelector('.ov-arrange-bar [data-status]').textContent)).observe(document.querySelector('.ov-arrange-bar [data-status]'), { childList: true, characterData: true, subtree: true })`);
+        const holdsOf = async (list) => { const end = Date.now() + 8000; while (Date.now() < end) { if (list().length) return true; await wait(50); } return false; };
+        calls.hold = []; calls.holdReset = [];
+        await evalv(`document.querySelector('.ov-arrange-bar [data-save]').click()`);
+        assert.ok(await holdsOf(() => calls.hold), 'Save of A is pending');
+        await evalv(`document.querySelector('.ov-arrange-bar [data-reset]').click()`);
+        assert.ok(await holdsOf(() => calls.holdReset), 'Reset is pending');
+        const resets = calls.holdReset; calls.holdReset = null; resets.forEach((end) => end());
+        assert.ok(await until(`document.querySelector('.ov-arrange-bar [data-status]').textContent.startsWith('Reset to the default.')`), 'Reset resolved before Save A');
+        await openLink('b');
+        assert.ok(await until(`${linkStatus}.includes('Waiting for')`), 'B waits for Save A, which is still pending');
+        assert.notEqual((await partOf('battery')).place.y, 6, 'B is not on the parts while A is pending');
+        const saves = calls.hold; calls.hold = null; saves.forEach((end) => end());
+        assert.ok(await until(`${linkStatus}.includes('Save to keep')`), 'B opened after A ended');
+        assert.equal((await partOf('battery')).place.y, 6, 'B is on the parts');
+        assert.equal(await evalv(`document.querySelector('.ov-arrange-bar [data-save]').disabled`), false, 'Save stays on for B after A\'s answer');
+        assert.match(await evalv(`document.querySelector('.ov-arrange-bar [data-status]').textContent`), /^Shared layout open/, 'the editor does not say Saved for B');
+        // late-share: Share of A is pending when B is read: A's link and "Shared" must not appear over B.
+        calls.holdShare = [];
+        await evalv(`document.querySelector('.ov-arrange-bar [data-share]').click()`);
+        assert.ok(await holdsOf(() => calls.holdShare), 'Share is pending');
+        await openLink('a');
+        assert.ok(await until(`${linkStatus}.includes('Waiting for')`), 'the next preview waits for Share');
+        const shares = calls.holdShare; calls.holdShare = null; shares.forEach((end) => end());
+        assert.ok(await until(`${linkStatus}.includes('Save to keep')`), 'the preview opened after Share ended');
+        calls.save = null;
+        await evalv(`document.querySelector('.ov-arrange-bar [data-save]').click()`);
+        assert.ok(await until(`document.querySelector('.ov-arrange-bar [data-status]').textContent.startsWith('Saved')`), 'the preview was saved');
+        assert.equal(calls.save.layout.parts.find(p => p.id === 'battery').visible, false, 'what was saved is the preview, not the shared arrangement');
+        const said = await evalv(`window.__said`);
+        const openedAt = said.map((t, i) => /^Shared layout open/.test(t) ? i : -1).filter((i) => i >= 0).pop();
+        assert.ok(!said.slice(openedAt + 1).some((t) => /^Shared\. Anyone/.test(t)), 'no "Shared" for the old arrangement after the preview opened: ' + JSON.stringify(said.slice(openedAt)));
+        assert.equal(await evalv(`document.querySelectorAll('.ov-arrange-share').length`), 0, 'no share link for the arrangement the preview replaced');
+        calls.save = null;
         await evalv(`document.querySelector('${linkTools}').open = false`);
         await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
         // Stop is off by default; the Arrange palette adds it as one ordinary part.
@@ -205,6 +261,22 @@ const server = http.createServer((req, res) => {
         assert.ok(await p2until(`!!document.querySelector('.widgets[data-ov-arranged]')`), 'the migrated layout is drawn on the parts');
         assert.equal(JSON.parse(await p2.evaluate(`document.getElementById('ov-arrange-data').textContent`)).layoutSource, 'default', 'the page was drawn from the default before the migration');
         await p2.close();
+
+        // hidden-overlap-save without the SDK core (a product without the sibling): the editor falls back to its own
+        // rules, which count hidden parts. The panel hands it the same rules it used to open the preview.
+        calls.noCore = true; calls.save = null; calls.saves = 0;
+        const p3 = await h.openPage(browser, await browser.newContext(), { width: 390, height: 800 });
+        const p3until = async (expr) => { const end = Date.now() + 8000; while (Date.now() < end) { const v = await p3.evaluate(expr); if (v) return v; await wait(50); } return false; };
+        await p3.goto(base + '/panel/r1', { quietMs: 150, maxMs: 8000 });
+        await p3.evaluate(`document.querySelector('[data-arrange]').click()`);
+        assert.ok(await p3until(`!!window.ovArrange && !!document.querySelector('.bot-layout-links')`), 'Arrange opens without the SDK core');
+        assert.equal(await p3.evaluate(`!!window.OVArrangeCore`), false, 'the SDK core is not there');
+        await p3.evaluate(`(() => { const t = document.querySelector('.bot-layout-links'); t.querySelector('input').value = 'https://network.example/layouts/s/${'h'.repeat(32)}'; t.querySelector('form').requestSubmit(); })()`);
+        assert.ok(await p3until(`document.querySelector('.bot-layout-links [role=status]').textContent.includes('Save to keep')`), 'the hidden-overlap preview opens without the core');
+        await p3.evaluate(`document.querySelector('.ov-arrange-bar [data-save]').click()`);
+        assert.ok(await p3until(`document.querySelector('.ov-arrange-bar [data-status]').textContent.startsWith('Saved')`), 'it saves without the core: ' + await p3.evaluate(`document.querySelector('.ov-arrange-bar [data-status]').textContent`));
+        assert.equal(calls.saves, 1, 'Save posted the hidden-overlap layout once');
+        await p3.close();
 
         console.log('arrange-browser: Arrange on the panel, grid move, Save to the panel route, AI preview and Keep, and the pad store migrated once');
     } finally {

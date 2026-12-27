@@ -1309,12 +1309,21 @@
             const { data } = got;
             const surfaceEl = document.querySelector('#panel .widgets[data-ov-surface]') || document.querySelector('#panel .bot-overlay[data-ov-surface]') || document.querySelector('#panel .bot-compact[data-ov-surface]');
             if (!surfaceEl) { opening = false; return; }
-            // The Save or Reset the editor is waiting on. When it ends the editor marks itself saved, so a shared
-            // layout read meanwhile is applied only after that, and stays saveable.
-            let pending = null;
-            const track = (run) => { pending = run; const clear = () => { if (pending === run) pending = null; }; run.then(clear, clear); return run; };
+            // Every Save, Reset and Share the editor is waiting on, not only the latest: when each ends the editor
+            // marks itself saved or says "Shared", so a shared layout read meanwhile is applied only after all of
+            // them, and stays saveable and unannounced-over.
+            const pending = new Set();
+            const track = (run) => { pending.add(run); const clear = () => { pending.delete(run); }; run.then(clear, clear); return run; };
+            // The SDK's rules, as the server reads them: a hidden part covers nothing. Without the SDK core the
+            // editor's fallback would count hidden parts, so it only sees the visible ones. The editor's own Save and
+            // Share use the same check as the preview, so a layout that opened can be saved.
+            const rules = (catalog, layout, device) => {
+                const core = window.OVArrangeCore || (window.OVArrange && window.OVArrange.core);
+                return core && typeof core.validate === 'function' ? core.validate(catalog, layout, device)
+                    : window.OVArrange.validate(catalog, { ...layout, parts: (layout.parts || []).filter((p) => p && p.visible !== false) });
+            };
             window.ovArrange = window.OVArrange.open({
-                surface: surfaceEl, catalog: data.catalog, layout: data.layout, device: data.device,
+                surface: surfaceEl, catalog: data.catalog, layout: data.layout, device: data.device, validate: rules,
                 defaults: () => data.defaultLayout && JSON.parse(JSON.stringify(data.defaultLayout)),
                 onSave: (layout) => track((async () => {
                     const out = await post(data.save, { surface: data.surface, device: data.device, catalog: data.catalog, layout });
@@ -1322,11 +1331,11 @@
                     return out;
                 })()),
                 onAsk: async (words, request) => post(data.suggest, { surface: data.surface, device: data.device, words, layout: request.layout, catalog: data.catalog }),
-                onShare: async (layout) => {
+                onShare: (layout) => track((async () => {
                     const out = await post(data.share, { surface: data.surface, device: data.device, catalog: data.catalog, layout });
                     data.layout = layout; got.el.textContent = JSON.stringify(data); saved = true;
                     return out;
-                },
+                })()),
                 onReset: () => track((async () => {
                     const out = await post(data.reset, { surface: data.surface, device: data.device });
                     data.layout = window.ovArrange.layout(); data.layoutSource = 'default'; got.el.textContent = JSON.stringify(data); saved = true;
@@ -1353,9 +1362,9 @@
                     open.disabled = true; status.textContent = 'Opening layout…';
                     try {
                         const out = await post(data.openShared, { link: input.value.trim(), device: data.device });
-                        if (pending) status.textContent = 'Waiting for Save to finish…';
-                        // A macrotask after the save settles, so the editor's own "Saved" step has run first.
-                        while (pending) { await pending.catch(() => {}); await new Promise((done) => setTimeout(done, 0)); }
+                        if (pending.size) status.textContent = 'Waiting for Save, Reset or Share to finish…';
+                        // A macrotask after they settle, so the editor's own "Saved" or "Shared" step has run first.
+                        while (pending.size) { await Promise.allSettled([...pending]); await new Promise((done) => setTimeout(done, 0)); }
                         if (!tools.isConnected || window.ovArrange !== editorial) return;
                         if (JSON.stringify(before) !== JSON.stringify(editorial.layout())) throw new Error('The arrangement changed. Open the link again to replace it.');
                         // Borrow appearance only, not the author, sharing policy, key bindings or gamepad bindings.
@@ -1364,13 +1373,11 @@
                             const source = parts.get(p.id);
                             return source ? { ...p, place: source.place, style: source.style, visible: source.visible !== false } : { ...p, visible: false };
                         }) };
-                        // The SDK's rules, as the server read them: a hidden part covers nothing. Without the SDK core
-                        // the editor's fallback would count hidden parts, so it only sees the visible ones.
-                        const core = window.OVArrangeCore || editorial.core;
-                        const valid = core && typeof core.validate === 'function' ? core.validate(data.catalog, preview)
-                            : window.OVArrange.validate(data.catalog, { ...preview, parts: preview.parts.filter((p) => p.visible !== false) });
+                        const valid = rules(data.catalog, preview, data.device);
                         if (!valid.ok) throw new Error('This layout is not for this panel and device.');
                         editorial.apply(preview);
+                        // A share link made before this is for the arrangement it replaced.
+                        for (const box of document.querySelectorAll('.ov-arrange-bar .ov-arrange-share')) box.remove();
                         bar.querySelector('[data-save]').disabled = false;
                         const stop = bar.querySelector('[data-add-stop]');
                         if (stop) { stop.disabled = preview.parts.some((p) => p.id === 'stop' && p.visible !== false); stop.textContent = stop.disabled ? 'Stop added' : 'Add Stop'; }
