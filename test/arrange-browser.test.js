@@ -12,6 +12,7 @@ const http = require('node:http');
 const h = require('openvibe-shared/browser-harness');
 const render = require('../server/web/render');
 const surface = require('../server/web/surface');
+const { readSharedLayout } = require('../server/web/layouts');
 const profile = require('../server/profiles/looi.json');
 if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) {
     console.log('arrange-browser: skipped (no Chrome; set CHROME_BIN)');
@@ -26,12 +27,28 @@ const pageHtml = render.renderPanel({
     robot, profile, role: 'owner', allowed_commands: allowed,
     arrange: {
         catalog, parts: surface.partsOf(profile), layout: defaults, device: 'phone', signedIn: true, layoutSource: 'default',
+        gallery: 'https://network.example/layouts?surface=bot.controls', openShared: '/panel/r1/arrange/open-shared',
         src: '/shared/ov-arrange.js', save: '/panel/r1/arrange', suggest: '/panel/r1/arrange/suggest', share: '/panel/r1/arrange/share',
     },
 });
 const calls = { save: null, suggest: null };
 const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
+    if (req.method === 'POST' && u.pathname === '/panel/r1/arrange/open-shared') {
+        let text = ''; req.on('data', c => { text += c; });
+        req.on('end', async () => {
+            const { link, device } = JSON.parse(text), layout = structuredClone(defaults);
+            layout.parts.find(p => p.id === 'battery').visible = false;
+            const fetchImpl = async url => url.endsWith('/' + 'x'.repeat(32)) ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => ({ layout }) };
+            try {
+                const parts = await readSharedLayout({ config: { network: { url: 'https://network.example' } }, catalog, device, link, fetchImpl });
+                res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ parts }));
+            } catch (e) {
+                res.writeHead(422, { 'content-type': 'application/json' }); res.end(JSON.stringify({ detail: e.message }));
+            }
+        });
+        return;
+    }
     if (req.method === 'POST' && (u.pathname === '/panel/r1/arrange' || u.pathname === '/panel/r1/arrange/suggest')) {
         let body = '';
         req.on('data', (c) => { body += c; });
@@ -80,6 +97,35 @@ const server = http.createServer((req, res) => {
         assert.ok(await until(`!!window.OVArrange && !!window.ovArrange`), 'Arrange loads the editor and opens it');
         if (!await until(`!!document.querySelector('[data-ov-custom]')`)) console.log('DEBUG', await evalv(`JSON.stringify({custom: !!document.querySelector('[data-ov-custom]'), surfaces: [...document.querySelectorAll('[data-ov-surface]')].map(e=>e.className+':'+e.getAttribute('data-ov-custom')), bar: !!document.querySelector('.ov-arrange-bar'), status: document.querySelector('.ov-arrange-status') && document.querySelector('.ov-arrange-status').textContent, err: window.__err})`));
         assert.ok(await until(`!!document.querySelector('[data-ov-custom]')`), 'the editor applies the layout to the real surface');
+        // The real sheet exposes the filtered gallery and previews a public layout without saving.
+        const linkTools = '.bot-layout-links';
+        await evalv(`document.querySelector('${linkTools} summary').focus()`);
+        assert.equal(await evalv('document.activeElement.tagName'), 'SUMMARY');
+        await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+        await p.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        assert.ok(await until(`document.querySelector('${linkTools}').open`), 'keyboard opens layout choices');
+        const point = await evalv(`(() => {const r=document.querySelector('${linkTools} summary').getBoundingClientRect();return {x:r.x+20,y:r.y+r.height/2}})()`);
+        await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        assert.ok(await until(`!document.querySelector('${linkTools}').open`), 'touch closes layout choices');
+        for (const width of [390, 1280]) {
+            await p.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 700 });
+            for (const mode of ['dark', 'light']) {
+                await evalv(`document.documentElement.dataset.themeMode = '${mode}'; document.querySelector('${linkTools}').open = true`);
+                assert.equal(await evalv(`document.querySelector('${linkTools} a').href`), 'https://network.example/layouts?surface=bot.controls');
+                const bounds = await evalv(`[...document.querySelector('${linkTools}').querySelectorAll('summary,a,input,button')].map(el => { const r = el.getBoundingClientRect(); return [el.tagName, r.height, r.left, r.right, innerWidth]; })`);
+                assert.ok(bounds.every(([,h,l,r,w]) => h >= 44 && l >= 0 && r <= w), width + '/' + mode + ': tappable, within viewport: ' + JSON.stringify(bounds));
+            }
+        }
+        await evalv(`document.querySelector('${linkTools} input').value = 'https://network.example/layouts/s/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; document.querySelector('${linkTools} form').requestSubmit()`);
+        assert.ok(await until(`document.querySelector('${linkTools} [role=status]').textContent.includes('Save to keep')`), 'preview was opened by the editor');
+        assert.equal(await evalv(`window.ovArrange.layout().parts.find(p => p.id === 'battery').visible`), false);
+        assert.equal(calls.save, null, 'opening a layout does not save it');
+        await evalv(`document.querySelector('${linkTools} input').value = 'https://network.example/layouts/s/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; document.querySelector('${linkTools} form').requestSubmit()`);
+        assert.ok(await until(`document.querySelector('${linkTools} [role=status]').textContent.includes('no longer available')`), 'missing link explained');
+        assert.equal(await evalv(`window.ovArrange.layout().parts.find(p => p.id === 'battery').visible`), false, 'failed read leaves editor untouched');
+        await evalv(`document.querySelector('${linkTools}').open = false`);
+        await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
         // Stop is off by default; the Arrange palette adds it as one ordinary part.
         assert.ok(await evalv(`document.querySelector('[data-ov-part="stop"]').hidden`), 'Stop is hidden by default');
         assert.ok(await until(`!!document.querySelector('[data-add-stop]')`), 'the palette offers Stop');

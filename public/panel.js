@@ -1335,6 +1335,39 @@
             // just a plain button that sends the robot's own Stop (halt). The editor's Save keeps the change.
             const bar = document.querySelector('.ov-arrange-bar .ov-arrange-actions');
             const editorial = window.ovArrange;
+            if (bar && editorial && data.surface === 'bot.controls' && data.gallery && data.openShared) {
+                const tools = document.createElement('details');
+                tools.className = 'bot-layout-links';
+                tools.innerHTML = '<summary>Layouts</summary><a target="_blank" rel="noopener noreferrer">Browse control layouts</a><form><label>Shared layout link<input type="url" required autocomplete="off" placeholder="Paste a Network layout link"></label><button type="submit" class="ovk-btn ovk-btn--quiet">Open in editor</button></form><span role="status"></span>';
+                tools.querySelector('a').href = data.gallery;
+                bar.before(tools);
+                const form = tools.querySelector('form'), input = form.querySelector('input'), open = form.querySelector('button'), status = tools.querySelector('[role=status]');
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    if (open.disabled) return;
+                    const before = editorial.layout();
+                    open.disabled = true; status.textContent = 'Opening layout…';
+                    try {
+                        const out = await post(data.openShared, { link: input.value.trim(), device: data.device });
+                        if (!tools.isConnected || window.ovArrange !== editorial) return;
+                        if (JSON.stringify(before) !== JSON.stringify(editorial.layout())) throw new Error('The arrangement changed. Open the link again to replace it.');
+                        // Borrow appearance only, not the author, sharing policy, key bindings or gamepad bindings.
+                        const parts = new Map(out.parts.map((p) => [p.id, p]));
+                        const preview = { ...before, parts: before.parts.map((p) => {
+                            const source = parts.get(p.id);
+                            return source ? { ...p, place: source.place, style: source.style, visible: source.visible } : { ...p, visible: false };
+                        }) };
+                        const valid = window.OVArrange.validate(data.catalog, preview);
+                        if (!valid.ok) throw new Error('This layout is not for this panel and device.');
+                        editorial.apply(preview);
+                        bar.querySelector('[data-save]').disabled = false;
+                        const stop = bar.querySelector('[data-add-stop]');
+                        if (stop) { stop.disabled = preview.parts.some((p) => p.id === 'stop' && p.visible !== false); stop.textContent = stop.disabled ? 'Stop added' : 'Add Stop'; }
+                        status.textContent = 'Open in the editor. Save to keep it.';
+                    } catch (err) { status.textContent = err.message || 'Could not open the layout.'; }
+                    finally { open.disabled = false; }
+                });
+            }
             if (bar && editorial && (data.catalog.parts || []).some((p) => p.id === 'stop')) {
                 const add = document.createElement('button');
                 add.type = 'button'; add.className = 'ovk-btn ovk-btn--quiet'; add.dataset.addStop = 'true';
