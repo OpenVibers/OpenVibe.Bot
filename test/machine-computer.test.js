@@ -65,6 +65,7 @@ const { boundPage, MAX_PAGE } = require('../server/browser-content');
         assert.strictEqual(r.status, 200, r.text);
         assert.deepStrictEqual([r.json.result, r.json.data.stdout, r.json.machine_id], ['ack', 'hi\n', mine.deviceId]);
         assert.deepStrictEqual([r.json.delivery, r.json.retry.safe], ['delivered', false]);
+        assert.strictEqual(r.json.fault_code, undefined, 'success has no refusal code');
         const sent = seen.at(-1);
         assert.deepStrictEqual([sent.kind, sent.operator.role, sent.value.argv], ['exec', 'owner', ['echo', 'hi']]);
         assert.ok(sent.deadline_ms - Date.now() > 50000, 'a long reply window by default');
@@ -75,12 +76,19 @@ const { boundPage, MAX_PAGE } = require('../server/browser-content');
         assert.deepStrictEqual([again.json.delivery, again.json.retry.safe], ['delivered', false]);
     });
 
-    await check('an answer larger than 64 KB comes through; a refusal on the machine says why', async () => {
+    await check('an answer larger than 64 KB comes through', async () => {
         const big = await cmd(mine.deviceId, { kind: 'exec', value: { argv: ['cat', 'big'] } }, { user: alex });
         assert.deepStrictEqual([big.status, big.json.data.stdout.length], [200, 200 * 1024]);
-        const nack = await cmd(mine.deviceId, { kind: 'screen', value: {} }, { user: alex });
+    });
+
+    await check('a machine refusal keeps its typed fault code beside the message', async () => {
+        const nack = await cmd(mine.deviceId, { id: 'refusal-code', kind: 'screen', value: {} }, { user: alex });
         assert.deepStrictEqual([nack.status, nack.json.result, nack.json.reason], [200, 'nack', 'this machine allows observing only']);
+        assert.strictEqual(nack.json.fault_code, 'not_allowed');
         assert.deepStrictEqual([nack.json.delivery, nack.json.retry.safe], ['delivered', false], 'a machine refusal proves delivery');
+        const repeated = await cmd(mine.deviceId, { id: 'refusal-code', kind: 'screen', value: {} }, { user: alex });
+        assert.deepStrictEqual([repeated.json.result, repeated.json.cached, repeated.json.reason, repeated.json.fault_code], ['nack', true, 'not_allowed', 'not_allowed']);
+        assert.deepStrictEqual([repeated.json.delivery, repeated.json.retry.safe], ['delivered', false]);
     });
 
     await check('mouse and keyboard reach the machine as they were asked; a key is a key, never a command line', async () => {
