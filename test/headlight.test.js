@@ -93,6 +93,7 @@ require('../server/realtime');
         const r3 = await result(a, 'hl-3');
         assert.strictEqual(r3.result, 'nack');
         assert.strictEqual(r3.reason, 'LOOI is not connected over Bluetooth');
+        assert.strictEqual(r3.fault_code, undefined, 'non-computer receipt keeps its existing shape');
         // Telemetry is the only state the robot reports.
         dev.send({ type: 'telemetry', sensors: { p7_headlight: { commanded: true, pending: false, physical_state_verified: false } } });
         const st = await a.waitFor((m) => m.type === 'robot_state' && m.state.telemetry && m.state.telemetry.sensors && m.state.telemetry.sensors.p7_headlight);

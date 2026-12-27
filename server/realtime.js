@@ -1213,12 +1213,16 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         // A computer command's answer goes to its caller once; the cache keeps the result only (a repeated id gets
         // no data back), so 4096 cached results never hold 4096 screens. A headlight's tiny answer is kept so a
         // repeated id still says accepted/refused.
-        cacheResult(p.key, { result, reason: msg.fault_code || null, ...(p.kind === 'headlight' && data ? { data } : {}) });
+        // Keep the typed computer refusal separate from the caller-facing reason. The cache retains only
+        // the status/code, never the message or a computer answer's data.
+        const fault = p.computer && result === 'nack' && typeof msg.fault_code === 'string' && msg.fault_code
+            ? { fault_code: msg.fault_code } : {};
+        cacheResult(p.key, { result, reason: msg.fault_code || null, ...fault, ...(p.kind === 'headlight' && data ? { data } : {}) });
         if (result === 'ack' && (p.kind === 'actuator' || p.kind === 'ptz')) { lookAckAt.set(p.robotId, now()); noteLook(p.robotId, p.kind, p.value); }
         await recordAudit({ robotId: p.robotId, deviceId: p.deviceId, subject: p.subject, operatorKind: p.operatorKind, role: p.role, kind: p.kind, value: p.value, result, reason: msg.fault_code || null, latencyMs: latency });
         const message = (p.computer || p.kind === 'headlight' || p.kind === 'setting') && result === 'nack' && typeof msg.message === 'string' ? msg.message.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300) : null;
         meterAiCommand(p, result, msg);
-        sendFrame(p.conn, 'command_result', { id: p.opId, result, reason: message || msg.fault_code || null, latency_ms: latency, ...(data ? { data } : {}) });
+        sendFrame(p.conn, 'command_result', { id: p.opId, result, reason: message || msg.fault_code || null, ...fault, latency_ms: latency, ...(data ? { data } : {}) });
     }
 
     // A device may report a Stop held on the machine itself (the tray's own button or a driver's local stop).
@@ -1557,7 +1561,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
                         let frame; try { frame = JSON.parse(String(raw)); } catch { return; }
                         if (frame.type !== 'command_result') return;
                         const r = { id: frame.id != null ? String(frame.id) : null, result: frame.result };
-                        for (const k of ['code', 'reason', 'latency_ms', 'data']) if (frame[k] != null) r[k] = frame[k];
+                        for (const k of ['code', 'reason', 'fault_code', 'latency_ms', 'data']) if (frame[k] != null) r[k] = frame[k];
                         if (frame.cached) r.cached = true;
                         finish(r);
                     },
@@ -1573,7 +1577,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         const id = (msg.id != null ? String(msg.id) : prefixedId('op', now())).slice(0, 64);
         const key = `${subject}|machine|${id}`;
         const cached = results.get(key);
-        if (cached) return sendFrame(conn, 'command_result', { id, result: cached.result, reason: cached.reason, cached: true });
+        if (cached) return sendFrame(conn, 'command_result', { id, result: cached.result, reason: cached.reason, ...(cached.fault_code ? { fault_code: cached.fault_code } : {}), cached: true });
         if (inflight.has(key)) return sendFrame(conn, 'command_result', { id, result: 'refused', code: 'bot.command_pending', reason: 'the same command id is still in flight' });
         inflight.set(key, null);
         try {
