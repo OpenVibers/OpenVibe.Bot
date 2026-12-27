@@ -194,6 +194,8 @@ const allowedFor = (profile, role) => [...(DEFAULT_ALLOW[role] || []).filter((k)
         assert.strictEqual(page.status, 200);
         assert.strictEqual(page.headers.get('cache-control'), 'no-store');
         const html = await page.text();
+        const arrangement = JSON.parse(/id="ov-arrange-data">([^<]+)<\/script>/.exec(html)[1]);
+        assert.strictEqual(arrangement.author.name, 'Alex', 'layout author keeps display spelling');
         for (const w of ['drive', 'camera', 'latency']) assert.ok(html.includes(`data-widget="${w}"`), w);
         assert.ok(html.includes(`data-robot-id="${simId}"`) && html.includes('data-role="owner"'));
         const list = await (await get('/robots', alex)).text();

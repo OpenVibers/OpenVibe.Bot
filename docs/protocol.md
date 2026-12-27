@@ -794,3 +794,15 @@ idempotent repeat writes none. Commissioning writes `robot.commission` and uncom
 `robot.uncommission`, both as the owner. The outbox publishes `bot.robot.online`, `bot.robot.offline`,
 `bot.command.refused` — small payloads of ids, kinds and
 results, never a credential, a pairing code, a publish key or a WHIP URL.
+
+### Browser profile folder rollout
+
+Bot already stores the Link computer plugin's latest describe in
+`devices.capabilities.computer.browser`; `profile_folder` is a rollout label
+(`old`, `platform`, or `configured`), not a filesystem path.
+From a read-only Bot database session run `\i scripts/link-browser-profile-folders.sql`.
+It returns one aggregate row for non-revoked, non-phone Network Links plus
+credential-paired devices declaring a computer plugin; offline Links retain their last declaration.
+Missing or unrecognised labels count as unknown. The percentage is old / (old + platform + configured),
+rounded to two decimals, or NULL if none reported a known label. This is a last-declared rollout
+measure, not an online census. It adds no public endpoint, new data collection or device calls.
