@@ -1499,7 +1499,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
                 catalog, layout: stored || fallbackLayout, device,
                 signedIn: !!signedIn, layoutSource: stored ? 'account' : 'default', defaultLayout: fallbackLayout,
                 save: `/panel/${robot.id}/arrange`, suggest: `/panel/${robot.id}/arrange/suggest`, share: `/panel/${robot.id}/arrange/share`, reset: `/panel/${robot.id}/arrange/reset`,
-                author: req.viewer ? { name: req.viewer.username || req.viewer.name || 'Me' } : null,
+                author: req.viewer ? { name: req.viewer.name || req.viewer.username || 'Me' } : null,
             };
         } else {
             const catalog = surface.controlsCatalog(profile);
@@ -1512,7 +1512,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
                 catalog, parts: surface.partsOf(profile), layout: stored || fallbackLayout, device,
                 signedIn: !!signedIn, layoutSource: stored ? 'account' : 'default', src, defaultLayout: fallbackLayout,
                 save: `/panel/${robot.id}/arrange`, suggest: `/panel/${robot.id}/arrange/suggest`, share: `/panel/${robot.id}/arrange/share`, reset: `/panel/${robot.id}/arrange/reset`,
-                author: req.viewer ? { name: req.viewer.username || req.viewer.name || 'Me' } : null,
+                author: req.viewer ? { name: req.viewer.name || req.viewer.username || 'Me' } : null,
             };
         }
         res.type('html').send(renderPanel({
