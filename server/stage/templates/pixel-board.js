@@ -65,6 +65,24 @@ function centre(ctx, c, r) {
   const { cols, rows } = dims(ctx);
   return { x: AREA.left + (c + 0.5) * ((AREA.right - AREA.left) / cols), y: AREA.top + (r + 0.5) * ((AREA.bottom - AREA.top) / rows) };
 }
+// Every dot's place, worked out once for a board size and kept to 4 places (as Bot's tape keeps them): a full board's
+// view is 576 dots, and a step has 20 ms in all, its view and the words it is sent as included.
+const round4 = (v) => Math.round(v * 1e4) / 1e4;
+let grid = null;
+function gridOf(cols, rows, size) {
+  const key = cols + 'x' + rows + 'x' + size;
+  if (grid && grid.key === key) return grid;
+  const w = (AREA.right - AREA.left) / cols;
+  const h = (AREA.bottom - AREA.top) / rows;
+  const r = round4(h * 0.5 * size);
+  const faint = round4(h * 0.5 * size * 0.3);
+  const empty = [];
+  for (let row = 0; row < rows; row++) {
+    for (let c = 0; c < cols; c++) empty.push(Object.freeze({ id: c + ',' + row, x: round4(AREA.left + (c + 0.5) * w), y: round4(AREA.top + (row + 0.5) * h), r: faint, color: '#8a96a0' }));
+  }
+  grid = { key, r, empty };
+  return grid;
+}
 
 module.exports = {
   meta: META,
@@ -146,15 +164,13 @@ module.exports = {
   view(world, ctx) {
     const o = ctx.options;
     const { cols, rows } = dims(ctx);
-    const r0 = ((AREA.bottom - AREA.top) / rows) * 0.5 * (o.size || 0.8);
+    const g = gridOf(cols, rows, o.size || 0.8);
+    const faint = o.grid !== false;
     const dots = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const cell = world.cells[c + ',' + r];
-        const at = centre(ctx, c, r);
-        if (cell) dots.push({ id: c + ',' + r, x: at.x, y: at.y, r: r0, color: cell.color });
-        else if (o.grid !== false) dots.push({ id: c + ',' + r, x: at.x, y: at.y, r: r0 * 0.3, color: '#8a96a0' });
-      }
+    for (const d of g.empty) {
+      const cell = world.cells[d.id];
+      if (cell) dots.push({ id: d.id, x: d.x, y: d.y, r: g.r, color: cell.color });
+      else if (faint) dots.push(d);
     }
     const events = world.events.splice(0, world.events.length);
     const players = {};
