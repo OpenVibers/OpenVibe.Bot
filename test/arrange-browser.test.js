@@ -34,11 +34,13 @@ const pageHtml = render.renderPanel({
 // hold / holdReset / holdShare: while an array, that request waits at the stub until a test releases it.
 const calls = { save: null, saves: 0, suggest: null, hold: null, holdReset: null, holdShare: null, noCore: false };
 // The public layouts the stub Network has, by link token: a = battery hidden, b = battery moved to row 6,
-// h = the hidden Stop in the stick's cells (the SDK allows it: a hidden part covers nothing), x = gone.
+// h = the hidden Stop in the stick's cells (the SDK allows it: a hidden part covers nothing), n = every part
+// hidden (the SDK allows that too), x = gone.
 const shared = (token) => {
     if (token === 'x'.repeat(32)) return null;
     const layout = structuredClone(defaults), part = (id) => layout.parts.find(p => p.id === id);
-    if (token === 'b'.repeat(32)) part('battery').place = { ...part('battery').place, y: 6 };
+    if (token === 'n'.repeat(32)) layout.parts.forEach((p) => { p.visible = false; });
+    else if (token === 'b'.repeat(32)) part('battery').place = { ...part('battery').place, y: 6 };
     else if (token === 'h'.repeat(32)) part('stop').place = { ...part('stick').place };
     else part('battery').visible = false;
     return layout;
@@ -276,6 +278,30 @@ const server = http.createServer((req, res) => {
         await p3.evaluate(`document.querySelector('.ov-arrange-bar [data-save]').click()`);
         assert.ok(await p3until(`document.querySelector('.ov-arrange-bar [data-status]').textContent.startsWith('Saved')`), 'it saves without the core: ' + await p3.evaluate(`document.querySelector('.ov-arrange-bar [data-status]').textContent`));
         assert.equal(calls.saves, 1, 'Save posted the hidden-overlap layout once');
+        // all-hidden-no-core: a layout with no visible part is valid to the SDK and was valid to the editor's own
+        // rules before the panel handed it its rules, so the preview, the last hide, Save and Share all accept it.
+        const p3status = `document.querySelector('.ov-arrange-bar [data-status]').textContent`;
+        assert.ok(sdk.validate(catalog, shared('n'.repeat(32))).ok, 'the SDK accepts a layout with every part hidden');
+        await p3.evaluate(`(() => { const t = document.querySelector('.bot-layout-links'); t.querySelector('[role=status]').textContent = ''; t.querySelector('input').value = 'https://network.example/layouts/s/${'n'.repeat(32)}'; t.querySelector('form').requestSubmit(); })()`);
+        assert.ok(await p3until(`(t => t.length > 0 && !t.startsWith('Opening'))(document.querySelector('.bot-layout-links [role=status]').textContent)`), 'the all-hidden read finished');
+        assert.match(await p3.evaluate(`document.querySelector('.bot-layout-links [role=status]').textContent`), /Save to keep/, 'the all-hidden preview opens without the core');
+        assert.ok(await p3.evaluate(`window.ovArrange.layout().parts.every(p => p.visible === false)`), 'every part is hidden in the preview');
+        // Last hide: only the battery is visible, and the sheet's Visible box hides it.
+        await p3.evaluate(`(() => { const l = window.ovArrange.layout(); l.parts.forEach(p => { p.visible = p.id === 'battery'; }); window.ovArrange.apply(l); })()`);
+        await p3.evaluate(`document.querySelector('[data-ov-part="battery"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+        assert.ok(await p3until(`!!document.querySelector('.ov-arrange-sheet [data-visible]')`), 'the battery sheet is open');
+        await p3.evaluate(`(() => { const box = document.querySelector('.ov-arrange-sheet [data-visible]'); box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        assert.equal(await p3.evaluate(`document.querySelector('.ov-arrange-sheet [data-visible]').checked`), false, 'the last hide is not rolled back: ' + await p3.evaluate(`document.querySelector('.ov-arrange-sheet [data-sheet-status]').textContent`));
+        assert.ok(await p3.evaluate(`window.ovArrange.layout().parts.every(p => p.visible === false)`), 'the battery is hidden too');
+        await p3.evaluate(`document.querySelector('.ov-arrange-sheet [data-close]').click()`);
+        // Already hidden: Save and Share accept it.
+        calls.save = null;
+        await p3.evaluate(`document.querySelector('.ov-arrange-bar [data-status]').textContent = ''; document.querySelector('.ov-arrange-bar [data-save]').click()`);
+        assert.ok(await p3until(`${p3status}.startsWith('Saved')`), 'the all-hidden layout saves without the core: ' + await p3.evaluate(p3status));
+        assert.equal(calls.saves, 2, 'Save posted the all-hidden layout once');
+        assert.ok(calls.save.layout.parts.every(p => p.visible === false), 'what was saved has every part hidden');
+        await p3.evaluate(`document.querySelector('.ov-arrange-bar [data-status]').textContent = ''; document.querySelector('.ov-arrange-bar [data-share]').click()`);
+        assert.ok(await p3until(`${p3status}.startsWith('Shared.')`), 'the all-hidden layout shares without the core: ' + await p3.evaluate(p3status));
         await p3.close();
 
         console.log('arrange-browser: Arrange on the panel, grid move, Save to the panel route, AI preview and Keep, and the pad store migrated once');

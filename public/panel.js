@@ -1314,13 +1314,33 @@
             // them, and stays saveable and unannounced-over.
             const pending = new Set();
             const track = (run) => { pending.add(run); const clear = () => { pending.delete(run); }; run.then(clear, clear); return run; };
-            // The SDK's rules, as the server reads them: a hidden part covers nothing. Without the SDK core the
-            // editor's fallback would count hidden parts, so it only sees the visible ones. The editor's own Save and
-            // Share use the same check as the preview, so a layout that opened can be saved.
+            // The SDK's rules, as the server reads them: a hidden part covers nothing, and a layout whose every part is
+            // hidden is still a layout. Without the SDK core the editor's fallback would count hidden parts as covering,
+            // so each hidden part is checked in its own rows (or its own place on its edge), past everything else: it
+            // keeps every other check and covers nothing. The editor's own Save and Share use the same check as the
+            // preview, so a layout that opened can be saved.
+            const uncovering = (layout) => {
+                const parts = Array.isArray(layout && layout.parts) ? layout.parts : null;
+                if (!parts) return layout;
+                const int = (n) => Number.isInteger(n) && n >= 0;
+                let row = 0, order = 0;
+                for (const p of parts) {
+                    const at = p && p.place;
+                    if (at && !at.dock && int(at.y) && int(at.h)) row = Math.max(row, at.y + at.h);
+                    if (at && at.dock && int(at.order)) order = Math.max(order, at.order + 1);
+                }
+                return { ...layout, parts: parts.map((p) => {
+                    const at = p && p.visible === false && p.place;
+                    if (!at) return p;
+                    if (at.dock) { if (!int(at.order)) return p; const place = { ...at, order }; order += 1; return { ...p, place }; }
+                    if (!int(at.y) || !int(at.h) || at.h < 1) return p;
+                    const place = { ...at, y: row }; row += at.h; return { ...p, place };
+                }) };
+            };
             const rules = (catalog, layout, device) => {
                 const core = window.OVArrangeCore || (window.OVArrange && window.OVArrange.core);
                 return core && typeof core.validate === 'function' ? core.validate(catalog, layout, device)
-                    : window.OVArrange.validate(catalog, { ...layout, parts: (layout.parts || []).filter((p) => p && p.visible !== false) });
+                    : window.OVArrange.validate(catalog, uncovering(layout));
             };
             window.ovArrange = window.OVArrange.open({
                 surface: surfaceEl, catalog: data.catalog, layout: data.layout, device: data.device, validate: rules,
