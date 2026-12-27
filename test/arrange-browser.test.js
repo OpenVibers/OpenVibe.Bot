@@ -31,15 +31,25 @@ const pageHtml = render.renderPanel({
         src: '/shared/ov-arrange.js', save: '/panel/r1/arrange', suggest: '/panel/r1/arrange/suggest', share: '/panel/r1/arrange/share',
     },
 });
-const calls = { save: null, suggest: null };
+const calls = { save: null, suggest: null, hold: null };
+// The public layouts the stub Network has, by link token: a = battery hidden, b = battery moved to row 6,
+// h = the hidden Stop in the stick's cells (the SDK allows it: a hidden part covers nothing), x = gone.
+const shared = (token) => {
+    if (token === 'x'.repeat(32)) return null;
+    const layout = structuredClone(defaults), part = (id) => layout.parts.find(p => p.id === id);
+    if (token === 'b'.repeat(32)) part('battery').place = { ...part('battery').place, y: 6 };
+    else if (token === 'h'.repeat(32)) part('stop').place = { ...part('stick').place };
+    else part('battery').visible = false;
+    return layout;
+};
 const server = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     if (req.method === 'POST' && u.pathname === '/panel/r1/arrange/open-shared') {
         let text = ''; req.on('data', c => { text += c; });
         req.on('end', async () => {
-            const { link, device } = JSON.parse(text), layout = structuredClone(defaults);
-            layout.parts.find(p => p.id === 'battery').visible = false;
-            const fetchImpl = async url => url.endsWith('/' + 'x'.repeat(32)) ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => ({ layout }) };
+            const { link, device } = JSON.parse(text);
+            const layout = shared(link.slice(-32));
+            const fetchImpl = async () => layout ? { ok: true, status: 200, json: async () => ({ layout }) } : { ok: false, status: 404 };
             try {
                 const parts = await readSharedLayout({ config: { network: { url: 'https://network.example' } }, catalog, device, link, fetchImpl });
                 res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ parts }));
@@ -65,6 +75,7 @@ const server = http.createServer((req, res) => {
                 return res.end(JSON.stringify({ ok: true, layout, summary: 'Stop is first, beside the stick.', reasons: [] }));
             }
             calls.save = got;
+            if (calls.hold) return calls.hold.push(() => res.end('{"ok":true}'));
             return res.end('{"ok":true}');
         });
         return;
@@ -124,6 +135,39 @@ const server = http.createServer((req, res) => {
         await evalv(`document.querySelector('${linkTools} input').value = 'https://network.example/layouts/s/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; document.querySelector('${linkTools} form').requestSubmit()`);
         assert.ok(await until(`document.querySelector('${linkTools} [role=status]').textContent.includes('no longer available')`), 'missing link explained');
         assert.equal(await evalv(`window.ovArrange.layout().parts.find(p => p.id === 'battery').visible`), false, 'failed read leaves editor untouched');
+        const openLink = (c) => evalv(`(() => { const t = document.querySelector('${linkTools}'); t.querySelector('[role=status]').textContent = ''; t.querySelector('input').value = 'https://network.example/layouts/s/${c.repeat(32)}'; t.querySelector('form').requestSubmit(); })()`);
+        const linkStatus = `document.querySelector('${linkTools} [role=status]').textContent`;
+        const partOf = (id) => evalv(`window.ovArrange.layout().parts.find(p => p.id === '${id}')`);
+        // late-save-cannot-acknowledge-new-preview: Save of A is still pending when preview B opens; A's answer
+        // must not mark B saved. B stays on the parts, Save stays on and the editor does not say Saved.
+        const savedA = await partOf('battery');
+        calls.save = null; calls.hold = [];
+        await evalv(`document.querySelector('.ov-arrange-bar [data-save]').click()`);
+        const held = async () => { const end = Date.now() + 8000; while (Date.now() < end) { if (calls.hold.length) return true; await wait(50); } return false; };
+        assert.ok(await held(), 'Save of A is pending at Network');
+        await openLink('b');
+        assert.ok(await until(`${linkStatus}.includes('Waiting for Save') || ${linkStatus}.includes('Save to keep')`), 'B was read while A was saving');
+        const release = calls.hold; calls.hold = null; release.forEach((end) => end());
+        assert.ok(await until(`!document.querySelector('.ov-arrange-bar [data-share]').disabled && ${linkStatus}.includes('Save to keep')`), 'A finished and B is open');
+        assert.deepEqual(calls.save.layout.parts.find(p => p.id === 'battery').place, savedA.place, 'A was saved as it was');
+        assert.equal(calls.save.layout.parts.find(p => p.id === 'battery').visible, false);
+        assert.equal((await partOf('battery')).place.y, 6, 'B is on the parts');
+        assert.equal(await evalv(`document.querySelector('.ov-arrange-bar [data-save]').disabled`), false, 'B is still saveable');
+        assert.doesNotMatch(await evalv(`document.querySelector('.ov-arrange-bar [data-status]').textContent`), /^Saved/, 'A\'s Saved is not shown for B');
+        calls.save = null;
+        // hidden-overlap: a hidden part sharing cells with a visible one is valid to the SDK, so the preview opens.
+        const sdk = require('openvibe-sdk/ui-layout');
+        assert.ok(sdk.validate(catalog, shared('h'.repeat(32))).ok, 'the SDK accepts a hidden part under a visible one');
+        await openLink('h');
+        assert.ok(await until(`${linkStatus}.length > 0 && !${linkStatus}.startsWith('Opening')`), 'the hidden-overlap read finished');
+        assert.match(await evalv(linkStatus), /Save to keep/, 'the hidden-overlap preview opens');
+        assert.deepEqual((await partOf('stop')).place, (await partOf('stick')).place);
+        assert.equal((await partOf('stop')).visible, false);
+        // A visible part over Stop is still refused by the same rules.
+        assert.equal(sdk.validate(catalog, { ...shared('h'.repeat(32)), parts: shared('h'.repeat(32)).parts.map(p => p.id === 'stop' ? { ...p, visible: true } : p) }).ok, false);
+        await openLink('a');
+        assert.ok(await until(`${linkStatus}.includes('Save to keep')`), 'back to an ordinary preview');
+        assert.equal(calls.save, null, 'opening layouts saves nothing');
         await evalv(`document.querySelector('${linkTools}').open = false`);
         await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
         // Stop is off by default; the Arrange palette adds it as one ordinary part.
