@@ -71,6 +71,26 @@ const run = (game, w, ctx, seconds, hz = 10) => { for (let i = 0; i < seconds * 
         assert.strictEqual(board.meta.picker, 'swatch');
     });
 
+    // A step has 20 ms in Bot's sandbox, the view and its words included: a full board of 576 dots with every place to
+    // 17 digits went over on a loaded machine, and the join in that step came back "The game skipped a beat".
+    await check('Pixel Board: a full board\'s view is small enough for its step, its dots where their cells are', () => {
+        const ctx = ctxFor(board);
+        const w = {}; board.init(w);
+        board.join(w, { id: 'usr_a', name: 'Ann' }, { style: 'red' }, null, ctx);
+        board.input(w, { id: 'usr_a' }, { type: 'tap', x: 0.06, y: 0.1 }, ctx);
+        const v = board.view(w, ctx);
+        assert.strictEqual(v.dots.length, 576, 'the default board is 32 by 18');
+        const text = JSON.stringify(v);
+        assert.ok(text.length < 40000, `a full board's view is ${text.length} characters`);
+        const places = (n) => (String(n).split('.')[1] || '').length;
+        assert.ok(v.dots.every((d) => places(d.x) <= 4 && places(d.y) <= 4 && places(d.r) <= 4), JSON.stringify(v.dots[1]));
+        const dot = (id) => v.dots.find((d) => d.id === id);
+        assert.deepStrictEqual([dot('0,0').x, dot('0,0').y, dot('0,0').color, dot('0,0').r > dot('1,0').r], [0.0641, 0.1028, '#e0533f', true], 'the painted dot is bigger, on its cell');
+        assert.deepStrictEqual([dot('31,17').x, dot('31,17').y], [0.9359, 0.8772]);
+        const small = board.view(w, ctxFor(board, { cols: 10, rows: 6, grid: false }));
+        assert.deepStrictEqual(small.dots.map((d) => [d.id, d.x, d.y]), [['0,0', 0.095, 0.1483]], 'a new size moves the dots; no grid, only painted ones');
+    });
+
     const t = await boot();
     const alex = t.network.newUser('alex');
     const socks = [];
