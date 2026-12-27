@@ -1510,6 +1510,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             try { src = sharedServe.url('ov-arrange.js'); } catch { /* an older openvibe-shared pin: no editor */ }
             arrange = {
                 catalog, parts: surface.partsOf(profile), layout: stored || fallbackLayout, device,
+                gallery: new URL('/layouts?surface=bot.controls', config.network.url).href,
+                openShared: `/panel/${robot.id}/arrange/open-shared`,
                 signedIn: !!signedIn, layoutSource: stored ? 'account' : 'default', src, defaultLayout: fallbackLayout,
                 save: `/panel/${robot.id}/arrange`, suggest: `/panel/${robot.id}/arrange/suggest`, share: `/panel/${robot.id}/arrange/share`, reset: `/panel/${robot.id}/arrange/reset`,
                 author: req.viewer ? { name: req.viewer.name || req.viewer.username || 'Me' } : null,
@@ -1831,6 +1833,24 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             if (!surfaceId || !device) return res.status(422).json({ ok: false, reasons: ['Missing surface or device.'] });
             res.json(await layoutStore.resetLayout({ config, token: arrangeToken(req), surface: surfaceId, device }));
         } catch (e) { arrangeError(res, e); }
+    });
+    // Reading a link previews placement only; this route cannot save, share, or talk to a machine.
+    r.post('/panel/:id/arrange/open-shared', arrangeBody, async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!sameOrigin(req) || !req.viewer) return res.status(403).json({ detail: 'Sign in to open this layout.' });
+        try {
+            const robot = await domain.robots.get(req.params.id);
+            if (!robot || robot.owner_subject !== req.viewer.subject) return res.status(403).json({ detail: 'Only the owner can open a layout here.' });
+            const profile = await profileOf(robot);
+            const device = arrangeDevice(req.body && req.body.device);
+            if (!profile || !device) return res.status(422).json({ detail: 'This panel is not available.' });
+            const parts = await layoutStore.readSharedLayout({ config, catalog: surface.controlsCatalog(profile), device, link: req.body.link });
+            res.json({ parts });
+        } catch (e) {
+            const known = ['Paste a Network layout link.', 'This shared layout is no longer available.', 'This layout is not for this panel and device.'];
+            const detail = known.includes(e.message) ? e.message : 'Network could not read the layout. Try again.';
+            res.status(known.includes(e.message) ? 422 : 503).json({ detail });
+        }
     });
     r.post('/panel/:id/arrange/share', arrangeBody, async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');

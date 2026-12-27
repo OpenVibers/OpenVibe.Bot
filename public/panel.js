@@ -1309,25 +1309,58 @@
             const { data } = got;
             const surfaceEl = document.querySelector('#panel .widgets[data-ov-surface]') || document.querySelector('#panel .bot-overlay[data-ov-surface]') || document.querySelector('#panel .bot-compact[data-ov-surface]');
             if (!surfaceEl) { opening = false; return; }
+            // Every Save, Reset and Share the editor is waiting on, not only the latest: when each ends the editor
+            // marks itself saved or says "Shared", so a shared layout read meanwhile is applied only after all of
+            // them, and stays saveable and unannounced-over.
+            const pending = new Set();
+            const track = (run) => { pending.add(run); const clear = () => { pending.delete(run); }; run.then(clear, clear); return run; };
+            // The SDK's rules, as the server reads them: a hidden part covers nothing, and a layout whose every part is
+            // hidden is still a layout. Without the SDK core the editor's fallback would count hidden parts as covering,
+            // so each hidden part is checked in its own rows (or its own place on its edge), past everything else: it
+            // keeps every other check and covers nothing. The editor's own Save and Share use the same check as the
+            // preview, so a layout that opened can be saved.
+            const uncovering = (layout) => {
+                const parts = Array.isArray(layout && layout.parts) ? layout.parts : null;
+                if (!parts) return layout;
+                const int = (n) => Number.isInteger(n) && n >= 0;
+                let row = 0, order = 0;
+                for (const p of parts) {
+                    const at = p && p.place;
+                    if (at && !at.dock && int(at.y) && int(at.h)) row = Math.max(row, at.y + at.h);
+                    if (at && at.dock && int(at.order)) order = Math.max(order, at.order + 1);
+                }
+                return { ...layout, parts: parts.map((p) => {
+                    const at = p && p.visible === false && p.place;
+                    if (!at) return p;
+                    if (at.dock) { if (!int(at.order)) return p; const place = { ...at, order }; order += 1; return { ...p, place }; }
+                    if (!int(at.y) || !int(at.h) || at.h < 1) return p;
+                    const place = { ...at, y: row }; row += at.h; return { ...p, place };
+                }) };
+            };
+            const rules = (catalog, layout, device) => {
+                const core = window.OVArrangeCore || (window.OVArrange && window.OVArrange.core);
+                return core && typeof core.validate === 'function' ? core.validate(catalog, layout, device)
+                    : window.OVArrange.validate(catalog, uncovering(layout));
+            };
             window.ovArrange = window.OVArrange.open({
-                surface: surfaceEl, catalog: data.catalog, layout: data.layout, device: data.device,
+                surface: surfaceEl, catalog: data.catalog, layout: data.layout, device: data.device, validate: rules,
                 defaults: () => data.defaultLayout && JSON.parse(JSON.stringify(data.defaultLayout)),
-                onSave: async (layout) => {
+                onSave: (layout) => track((async () => {
                     const out = await post(data.save, { surface: data.surface, device: data.device, catalog: data.catalog, layout });
                     data.layout = layout; got.el.textContent = JSON.stringify(data); saved = true;
                     return out;
-                },
+                })()),
                 onAsk: async (words, request) => post(data.suggest, { surface: data.surface, device: data.device, words, layout: request.layout, catalog: data.catalog }),
-                onShare: async (layout) => {
+                onShare: (layout) => track((async () => {
                     const out = await post(data.share, { surface: data.surface, device: data.device, catalog: data.catalog, layout });
                     data.layout = layout; got.el.textContent = JSON.stringify(data); saved = true;
                     return out;
-                },
-                onReset: async () => {
+                })()),
+                onReset: () => track((async () => {
                     const out = await post(data.reset, { surface: data.surface, device: data.device });
                     data.layout = window.ovArrange.layout(); data.layoutSource = 'default'; got.el.textContent = JSON.stringify(data); saved = true;
                     return out;
-                },
+                })()),
                 onClose: () => { opening = false; if (saved) setTimeout(() => location.reload(), 60); },
                 confirm: () => true,
             });
@@ -1335,6 +1368,46 @@
             // just a plain button that sends the robot's own Stop (halt). The editor's Save keeps the change.
             const bar = document.querySelector('.ov-arrange-bar .ov-arrange-actions');
             const editorial = window.ovArrange;
+            if (bar && editorial && data.surface === 'bot.controls' && data.gallery && data.openShared) {
+                const tools = document.createElement('details');
+                tools.className = 'bot-layout-links';
+                tools.innerHTML = '<summary>Layouts</summary><a target="_blank" rel="noopener noreferrer">Browse control layouts</a><form><label>Shared layout link<input type="url" required autocomplete="off" placeholder="Paste a Network layout link"></label><button type="submit" class="ovk-btn ovk-btn--quiet">Open in editor</button></form><span role="status"></span>';
+                tools.querySelector('a').href = data.gallery;
+                bar.before(tools);
+                const form = tools.querySelector('form'), input = form.querySelector('input'), open = form.querySelector('button'), status = tools.querySelector('[role=status]');
+                form.addEventListener('submit', async (event) => {
+                    event.preventDefault();
+                    if (open.disabled) return;
+                    const before = editorial.layout();
+                    open.disabled = true; status.textContent = 'Opening layout…';
+                    try {
+                        const out = await post(data.openShared, { link: input.value.trim(), device: data.device });
+                        if (pending.size) status.textContent = 'Waiting for Save, Reset or Share to finish…';
+                        // A macrotask after they settle, so the editor's own "Saved" or "Shared" step has run first.
+                        while (pending.size) { await Promise.allSettled([...pending]); await new Promise((done) => setTimeout(done, 0)); }
+                        if (!tools.isConnected || window.ovArrange !== editorial) return;
+                        if (JSON.stringify(before) !== JSON.stringify(editorial.layout())) throw new Error('The arrangement changed. Open the link again to replace it.');
+                        // Borrow appearance only, not the author, sharing policy, key bindings or gamepad bindings.
+                        const parts = new Map(out.parts.map((p) => [p.id, p]));
+                        const preview = { ...before, parts: before.parts.map((p) => {
+                            const source = parts.get(p.id);
+                            return source ? { ...p, place: source.place, style: source.style, visible: source.visible !== false } : { ...p, visible: false };
+                        }) };
+                        const valid = rules(data.catalog, preview, data.device);
+                        if (!valid.ok) throw new Error('This layout is not for this panel and device.');
+                        editorial.apply(preview);
+                        // A share link made before this is for the arrangement it replaced.
+                        for (const box of document.querySelectorAll('.ov-arrange-bar .ov-arrange-share')) box.remove();
+                        bar.querySelector('[data-save]').disabled = false;
+                        const stop = bar.querySelector('[data-add-stop]');
+                        if (stop) { stop.disabled = preview.parts.some((p) => p.id === 'stop' && p.visible !== false); stop.textContent = stop.disabled ? 'Stop added' : 'Add Stop'; }
+                        const said = bar.closest('.ov-arrange-bar') && bar.closest('.ov-arrange-bar').querySelector('[data-status]');
+                        if (said) { said.textContent = 'Shared layout open. Save to keep it.'; delete said.dataset.tone; }
+                        status.textContent = 'Open in the editor. Save to keep it.';
+                    } catch (err) { status.textContent = err.message || 'Could not open the layout.'; }
+                    finally { open.disabled = false; }
+                });
+            }
             if (bar && editorial && (data.catalog.parts || []).some((p) => p.id === 'stop')) {
                 const add = document.createElement('button');
                 add.type = 'button'; add.className = 'ovk-btn ovk-btn--quiet'; add.dataset.addStop = 'true';

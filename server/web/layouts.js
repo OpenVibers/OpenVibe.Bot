@@ -68,6 +68,26 @@ async function shareLayout({ config, token, surface, device, layout, catalog, fe
     return r.out;
 }
 
+/** Public Network read: only the token goes into a fixed URL; never send the panel session. */
+async function readSharedLayout({ config, catalog, device, link, fetchImpl = globalThis.fetch }) {
+    const origin = new URL(base(config)).origin;
+    let url;
+    try { url = new URL(link); } catch { /* rejected below */ }
+    const token = url && url.origin === origin && !url.username && !url.password && !url.search && !url.hash
+        && /^\/layouts\/s\/([A-Za-z0-9_-]{24,64})\/?$/.exec(url.pathname);
+    if (!token) throw new Error('Paste a Network layout link.');
+    const response = await fetchImpl(origin + '/api/v1/layouts/shared/' + token[1], {
+        method: 'GET', headers: { Accept: 'application/json' }, credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.status === 404) throw new Error('This shared layout is no longer available.');
+    if (!response.ok) throw new Error('Network could not read the layout. Try again.');
+    const { layout } = await response.json();
+    if (!layout || layout.device !== device || !require('openvibe-sdk/ui-layout').validate(catalog, layout).ok) {
+        throw new Error('This layout is not for this panel and device.');
+    }
+    return layout.parts;
+}
+
 /** Clear the active layout for this surface/device: Network keeps the saved row, the product draws its default. */
 async function resetLayout({ config, token, surface, device, fetchImpl }) {
     const r = await call(config, token, 'POST', `/api/v1/me/layouts/${encodeURIComponent(surface)}/reset?device=${encodeURIComponent(device)}`, {}, fetchImpl, WRITE_TIMEOUT_MS);
@@ -76,4 +96,4 @@ async function resetLayout({ config, token, surface, device, fetchImpl }) {
     return { ok: true };
 }
 
-module.exports = { activeLayout, saveLayout, suggestLayout, shareLayout, resetLayout, TIMEOUT_MS };
+module.exports = { activeLayout, saveLayout, suggestLayout, shareLayout, readSharedLayout, resetLayout, TIMEOUT_MS };

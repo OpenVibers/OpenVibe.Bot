@@ -2050,3 +2050,11 @@ html[data-ov-motion="off"] .stage-layer[data-backdrop="tank"]::before { animatio
   .se-modules-inline { display: none; }
   .se-modules-browse { display: inline-flex; }
 }
+
+/* Gallery and shared-link preview in the existing Arrange sheet. */
+.bot-layout-links summary, .bot-layout-links a { min-height: 44px; align-content: center; cursor: pointer; }
+.bot-layout-links a { display: inline-block; }
+.bot-layout-links label { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.ov-arrange-bar .bot-layout-links form :is(input, button) { min-height: 44px; }
+.ov-arrange-bar .bot-layout-links form { align-items: end; }
+.bot-layout-links [role=status] { display: block; overflow-wrap: anywhere; }
