@@ -255,15 +255,22 @@ function createRoutines({ db, domain, hub, now = () => Date.now(), log = console
         const routine = await get(id);
         if (!routine) throw new BotError(404, 'bot.routine_not_found', 'no such routine');
         if (running.has(routine.robot_id)) return false;
-        const robot = await domain.robots.get(routine.robot_id);
-        if (!robot) return false;
         const state = { routineId: id, stop: false };
-        running.set(robot.id, state);
-        await db.query('UPDATE robot_routines SET last_run_at = $2, last_result = $3, updated_at = $2 WHERE id = $1', [id, iso(now()), 'running']);
+        // Reserve before setup yields, so saved routines and immediate steps see the same busy robot.
+        running.set(routine.robot_id, state);
+        let robot;
+        try {
+            robot = await domain.robots.get(routine.robot_id);
+            if (!robot) { running.delete(routine.robot_id); return false; }
+            await db.query('UPDATE robot_routines SET last_run_at = $2, last_result = $3, updated_at = $2 WHERE id = $1', [id, iso(now()), 'running']);
+        } catch (e) {
+            running.delete(routine.robot_id);
+            throw e;
+        }
         (async () => {
-            const steps = typeof routine.steps === 'string' ? JSON.parse(routine.steps) : routine.steps;
             let result = 'done';
             try {
+                const steps = typeof routine.steps === 'string' ? JSON.parse(routine.steps) : routine.steps;
                 result = await execute(robot, steps, asOwner(robot), state);
             } catch (e) {
                 result = `stopped: ${e.message}`;

@@ -118,9 +118,9 @@ const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => d
     ), d AS (
         DELETE FROM run_job_inputs WHERE $5::jsonb IS NULL AND job_id IN (SELECT id FROM u)
     ) SELECT * FROM u`, [job.id, nodeId, JSON.stringify(job), at, orNull(inline), orNull(ended)]);
-/** job_started: the first started_ms is kept (it anchors every second); running unless job_exit already came. */
+/** job_started: keep the first started_ms, but only job_exit may correct an already finished outcome. */
 const markStarted = (db, id, startedMs, at) => db.exec(dropping(
-    `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL THEN 'running' ELSE state END, updated_at = $3
+    `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL AND finished_at IS NULL THEN 'running' ELSE state END, updated_at = $3
      WHERE id = $1 RETURNING id`), [id, startedMs, at]);
 /** A cancel: a job that has not started is cancelled now; a running one ends with its job_exit. → the row */
 const requestCancel = (db, id, at) => db.maybe(dropping(
