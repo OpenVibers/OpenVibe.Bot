@@ -193,6 +193,8 @@ const PANEL_SCRIPT_SRC = 'https://esm.sh https://static.cloudflareinsights.com';
 const PANEL_CONNECT_SRC = 'wss://ingest.openre.stream https://cloudflareinsights.com';
 const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     "frame-ancestors 'self'", "object-src 'none'", "base-uri 'self'"].join('; ');
+/** True for a frame one of this site's own pages loads (the browser's Fetch Metadata; one without it reads as not). */
+const framedBySelf = (req) => req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-origin';
 /** The embed's own CSP: the panel's sources plus the frame-ancestors allow-list. */
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
@@ -1766,6 +1768,11 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // The embed's own CSP replaces the app's for this route only; it sets no cookie and needs none to watch.
     r.get('/panel/:id/embed', page(async (req, res) => {
         res.setHeader('Content-Security-Policy', embedCsp(config));
+        // Framed by one of this site's own pages (/r/:id): Cloudflare's edge already added its Web Analytics beacon to the
+        // page around it, and adds one to every HTML answer it may change, so the robot's page loaded beacon.min.js twice
+        // (Host's browser check, "scripts"). no-transform tells the edge to leave this answer as it is; framed by another
+        // site (a Live channel) or opened on its own, the embed keeps its beacon.
+        if (framedBySelf(req)) res.setHeader('Cache-Control', 'no-store, no-transform');
         const robot = await domain.robots.get(req.params.id);
         if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
         let role = req.viewer ? await memberRole(robot, req.viewer) : null;
