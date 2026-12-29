@@ -33,7 +33,8 @@
     "bot.robot.offline",
     "bot.command.refused",
     "bot.turn.started",
-    "bot.turn.ended"
+    "bot.turn.ended",
+    "ai.activity"
   ],
   "deployed": true,
   "deployment": "Production at https://openvibe.bot on openvibe-ovh since 2026-10-02: release layout /opt/openvibe.bot, unit openvibe-bot.service (WorkingDirectory /opt/openvibe.bot, EnvironmentFile /etc/openvibe/bot.env, PORT 4630, TimeoutStopSec 10), behind the nginx vhost deploy/nginx/openvibe.bot.conf, deployed with `ov deploy bot`. Liveness /api/health and readiness /api/ready are loopback-only.",

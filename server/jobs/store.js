@@ -36,15 +36,15 @@ const dropping = (inner) => `WITH u AS (${inner}), d AS (DELETE FROM run_job_inp
  * input copies `job` leaves out, kept in run_job_inputs (never in run_jobs) until the Link answers or the job's ttl
  * runs out; `inlineEnded`: their { sha256, bytes } (./input-refs.js). → { row, created }
  */
-async function put(db, { job, inline = null, inlineEnded = null, nodeId, project = null, subject = null, provider = null, at }) {
+async function put(db, { job, inline = null, inlineEnded = null, nodeId, project = null, subject = null, provider = null, publicWork = false, at }) {
     const row = await db.maybe(
         `WITH j AS (
-            INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at, args_inline_ended)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8, $10) ON CONFLICT (id) DO NOTHING RETURNING *
+            INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at, args_inline_ended, public_work)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8, $10, $11) ON CONFLICT (id) DO NOTHING RETURNING *
          ), i AS (
             INSERT INTO run_job_inputs (job_id, subject, inline, expires_at) SELECT j.id, j.subject, $9::jsonb, ${EXPIRES('j')} FROM j WHERE $9::jsonb IS NOT NULL
          ) SELECT * FROM j`,
-        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, orNull(inline), orNull(inlineEnded)]);
+        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, orNull(inline), orNull(inlineEnded), publicWork === true]);
     if (row) return { row, created: true };
     return { row: await get(db, job.id), created: false };
 }
