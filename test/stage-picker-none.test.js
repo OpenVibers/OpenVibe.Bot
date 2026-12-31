@@ -12,6 +12,9 @@
  *   late-up           a key held through Leave and let go before Leave's answer joined them again: out on the page, in
  *                     the game.
  *   reverse-joins     two Plays, the second's kept progress read first: join, leave, then the first join put them back.
+ * The review on ff1d1c55 (12-31) found one more:
+ *   press-during-leave a key pressed after Leave, before its answer, joined them again behind it: the page showed Play,
+ *                     dropped the key's release, and the game kept them in with the key held.
  * Each check plays its own game, so its log holds only its own moves, and ends on an owner's mark: everything sent
  * before the mark has reached the game when the mark shows.
  *
@@ -315,6 +318,69 @@ const BUTTONS = GAME('none').replace(`a: 'Harvest' }`, `a: 'Harvest', buttons: [
                     } finally { await pg.close(); await ctx.dispose(); }
                 });
             }
+            await check('in Chrome at 1280 px (press-during-leave): a key pressed while Leave waits is not sent; a refused Leave plays on', async () => {
+                // Left held, Leave, then a fresh Left press before Leave's answer and its release after: the press joined
+                // them again behind the Leave (join, left:down in the game) while the answer showed Play and the release
+                // was dropped. Now the page sends nothing new until Leave is answered. The owner's clear empties the log
+                // (a HUD value is cut at 60 characters).
+                const robot = await stage(GAME('none').replace('owner(world, action) { world.log.push(action); }',
+                    "owner(world, action) { if (action === 'clear') world.log = []; else world.log.push(action); }"));
+                const o = await open(alex, robot);
+                const ctx = await browser.newContext();
+                const pg = await h.openPage(browser, ctx, { width: 1280, height: 800 });
+                try {
+                    await pg.goto(`${t.base}/stage/play/${robot.id}`, { maxMs: 10000 });
+                    const until = (expr, ms = 8000) => pg.evaluate(`new Promise((done) => {
+                        const test = () => { try { return !!(${expr}); } catch { return false; } };
+                        if (test()) return done(true);
+                        const mo = new MutationObserver(() => { if (test()) { mo.disconnect(); done(true); } });
+                        mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+                        setTimeout(() => { mo.disconnect(); done(test()); }, ${ms});
+                    })`, ms + 2000);
+                    const chip = (text) => `[...document.querySelectorAll('.stage-chip')].find((b) => b.textContent === ${JSON.stringify(text)})`;
+                    const press = (type) => `document.dispatchEvent(new KeyboardEvent('${type}', { code: 'ArrowLeft', bubbles: true }))`;
+                    assert.ok(await until(chip('Play Keys')), 'the page shows Play Keys');
+                    await pg.evaluate(`${chip('Play Keys')}.click()`);
+                    assert.ok(await until(chip('Leave')), 'playing: Leave shows');
+                    await pg.evaluate(press('keydown'));
+                    await logHas(o, / left:down$/);
+                    // Leave, and in the same task (before any answer can land) a fresh press of Left.
+                    await pg.evaluate(`(() => { ${chip('Leave')}.click(); ${press('keyup')}; ${press('keydown')}; })()`);
+                    assert.ok(await until(chip('Play Keys')), 'Play is back: they left');
+                    await pg.evaluate(press('keyup'));
+                    let hud = await mark(o, 'markB');
+                    assert.deepStrictEqual([hud.log, hud.n], ['join: left:down left:up leave markB', 0], 'page and game both out, no key held');
+                    assert.strictEqual(await pg.evaluate('window.OVStage._state().playing'), false);
+                    o.send({ type: 'stage_owner', id: 'clear', action: 'clear' });
+                    await result(o, 'clear');
+                    // Play again: a fresh press and its release both reach the game.
+                    await pg.evaluate(`${chip('Play Keys')}.click()`);
+                    assert.ok(await until(chip('Leave')), 'playing again');
+                    await pg.evaluate(`(() => { ${press('keydown')}; ${press('keyup')}; })()`);
+                    hud = await mark(o, 'markC');
+                    assert.deepStrictEqual([hud.log, hud.n], ['join: left:down left:up markC', 1]);
+                    o.send({ type: 'stage_owner', id: 'clear2', action: 'clear' });
+                    await result(o, 'clear2');
+                    // A Leave refused (Bot said busy; the message is held back here and the refusal handed in): moves go again.
+                    await pg.evaluate(`(() => {
+                        const real = WebSocket.prototype.send;
+                        WebSocket.prototype.send = function (d) {
+                            const m = JSON.parse(d);
+                            if (m.type === 'stage_input' && m.input && m.input.type === 'leave') { WebSocket.prototype.send = real; window.__leave = m.id; return; }
+                            return real.call(this, d);
+                        };
+                        ${chip('Leave')}.click();
+                        ${press('keydown')};
+                    })()`);
+                    assert.ok(await pg.evaluate('!!window.__leave'), 'Leave was sent (and held back)');
+                    await pg.evaluate(`window.OVStage.onFrame({ type: 'stage_result', id: window.__leave, ok: false, error: 'Busy: try again in a moment.' })`);
+                    assert.ok(await pg.evaluate(`!!${chip('Leave')} && window.OVStage._state().playing`), 'still playing after the refusal');
+                    await pg.evaluate(`(() => { ${press('keyup')}; ${press('keydown')}; ${press('keyup')}; })()`);
+                    hud = await mark(o, 'markD');
+                    assert.deepStrictEqual([hud.log, hud.n], ['left:down left:up markD', 1], 'the press during the refused Leave was not sent; the next one was');
+                    assert.deepStrictEqual(pg.state.errors.filter((e) => !/favicon/.test(e.text || '')), [], 'no console or CSP errors');
+                } finally { await pg.close(); await ctx.dispose(); }
+            });
             await check('in Chrome: Play waits for a lost answer 5 s at most; a join\'s yes that lands after Leave no longer says playing', async () => {
                 // The join's answer is held back in the page (a dropped connection lost it): Play again sends nothing,
                 // and with the clock 6 s on it joins again. Leave, answered; then the first join's yes lands.

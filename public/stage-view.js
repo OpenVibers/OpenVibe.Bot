@@ -77,6 +77,7 @@
     const pending = new Map();   // request id → what it was
     let joinSent = null;         // the last join Play sent with nothing to pick: { id, at }
     const JOIN_WAIT_MS = 5000;
+    let leaving = null;          // the Leave this page sent, until its answer: { id, at }
     let seq = 0;
 
     const motion = () => doc.documentElement.getAttribute('data-ov-motion') || 'full';
@@ -316,6 +317,8 @@
     function applyResult(m) {
         const was = pending.get(m.id);
         pending.delete(m.id);
+        // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
+        if (leaving && m.id === leaving.id) leaving = null;
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
             if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
@@ -329,17 +332,31 @@
     /**
      * Leave (the bar's chip, the You sheet's button): the keys and buttons still held are let go first, so the game hears
      * their release while the player is in (a release after Leave came too late), and a join still waiting is forgotten:
-     * its late yes no longer says "playing" after this Leave (12-31).
+     * its late yes no longer says "playing" after this Leave (12-31). Until Leave is answered the page sends no new move
+     * (isLeaving): a key pressed then reached Bot after the Leave and joined them again, while the answer showed Play and
+     * the key's release was dropped (left:down held in the game, 12-31). An answer lost holds moves back JOIN_WAIT_MS.
      */
     function leaveGame() {
+        if (isLeaving()) return;
         for (const k of [...down]) key(k, false);
         for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
+        aiming = null;
         for (const [id, was] of [...pending]) if (was === 'join') pending.delete(id);
-        ask('stage_input', { input: { type: 'leave' } }, 'leave');
+        const id = ask('stage_input', { input: { type: 'leave' } }, 'leave', true);
+        leaving = id ? { id, at: Date.now() } : null;
     }
-    /** Send a stage message; its answer comes as stage_result. → what send returned, or its id when byId. */
+    /** This page's Leave is on its way and not answered yet. */
+    function isLeaving() {
+        if (leaving && (!pending.has(leaving.id) || Date.now() - leaving.at >= JOIN_WAIT_MS)) leaving = null;
+        return !!leaving;
+    }
+    /**
+     * Send a stage message; its answer comes as stage_result. → what send returned, or its id when byId. While this
+     * page's Leave waits, a move (anything but a release) is not sent.
+     */
     function ask(type, body, what, byId) {
         if (!send) return false;
+        if (type === 'stage_input' && isLeaving() && !(body.input && body.input.down === false)) return byId ? null : false;
         const id = `st${++seq}`;
         pending.set(id, what || type);
         if (pending.size > 50) pending.delete(pending.keys().next().value);
@@ -868,6 +885,7 @@
     function btnOn(key) { return you && Array.isArray(you.on) ? you.on.includes(key) : !!btnLocal.get(key); }
     function pressButton(bt, isDown) {
         if (!playing || !bt) return false;
+        if (isDown && isLeaving()) return true;   // Leave waits: no new press (leaveGame)
         if (bt.toggle) {
             if (!isDown) return true;
             const on = !btnOn(bt.key);
@@ -1012,6 +1030,7 @@
             return;
         }
         if (!playing) { openPicker(); return; }
+        if (isLeaving()) return;   // Leave waits: no new move (leaveGame)
         const input = inputOf();
         if (input.tap === false && !input.aim) return;
         ask('stage_input', { input: { type: 'tap', x, y } }, 'tap');
@@ -1023,7 +1042,7 @@
     const inputOf = () => (frame && frame.game && frame.game.input) || { tap: true, aim: false, keys: [] };
     let aiming = null;
     function onAim(e) {
-        if (!aiming || e.pointerId !== aiming.id || !playing) return;
+        if (!aiming || e.pointerId !== aiming.id || !playing || isLeaving()) return;
         const t = performance.now();
         if (t - aiming.last < Math.max(100, (frame.game.settings && frame.game.settings.tap_ms) || 250)) return;
         const r = canvas.getBoundingClientRect(); const A = playArea();
@@ -1037,6 +1056,7 @@
     const down = new Set();
     function key(name, isDown) {
         if (!playing || !(inputOf().keys || []).includes(name)) return false;
+        if (isDown && isLeaving()) return true;   // Leave waits: no new press, and so no release to lose (leaveGame)
         if (isDown === down.has(name)) return true;
         if (isDown) down.add(name); else down.delete(name);
         ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key');
