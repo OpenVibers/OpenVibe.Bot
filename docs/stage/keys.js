@@ -15,14 +15,22 @@ const KEYS = ['up', 'down', 'left', 'right', 'a', 'b'];
 const SLOTS = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
 
 function reader({ press = () => {}, held = () => {} } = {}) {
-    let seen = null, last = '';
+    let seen = null, last = '', lines = new Map(); // the highest number seen; each number's line in the last look
     return (hud) => {
         if (!hud || typeof hud.n !== 'number') return;
-        if (seen === null || hud.n < seen) seen = hud.n; // the first look, or the stage was reset: nothing old is played
+        if (seen === null) seen = hud.n; // the first look: nothing old is played
+        const here = new Map();
         SLOTS.forEach((slot) => {
-            const m = /^(\d+)\|([a-z0-9_-]{1,24})\|(.*)$/.exec(hud[slot] || '');
-            if (m && Number(m[1]) > seen) press({ n: Number(m[1]), key: m[2], name: m[3] });
+            // [\s\S], not a dot: a name may hold a line break, and its press still counts.
+            const m = /^(\d+)\|([a-z0-9_-]{1,24})\|([\s\S]*)$/.exec(hud[slot] || '');
+            if (!m) return;
+            const n = Number(m[1]);
+            here.set(n, hud[slot]);
+            // Above the highest seen: new. At or below it with another line under that number: the stage was reset, or
+            // Bot started again from an older copy, and numbers came round again: new too.
+            if (n > seen || (lines.has(n) && lines.get(n) !== hud[slot])) press({ n, key: m[2], name: m[3] });
         });
+        lines = here;
         seen = hud.n;
         const now = Object.fromEntries(KEYS.map((k) => [k, Number(hud[`h_${k}`]) || 0]));
         const text = JSON.stringify(now);

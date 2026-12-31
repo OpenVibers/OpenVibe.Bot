@@ -841,14 +841,17 @@ The reader is about 60 lines. This is all it does, if you write your own.
 
 ### A new press or an old one, after a reconnect
 
-On every new connection the first `stage` frame repeats the last twelve presses. Keep the highest press number you
-have played, and play only the slots with a higher number.
+On every new connection the first `stage` frame repeats the last twelve presses. Keep `n` from the last frame and the
+slots it had, and play a slot when its number is higher than that `n`, or when the slot you kept under the same
+number says something else.
 - The first frame you ever get: take its `n` as the start, and play nothing from it.
-- `n` lower than the number you kept: the stage was reset. Take the new `n` as the start.
+- The same number with another slot: numbers came round again. The owner reset the stage, or Bot started again from
+  its last copy of the game (taken every 30 seconds). That press is new.
 - `n` more than 12 above the number you kept: more than twelve presses came while you were away, and the oldest of
   them are gone.
+- Split a slot at its first two `|`. The rest is the name, and it never holds a `|` or a line break.
 
-The reader does all three, and connects again by itself after 0.5 s, 1 s, 2 s and so on, up to every 10 s.
+The reader does all of this, and connects again by itself after 0.5 s, 1 s, 2 s and so on, up to every 10 s.
 
 ### When the socket is silent
 

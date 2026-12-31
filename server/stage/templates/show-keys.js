@@ -28,7 +28,8 @@ module.exports = {
     if (mine[input.key]) return; // still held: one press, not many
     mine[input.key] = true;
     world.n += 1;
-    const name = String(player.name || 'anon').replace(/\|/g, ' ').slice(0, 24);
+    // One line: no bar (it splits the fields) and no control character or line break (a name with one was lost).
+    const name = String(player.name || 'anon').replace(/[|\u0000-\u001f\u007f\u2028\u2029]/g, ' ').slice(0, 24);
     world.log.push(`${world.n}|${input.key}|${name}`);
     if (world.log.length > SLOTS) world.log.shift();
   },

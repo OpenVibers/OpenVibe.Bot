@@ -97,6 +97,13 @@ const { boot, check, done } = require('./helpers/app');
             assert.deepStrictEqual(presses.map((p) => [p.n, p.key]), [[1, 'up'], [2, 'left'], [3, 'map'], [4, 'right'], [5, 'b']]);
         });
 
+        await check('a name with a line break still plays its press, on one line', async () => {
+            const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word: 'a', relay: { platform: 'rs', name: 'Two\nlines\u2028here' } } });
+            assert.deepStrictEqual([r.status, r.json.ok], [200, true], r.text);
+            await until(() => presses.some((p) => p.key === 'a'), 'a played');
+            assert.deepStrictEqual(presses.at(-1), { n: 6, key: 'a', name: 'Two lines here' });
+        });
+
         await check('the guide gives every step in order, one command each, with no key or token in it', async () => {
             const md = await (await fetch(`${t.base}/docs/stage.md`)).text();
             const part = md.slice(md.indexOf('## Keys for a show that runs elsewhere'), md.indexOf('## API'));
@@ -110,6 +117,50 @@ const { boot, check, done } = require('./helpers/app');
             // The words it names on the pages are the pages' own.
             assert.ok((await (await fetch(`${t.base}/robots/new`, { headers: { Cookie: `ov_token=${t.network.signUser(creator)}` } })).text()).includes('A stream (no robot)'));
             assert.ok(fs.readFileSync(path.join(__dirname, '..', 'server', 'stage', 'page.js'), 'utf8').includes('>Show on your stream</button>'));
+        });
+
+        // The reader against the template's own views, as Bot's view cleaner sends them (no socket, no clock).
+        const { reader } = require(path.join(dir, 'keys.js'));
+        const { loadTemplate } = require('../server/stage/local-game');
+        const { cleanView } = require('../server/stage/catalog');
+        const game = loadTemplate('show-keys');
+        const hudOf = (w) => cleanView(game.view(w)).hud;
+        const tap = (w, name, key) => {
+            const p = { id: `usr_${name}`, name };
+            game.join(w, p);
+            game.input(w, p, { type: 'key', key, down: true });
+            game.input(w, p, { type: 'key', key, down: false });
+        };
+        await check('a game that keeps a line break in a name (code copied before this) still has its press read', async () => {
+            const got = [];
+            const take = reader({ press: (p) => got.push(p) });
+            take({ n: 0 });
+            take({ n: 1, p1: '1|up|Two\nlines' });
+            assert.deepStrictEqual(got, [{ n: 1, key: 'up', name: 'Two\nlines' }]);
+        });
+        await check('presses after a reset or a restart from an older copy, while the reader was away, all play once', async () => {
+            const w = {};
+            game.init(w);
+            const got = [];
+            const take = reader({ press: (p) => got.push(`${p.n}:${p.key}:${p.name}`) });
+            take(hudOf(w));
+            for (let i = 0; i < 5; i++) { tap(w, `p${i}`, 'up'); take(hudOf(w)); }
+            const copy = JSON.parse(JSON.stringify(w));   // Bot's world snapshot, after the third press
+            copy.n = 3; copy.log = copy.log.slice(0, 3);
+            // Bot stopped without its last snapshot and started from the copy; two viewers pressed before the reader came back.
+            tap(copy, 'q0', 'left'); tap(copy, 'q1', 'left');
+            take(hudOf(copy));
+            take(hudOf(copy));   // the same frame again plays nothing
+            // The owner's Reset, then three presses (fewer than the number kept) before the reader looks again.
+            game.owner(copy, 'reset', {});
+            for (let i = 0; i < 3; i++) tap(copy, `r${i}`, 'b');
+            take(hudOf(copy));
+            // A reset and more presses than the number kept.
+            game.owner(copy, 'reset', {});
+            for (let i = 0; i < 4; i++) tap(copy, `s${i}`, 'a');
+            take(hudOf(copy));
+            assert.deepStrictEqual(got, ['1:up:p0', '2:up:p1', '3:up:p2', '4:up:p3', '5:up:p4', '4:left:q0', '5:left:q1',
+                '1:b:r0', '2:b:r1', '3:b:r2', '1:a:s0', '2:a:s1', '3:a:s2', '4:a:s3']);
         });
     } finally {
         if (feed) feed.stop();
