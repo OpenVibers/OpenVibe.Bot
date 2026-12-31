@@ -36,7 +36,7 @@ function createSimulator({ config, domain, hub, now = () => Date.now(), log = co
     function start(robot) {
         if (sims.has(robot.id)) return sims.get(robot.id);
         const device = { id: `dev_sim_${robot.id}`, robot_ids: [robot.id], kind: 'server', name: 'simulator' };
-        const sim = { robotId: robot.id, device, link: null, timers: [], stopTimer: null, drive: {}, other: {}, battery: 100, pose: { ...world.START }, bumped: false, headlights: null, horn: null, hornUntil: 0, at: now(), sentAt: 0, ticks: 0 };
+        const sim = { robotId: robot.id, device, link: null, timers: [], stopTimer: null, drive: {}, other: {}, battery: 100, pose: { ...world.START }, bumped: false, bumpPending: false, headlights: null, horn: null, hornUntil: 0, at: now(), sentAt: 0, ticks: 0 };
         sims.set(robot.id, sim);
         connect(sim);
         sim.timers.push(every(heartbeatMs, () => sim.link && sim.link.deliver({ type: 'heartbeat', t: now(), rtt_ms: 1 })));
@@ -83,8 +83,9 @@ function createSimulator({ config, domain, hub, now = () => Date.now(), log = co
             type: 'telemetry',
             battery: { volts: Math.round((6.4 + (2 * sim.battery) / 100) * 100) / 100, percent: Math.round(sim.battery) },
             sensors: { distance_cm: world.distanceCm(sim.pose), line: world.line(sim.pose) }, rtt_ms: 1, drive: { ...sim.drive }, pose: { ...sim.pose },
-            sim: { pose: { ...sim.pose }, drive: { ...sim.drive }, headlights: sim.headlights, horn: sim.horn, bumped: sim.bumped },
+            sim: { pose: { ...sim.pose }, drive: { ...sim.drive }, headlights: sim.headlights, horn: sim.horn, bumped: sim.bumpPending },
         });
+        sim.bumpPending = false;
     }
 
     function tick(sim) {
@@ -100,7 +101,7 @@ function createSimulator({ config, domain, hub, now = () => Date.now(), log = co
                 sim.pose = r.pose;
                 if (r.bumped) { bumped = true; break; }
             }
-            if (bumped && !sim.bumped) halt(sim);          // the bumper stops the wheels, as the deadman does
+            if (bumped && !sim.bumped) { halt(sim); sim.bumpPending = true; } // the bumper stops the wheels, as the deadman does
             sim.bumped = bumped;
             sim.battery = Math.max(BATTERY_FLOOR, sim.battery - DRAIN_PER_S * dt);
         } else sim.bumped = false;

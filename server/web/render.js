@@ -275,7 +275,7 @@ function panelScripts(profile, local = false, embed = false) {
     // ov-style.js first: the layout the server drew (data-ov-style) goes on before anything measures it.
     const frame = embed ? ['/panel/ov-style.js', '/panel/embed-frame.js'] : ['/panel/ov-style.js'];
     if (!isSim(profile)) return [...frame, ...feedScript(), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js'];
-    return [...frame, ...feedScript(), '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
+    return [...frame, ...feedScript(), '/panel/sim-world.js', '/panel/sim-bumper-notice.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
 }
 
 function camerasOf(profile = {}) {
@@ -289,6 +289,10 @@ function camerasOf(profile = {}) {
  * `signaling_url` is the robot's live OpenRestream WebRTC session, when one is; the tile carries it (escaped)
  * so public/panel.js can play it — the server itself emits no script.
  */
+function simulatedBumperNotice(profile) {
+    return isSim(profile) ? '<p class="sim-bumper-notice" data-sim-bumper-notice role="status" aria-atomic="true"></p>' : '';
+}
+
 function cameraTiles(w, profile, signaling_url = null, pointEnabled = false) {
     const all = camerasOf(profile).map((c, i) => ({ c, i }));
     // A simulated robot's camera is drawn in the page from its pose (public/sim-view.js), never streamed.
@@ -425,7 +429,7 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             // owner: "the video twice … confusing the user").
             if (embed === 'no-video') return '';
             inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url,
-                (profile.widgets || []).some((widget) => widget.type === 'video_click') && allowed_commands.includes('point'))}</div>`;
+                (profile.widgets || []).some((widget) => widget.type === 'video_click') && allowed_commands.includes('point'))}</div>${simulatedBumperNotice(profile)}`;
             break;
         case 'buttons': {
             const names = (commands.button && commands.button.names) || {};
@@ -448,7 +452,7 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             break;
         case 'video_click':
             if (embed === 'no-video' || (profile.widgets || []).some((widget) => widget.type === 'camera')) return '';
-            inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url, enabled)}</div>`;
+            inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url, enabled)}</div>${simulatedBumperNotice(profile)}`;
             break;
         case 'stage':
             // A stream stage's picture: the stage draws its game and elements here (public/stage-view.js); in a frame whose

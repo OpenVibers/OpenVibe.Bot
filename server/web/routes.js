@@ -285,6 +285,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/refused.js', asset('refused.js', 'application/javascript'));
     r.get('/panel/sim-world.js', asset('sim-world.js', 'application/javascript'));
     r.get('/panel/sim-view.js', asset('sim-view.js', 'application/javascript'));
+    r.get('/panel/sim-bumper-notice.js', asset('sim-bumper-notice.js', 'application/javascript'));
     // The stage (server/stage): the one renderer of a stream's elements and game, in the overlay and in the panel.
     r.get('/panel/stage-view.js', asset('stage-view.js', 'application/javascript'));
     r.get('/panel/stage-art.js', asset('stage-art.js', 'application/javascript'));   // the art kit: drawn bodies, parts, shapes
