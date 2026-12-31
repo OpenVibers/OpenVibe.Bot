@@ -1527,7 +1527,7 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
  * /link/phone (plan 2026-11-07 §13.2): link the Android app to this account. The code is Network's one-time pairing
  * code; the QR carries it in the app's own link, so scanning it opens OpenVibe Link with the code filled in.
  */
-function renderPhoneLinkPage({ pairing = null, apkUrl = null } = {}) {
+function renderPhoneLinkPage({ pairing = null, apkUrl = null, words = null } = {}) {
     if (!apkUrl || !pairing) {
         const body = `${topbar('<span class="crumb">Link on your phone</span>')}
 <main class="page pairing">
@@ -1555,7 +1555,9 @@ the code pairs the device, and the app asks you to sign in separately.</p></li>
 <p class="muted">It works once, for the next ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} (until <time datetime="${esc(pairing.expires_at)}">${esc(String(pairing.expires_at).slice(11, 16))} UTC</time>).</p></li>
 </ol>
 <p class="muted">The phone shows up on your account as a device of kind <b>phone</b>. It has no camera or screen access, and
-nothing on the phone is automated. <a href="https://openvibe.link/machines" rel="noopener">Your machines</a> · <a href="/robots">Your robots</a></p>
+nothing on the phone is automated.</p>
+${words ? `<p><b>Pairing a computer is different.</b> ${esc(words)}</p>` : ''}
+<p class="muted"><a href="https://openvibe.link/machines" rel="noopener">Your machines</a> · <a href="/robots">Your robots</a></p>
 </main>`;
     return page('Link on your phone', body, { description: 'Pair the OpenVibe Link Android app with a one-time code or its QR code.' });
 }

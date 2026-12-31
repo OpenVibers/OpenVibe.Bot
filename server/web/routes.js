@@ -48,6 +48,18 @@ function linkApkUrl() {
     const v = String(process.env.LINK_ANDROID_APK_URL || '').trim();
     return /^https:\/\/(github\.com\/OpenVibers\/OpenVibe\.Link\/releases\/|openvibe\.link\/)[^\s"'<>]+$/.test(v) ? v : null;
 }
+// The same public line Link shows before a computer is paired. No account, code or machine id.
+async function pairingWords(base) {
+    try {
+        const response = await fetch(new URL('/api/v1/machines/pairing-words', base), {
+            headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(1200),
+        });
+        if (!response.ok) return null;
+        const { text } = await response.json();
+        return typeof text === 'string' && text.trim() ? text : null;
+    } catch { return null; } // An unavailable explanation must not prevent phone pairing.
+}
+
 const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderStageFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider } = require('./render');
 const sharedServe = require('openvibe-shared/serve');
 const layoutStore = require('./layouts');
@@ -881,8 +893,10 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         // Until the Android app has a published download (LINK_ANDROID_APK_URL, the signed release), the page says it is
         // in testing and mints no code: a QR for an app nobody can install is a dead end (Opus, 11-07).
         const apkUrl = linkApkUrl();
-        const pairing = apkUrl ? await domain.phone.mint(me.subject) : null;
-        res.type('html').send(renderPhoneLinkPage({ pairing, apkUrl }));
+        const [pairing, words] = apkUrl
+            ? await Promise.all([domain.phone.mint(me.subject), pairingWords(config.network.internalUrl)])
+            : [null, null];
+        res.type('html').send(renderPhoneLinkPage({ pairing, apkUrl, words }));
     }));
     r.get('/pair/:id', ...manage, page(async (req, res) => {
         const me = requireUser(req);
