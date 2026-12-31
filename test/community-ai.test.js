@@ -85,5 +85,13 @@ const { boot, check, done } = require('./helpers/app');
         assert.ok(!(await t.app.locals.offers.buildAi()).some((o) => o.offer_id === `ai:${deviceId}`), 'and no offer is reported');
     });
 
+    await check('a shared text model is not a private read-aloud offer', async () => {
+        const before = seen.length;
+        const r = await cmd(mine.deviceId, { id: 'speech-denied', kind: 'ai',
+            value: { model: 'community/llama3.1:8b', input: 'An example.', voice: 'example' } });
+        assert.deepStrictEqual([r.status, r.json.code], [403, 'bot.agent_not_allowed']);
+        assert.strictEqual(seen.length, before, 'nothing is forwarded');
+    });
+
     await done(t);
 })().catch((err) => { console.error(err); process.exit(1); });

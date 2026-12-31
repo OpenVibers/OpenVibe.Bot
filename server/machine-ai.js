@@ -46,4 +46,11 @@ function computerCaps(capabilities) {
     return ai && !isObj(c.ai) ? { ...c, ai } : c;
 }
 
-module.exports = { aiOf, computerCaps, offersToNetwork, withoutUses };
+// A read-aloud voice is a private capability, never part of a community offer.
+function offersSpeech(ai, value) {
+    return !!ai && ai.speech === true && typeof value.model === 'string' && !value.model.startsWith('community/')
+        && Array.isArray(ai.models) && ai.models.includes(value.model)
+        && typeof value.voice === 'string' && Array.isArray(ai.voices) && ai.voices.includes(value.voice);
+}
+
+module.exports = { offersSpeech, aiOf, computerCaps, offersToNetwork, withoutUses };

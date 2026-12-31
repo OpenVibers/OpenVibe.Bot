@@ -59,7 +59,7 @@ const { driverReport } = require('../device-drivers');
 const kits = require('../kits');
 const resourceIndex = require('./resource-index');
 const resourceControl = require('./resource-control');
-const { aiOf, computerCaps, offersToNetwork } = require('../machine-ai');
+const { aiOf, computerCaps, offersToNetwork, offersSpeech } = require('../machine-ai');
 const { aiUses } = require('../machine-ai-uses');
 const deskLeases = require('./desk-leases');
 const agentSteps = require('../agent-steps');
@@ -728,6 +728,11 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const device = await domain.devices.get(String(req.params.id || '').slice(0, 64));
         const ownerSubject = device && !device.revoked_at ? await domain.devices.ownerOf(device) : null;
         if (!ownerSubject || ownerSubject !== subject) fail(404, 'bot.device_not_found', 'no such machine of yours');
+        // Only after the owner check above, and never using the community opt-in below.
+        // The ordinary own-use switch and bot.command validation still apply.
+        if (kind === AI_KIND && typeof req.body?.value?.input === 'string' && !offersSpeech(aiOf(device.capabilities), req.body.value)) {
+            fail(403, 'bot.agent_not_allowed', 'This computer does not offer that private read-aloud voice.');
+        }
         // A community run is the machine's own offer to the network, which is its own opt-in; anything else AI asks
         // of it (the owner's own models) still needs "Let my AI use this computer's models". A community run needs the
         // offer itself: the own-use switch never lets other people's requests in (the sharing row says Off then).
