@@ -155,6 +155,7 @@ const REF = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: crypt
         for (const audio of [
             { 'bytes,ref,sha256,type': 1 }, { 'bytes,ref': 1, 'sha256,type': 2 },
             { ...REF, ref: 'main' }, { ...REF, ref: 'https://evil.example/a.wav' }, { ...REF, ref: `jin_${ids.ulid()}` }, { ...REF, ref: `ji_${'a'.repeat(33)}` }, { ...REF, ref: `ji_${'A'.repeat(32)}` },
+            { ...REF, extra: 1 }, { ref: REF.ref, sha256: REF.sha256, bytes: REF.bytes },
         ]) {
             const j = job({ audio, audio_b64: 'AAAA', threads: 4 });
             const r = await post(a, j);
@@ -194,12 +195,30 @@ const REF = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: crypt
             assert.strictEqual(r.status, 201, `${JSON.stringify(audio)}: ${r.status} ${r.text.slice(0, 200)}`);
         }
         for (const audio of [
-            { ...REF, type: 'audio/wav; codecs' }, { ...REF, extra: 1 }, { ...REF, expires_at: 'soon' }, { ...REF, expires_at: 17 },
-            { ref: REF.ref, sha256: REF.sha256, bytes: REF.bytes }, { ...REF, sha256: [REF.sha256] }, { ...REF, bytes: '320' },
+            { ...REF, type: 'audio/wav; codecs' }, { ...REF, expires_at: 'soon' }, { ...REF, expires_at: 17 },
+            { ...REF, sha256: [REF.sha256] }, { ...REF, bytes: '320' }, { ...REF, type: 7 },
         ]) {
             const r = await post(a, job({ audio }));
             assert.strictEqual(r.status, 422, JSON.stringify(audio));
             assert.strictEqual(r.json.code, 'bot.invalid_job');
+        }
+    });
+
+    await check('a check job Run makes, whose matrix has the axes ref, sha256 and bytes, goes to the worker as it is', async () => {
+        // OpenVibe.Run server/checks/service.js passes a repository's strategy.matrix combination as one argument and
+        // judges no ref in it (its refsOf runs on its own POST only); Bot gets the job through the same POST /api/v1/jobs.
+        const sha = crypto.createHash('sha256').update('x').digest('hex');
+        for (const matrix of [
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: 'abc', bytes: 128 },
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: sha, bytes: 128 },
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: 'main', bytes: 'x' },
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: sha, bytes: 128, type: 'audio/wav', os: 'linux' },
+        ]) {
+            const j = { ...job({ kind: 'check', repo: 'https://github.com/o/r.git', sha: 'a'.repeat(40), matrix, ref: 'refs/heads/main' }), artifact: { name: 'openvibe-codes', version: '1.0.0' } };
+            const r = await post(a, j);
+            assert.strictEqual(r.status, 201, `${JSON.stringify(matrix)}: ${r.status} ${r.text.slice(0, 200)}`);
+            assert.deepStrictEqual((await frameOf(a, j.id)).args, j.args, 'the worker gets the matrix as it was sent');
+            assert.deepStrictEqual((await row(j.id)).job.args, j.args);
         }
     });
 
