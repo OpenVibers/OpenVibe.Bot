@@ -1731,15 +1731,18 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         return true;
     };
 
+    // A stream's stage (capability `stage`, driver `stage`) has no robot and no device, ever: it takes nothing, not even
+    // halt, so a panel offers no Stop (Space is a game's A there) and nothing is refused as "the robot is offline".
+    const noRobot = (profile) => !!(profile && Array.isArray(profile.capabilities) && profile.capabilities.includes('stage'));
     /**
-     * The command kinds the robot's profile takes (`halt` always). A profile may also declare a custom action in
+     * The command kinds the robot's profile takes (`halt` always, except on a stage). A profile may also declare a custom action in
      * its open `mapping.actions` (LOOI's `headlight`): the panel action is gated like a command, but the robot-profile
      * contract keeps `commands` closed, so the mapping is where a driver's side action is declared.
      */
-    const profileTakes = (profile, kind) => kind === 'halt' || !!(profile && (
+    const profileTakes = (profile, kind) => !noRobot(profile) && (kind === 'halt' || !!(profile && (
         (profile.commands && profile.commands[kind])
         || (profile.mapping && Array.isArray(profile.mapping.actions) && profile.mapping.actions.includes(kind))
-        || (kind === 'setting' && settingsOf(profile))));
+        || (kind === 'setting' && settingsOf(profile)))));
     /**
      * What `role` may send to this robot: the owner's allowlist for the role (or the default), cut to the
      * kinds the profile takes. Every role that may drive also gets `halt`, which no allowlist removes.
@@ -1759,7 +1762,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const kinds = (fromOwner || DEFAULT_ALLOW[role] || []).filter((k) => k !== 'halt' && profileTakes(profile, k)
             && (k !== 'headlight' || role === 'owner' || role === 'mod' || role === 'operator')
             && (k !== 'setting' || role === 'owner' || role === 'mod'));
-        return CONTROL_ROLES.has(role) ? [...kinds, 'halt'] : kinds;
+        return CONTROL_ROLES.has(role) && !noRobot(profile) ? [...kinds, 'halt'] : kinds;
     };
 
     /** An axis value: the schema's range, cut for drive by the owner's max_speed (or max_turn for a turn axis). */
@@ -1919,6 +1922,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const profileRow = await getProfile(db, robot.profile_id, robot.profile_version);
         const profile = profileRow ? profileRow.profile : null;
         if (!KINDS.has(kind)) return { ok: false, code: 'bot.unknown_command', reason: `unknown command kind ${kind}`, robot };
+        if (noRobot(profile)) return { ok: false, code: 'bot.command_not_allowed', reason: 'This is a stage with no robot: it takes no commands. Its game takes your keys.', robot };
         if (!profileTakes(profile, kind)) return { ok: false, code: 'bot.command_not_allowed', reason: `this robot takes no ${kind} commands`, robot };
         const halt = kind === 'halt';
 

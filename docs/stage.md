@@ -183,6 +183,9 @@ The file sets `module.exports`. Every handler is optional except `view`.
 Bot paces taps and aims per player (`settings.tap_ms`, 250 ms by default). A key press is paced too, and a release
 always arrives, so a key never sticks. Use `kit.press`, `kit.held` and `kit.axis` to keep track of keys.
 
+A stage with no hardware (profile `stream.stage`) has no robot: it takes no robot commands, not even Stop, so Space
+is only the game's A there, and its panel, embed and overlay never say online or offline.
+
 ## What a game and its elements can read
 
 One place for every value a stage can use, so you never have to guess or read Bot's code. Two readers see different

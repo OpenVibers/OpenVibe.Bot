@@ -1256,7 +1256,7 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
             + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`
             + (presence ? '<p class="bot-away" data-bot-away data-bot-hit role="status" hidden>Robot offline</p>' : '');
     const dataScript = arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : '';
-    return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
+    return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${presence ? '' : ' data-stage'}${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
 }
 
 /**
@@ -1296,6 +1296,8 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
         byWidget.get(source.widgetIndex).push(p.id);
     }
     const widgetParts = (i) => byWidget.get(i) || [];
+    // A stream's stage has no robot: nothing is online or offline, so no such pill or note (public/panel.js keeps quiet too).
+    const stage = isStage(profile);
     const arrangeApply = !!(arrange && arrange.layoutSource === 'account');
     const attrsOf = (ids) => Object.fromEntries(ids.map((id) => [id, arrange ? require('./surface').attrsFor(arrange.catalog, arrange.layout, arrange.device, id, { apply: arrangeApply }) : '']));
     const widgets = widgetOrder.map(({ w, i }) => renderWidget(w, { profile, allowed_commands, signaling_url, embed: embed && noVideo ? 'no-video' : embed, part: widgetParts(i)[0] || null, partAttrs: attrsOf(widgetParts(i)), flatten: arrangeApply }));
@@ -1348,10 +1350,10 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
     const body = `<header class="panel-top">
 ${embed ? '' : tryIt ? topbar('<span class="crumb">Try the panel</span>', '/') : topbar(`<span class="crumb">${esc(robot.name)}</span>`)}
 </header>
-<main id="panel" tabindex="0" data-robot-id="${esc(robot.id)}" data-profile-id="${esc(profile.id || '')}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}"${tryIt ? ' data-transport="local"' : ''} data-bot-view="${esc(botView)}"${embed && parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>
+<main id="panel" tabindex="0" data-robot-id="${esc(robot.id)}" data-profile-id="${esc(profile.id || '')}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}"${stage ? ' data-stage' : ''}${tryIt ? ' data-transport="local"' : ''} data-bot-view="${esc(botView)}"${embed && parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>
 <div class="panel-head">
 ${kit.pageHead({ title: `${robot.name}`, back: embed ? null : { href: '/', label: 'Home' } })}
-<p class="meta"><span class="pill online" data-online-pill data-state="connecting"><span class="dot"></span><span data-online-label>Connecting…</span></span>${(profile.name || robot.profile_id) && String(profile.name || robot.profile_id).trim().toLowerCase() !== String(robot.name || '').trim().toLowerCase() ? ` <span class="pill">${esc(profile.name || robot.profile_id)}</span>` : ''} <span class="pill role" data-role-label>${esc(ROLE_LABEL[role] || role)}</span></p>
+<p class="meta">${stage ? '' : '<span class="pill online" data-online-pill data-state="connecting"><span class="dot"></span><span data-online-label>Connecting…</span></span>'}${(profile.name || robot.profile_id) && String(profile.name || robot.profile_id).trim().toLowerCase() !== String(robot.name || '').trim().toLowerCase() ? ` <span class="pill">${esc(profile.name || robot.profile_id)}</span>` : ''} <span class="pill role" data-role-label>${esc(ROLE_LABEL[role] || role)}</span></p>
 ${turnStrip(robot, role)}
 ${arrangeButton}${makeButton}
 ${embed && role === 'watcher' && !signedIn ? `<p class="embed-sign-in"><button type="button" class="button primary" data-drive data-drive-bar>${icon('gamepad')}<span>Drive</span></button> <a class="button embed-open" href="/panel/${esc(robot.id)}" target="_blank" rel="noopener" title="Open on openvibe.bot">${icon('external')}<span>Open on openvibe.bot</span></a></p>` : ''}
@@ -1360,7 +1362,7 @@ ${tryIt ? tryIntro() : ''}
 <section class="pbp" data-pbp hidden aria-labelledby="pbp-h"><div class="pbp-head"><h2 id="pbp-h">Live activity</h2><span class="pbp-sub">Who is doing what on the robot</span></div><ol class="pbp-list" data-pbp-list></ol></section>
 <p class="notice" data-device-fault role="status" hidden></p>
 <p class="notice" data-notice role="alert" hidden></p>
-${embed ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
+${embed && !stage ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
 ${widgets.join('\n')}
 </div>
 ${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', gallery: arrange.gallery || null, openShared: arrange.openShared || null, save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${limitsInfo ? lookRangeCard(robot, profile) : ''}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
