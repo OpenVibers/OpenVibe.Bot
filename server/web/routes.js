@@ -239,6 +239,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/llms.txt', (req, res) => {
         const txt = seo.llmsTxt({
             name: LLMS_NAME, summary: LLMS_SUMMARY, markdown: true, base: config.baseUrl,
+            // The shared tail names every other OpenVibe site. It knows Bot by id, so Bot is never one of the "others" at
+            // an address that is not https://openvibe.bot (staging, tests); the rest of the tail reads the same.
+            agents: { id: 'bot' },
             sections: [{ title: 'Pages', links: LLMS_PAGES.filter((p) => !LLMS_LEGAL.has(p.path)).map(llmsLink) }],
             optional: [
                 ...LLMS_PAGES.filter((p) => LLMS_LEGAL.has(p.path)).map(llmsLink),
