@@ -357,6 +357,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         }
     }
 
+    // A key or button pressed again too soon is answered (12-31): the viewer's pad says so once and unlights the key,
+    // where a quiet drop left it lit as if it counted. Taps and aims stay quiet (a drag sends many).
+    const TOO_FAST = 'Too fast: wait a moment.';
     /** A viewer's move: join (with a style), leave, a tap, or the game's own input → { ok, error? } (the game's answer later). */
     function input(viewer, msg, reply) {
         const g = games.get(viewer.robotId);
@@ -408,7 +411,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (declared.toggle && !down) return { ok: true };
             if (down) {
                 const at = now(); const k = `${viewer.playerId}:button:${name}`;
-                if (at - (g.keyAt.get(k) || 0) < Math.max(40, g.settings.tap_ms / 5)) return { ok: false, error: 'slow', quiet: true };
+                if (at - (g.keyAt.get(k) || 0) < Math.max(40, g.settings.tap_ms / 5)) return { ok: false, error: TOO_FAST };
                 g.keyAt.set(k, at);
                 if (g.keyAt.size > 5000) g.keyAt.delete(g.keyAt.keys().next().value);
             }
@@ -423,7 +426,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const down = raw.down !== false;
             if (down) {
                 const at = now(); const k = `${viewer.playerId}:${key}`;
-                if (at - (g.keyAt.get(k) || 0) < Math.max(40, g.settings.tap_ms / 5)) return { ok: false, error: 'slow', quiet: true };
+                if (at - (g.keyAt.get(k) || 0) < Math.max(40, g.settings.tap_ms / 5)) return { ok: false, error: TOO_FAST };
                 g.keyAt.set(k, at);
                 if (g.keyAt.size > 5000) g.keyAt.delete(g.keyAt.keys().next().value);
             }
@@ -678,7 +681,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             r = await ask({ input: { type: 'key', key, down: true } });
             release({ input: { type: 'key', key, down: false } });
         }
-        if (r.ok === false && r.error !== 'slow') return { handled: true, ok: false, message: r.error };
+        if (r.ok === false && r.error !== 'slow' && r.error !== TOO_FAST) return { handled: true, ok: false, message: r.error };   // chat stays quiet about pace
         return { handled: true, ok: true };
     }
     /** The words a game takes from chat, for the line that welcomes a player. */

@@ -236,7 +236,8 @@
     }
     function idleCheck() {
         idleTimer = 0;
-        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
+        // A phone's keys stay up: the first touch of a faded key would land on the picture (12-31).
+        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement)) || (coarse() && chrome && chrome.querySelector('.stage-pad'))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
         setIdle(true);
     }
     function wake() {
@@ -322,10 +323,11 @@
         pending.delete(m.id);
         // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
         if (leaving && m.id === leaving.id) leaving = null;
-        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); }
+        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); pressAt.clear(); paintKeys(); }
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
             if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
+            if (was === 'key' || was === 'button') { refused(m.id, m.error); return; }
             if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return;
         }
         if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
@@ -913,7 +915,9 @@
         }
         if (isDown === btnDown.has(bt.key)) return true;
         if (isDown) btnDown.add(bt.key); else btnDown.delete(bt.key);
-        ask('stage_input', { input: { type: 'button', key: bt.key, down: isDown } }, 'button');
+        const id = ask('stage_input', { input: { type: 'button', key: bt.key, down: isDown } }, 'button', true);
+        if (isDown && id) pressAt.set(`b:${bt.key}`, id); else pressAt.delete(`b:${bt.key}`);
+        paintKeys();
         return true;
     }
     // A button resting after use (players[id].cooldowns, seconds left): a sweep that empties as it comes back. The
@@ -942,41 +946,143 @@
             }
         }
     }
+    /**
+     * The keys a viewer can press (12-31, the owner: "nobody knows that Space is A"). A phone gets a direction pad and A
+     * and B with the game's names for them (input.a: "Harvest"), 48 px each; a computer gets the same keys small, each
+     * named with the key that presses it (A Harvest, Space). Only the keys the game takes, never its buttons twice. Each
+     * finger holds its own key (pointer events per finger); lifting it, pointercancel or leaving the page lets go. A key
+     * is lit while held (aria-pressed), by the keyboard too, and a press Bot refuses is unlit and said once in the pad's
+     * own line. The keys never take the focus from the game.
+     */
+    const DIR_NAMES = { up: 'Up', down: 'Down', left: 'Left', right: 'Right' };
+    const KEY_HINT = { a: 'Space', b: 'X' };
+    const padHeld = new Map();   // pointer id → { k } or { bt }: the key each finger or the mouse holds
+    const pressAt = new Map();   // 'k:up' or 'b:map' → the id of the press still held (a refusal names it)
+    const coarse = () => !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
+    function glyphOf(dir) {
+        // Shared's arrows, drawn once in the panel's page (server/web/render.js stageGlyphs); a page without them keeps
+        // the pad's drawn triangles.
+        if (!doc.getElementById(`ovs-g-${dir}`)) return null;
+        const NS = 'http://www.w3.org/2000/svg';
+        const s = doc.createElementNS(NS, 'svg');
+        s.setAttribute('class', 'stage-pad-glyph'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('focusable', 'false');
+        const u = doc.createElementNS(NS, 'use');
+        u.setAttribute('href', `#ovs-g-${dir}`);
+        s.append(u);
+        return s;
+    }
+    function padPress(e, what) {
+        e.preventDefault();   // no focus, no text selection, no long-press menu
+        if (padHeld.has(e.pointerId)) return;
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* fine */ }
+        padHeld.set(e.pointerId, what);
+        if (what.k) key(what.k, true); else pressButton(what.bt, true);
+    }
+    function padLet(e) {
+        const what = padHeld.get(e.pointerId);
+        if (!what) return;
+        padHeld.delete(e.pointerId);
+        if (what.k) key(what.k, false); else if (!what.bt.toggle) pressButton(what.bt, false);
+    }
+    // A finger lifted anywhere lets its key go, even when the pad was drawn again under it.
+    win.addEventListener('pointerup', padLet, true);
+    win.addEventListener('pointercancel', padLet, true);
+    /** Light the keys held now: by a finger, the mouse or the keyboard. */
+    function paintKeys() {
+        if (!chrome) return;
+        for (const b of chrome.querySelectorAll('.stage-pad-key[data-k], .stage-pad-key.is-btn:not(.is-toggle)')) {
+            const k = b.getAttribute('data-k');
+            const on = k ? down.has(k) : btnDown.has(b.getAttribute('data-btn'));
+            b.classList.toggle('is-down', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+    }
+    /** A refused press, said once in the pad's own line (the toast when there is no pad). */
+    let lineTimer = 0;
+    function padLine(text) {
+        const line = chrome && chrome.querySelector('.stage-pad-line');
+        if (!line) { toast(text); return; }
+        if (line.textContent !== text) line.firstChild.textContent = text;   // the same words again are not said again
+        line.hidden = false;
+        placePad();
+        clearTimeout(lineTimer);
+        lineTimer = setTimeout(() => { line.hidden = true; line.firstChild.textContent = ''; placePad(); }, 3200);
+    }
+    /** A key or button press was refused: if it is still held it is let go, so it is not lit as if it worked. */
+    function refused(id, error) {
+        for (const [k, at] of pressAt) {
+            if (at !== id) continue;
+            pressAt.delete(k);
+            (k[0] === 'k' ? down : btnDown).delete(k.slice(2));
+            paintKeys();
+        }
+        padLine(error || 'That press did not count.');
+    }
+    function letAllGo() {
+        padHeld.clear();
+        for (const k of [...down]) key(k, false);
+        for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
+    }
     function renderPad() {
         if (!chrome) return;
         let pad = chrome.querySelector('.stage-pad');
         const input = inputOf();
-        const touch = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
-        const keys = touch ? (input.keys || []).filter((k) => k === 'a' || k === 'b' || (input.tap === false && !input.aim)) : [];
+        const touch = coarse();
+        // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
+        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || (input.tap === false && !input.aim));
         const buttons = buttonsOf();
-        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); btnLocal.clear(); btnDown.clear(); return; }
-        if (pad) { syncButtons(); return; }
-        pad = el('div', 'stage-pad', { 'data-bot-hit': '' });
-        const dirs = el('div', 'stage-pad-group'); const acts = el('div', 'stage-pad-group');
-        const names = { up: 'Up', down: 'Down', left: 'Left', right: 'Right' };
+        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad'); btnLocal.clear(); btnDown.clear(); return; }
+        if (pad) { syncButtons(); paintKeys(); placePad(); return; }
+        pad = el('div', `stage-pad${touch ? '' : ' is-desk'}`, { 'data-bot-hit': '' });
+        const line = el('p', 'stage-pad-line', { role: 'status' });
+        line.append(el('span'));
+        line.hidden = true;
+        const dirs = el('div', 'stage-pad-group stage-pad-dirs'); const acts = el('div', 'stage-pad-group stage-pad-acts'); const btns = el('div', 'stage-pad-group stage-pad-btns');
+        const hold = (b, what) => {
+            b.addEventListener('pointerdown', (e) => padPress(e, what));
+            b.addEventListener('lostpointercapture', padLet);
+            b.addEventListener('contextmenu', (e) => e.preventDefault());
+        };
         for (const k of keys) {
             const act = k === 'a' || k === 'b';
-            const label = act ? (input[k] || k.toUpperCase()) : names[k];
-            const b = el('button', `stage-pad-key${act ? ' is-act' : ''}`, { type: 'button', 'data-k': k, 'aria-label': label, ...(act ? { text: label } : {}) });
-            const up = () => { b.classList.remove('is-down'); key(k, false); };
-            b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* fine */ } b.classList.add('is-down'); key(k, true); });
-            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-            b.addEventListener('contextmenu', (e) => e.preventDefault());
+            const name = act ? (input[k] || '') : DIR_NAMES[k];
+            const b = el('button', `stage-pad-key${act ? ' is-act' : ''}`, { type: 'button', tabindex: '-1', 'data-k': k, 'aria-pressed': 'false', 'aria-label': act ? (name ? `${k.toUpperCase()}: ${name}` : k.toUpperCase()) : name });
+            if (act) {
+                b.append(el('span', 'stage-pad-letter', { text: k.toUpperCase(), 'aria-hidden': 'true' }));
+                if (name) b.append(el('span', 'stage-pad-name', { text: name, 'aria-hidden': 'true' }));
+                if (!touch) b.append(el('kbd', 'stage-pad-hint', { text: KEY_HINT[k], 'aria-hidden': 'true' }));
+            } else { const gl = glyphOf(k); if (gl) b.append(gl); }
+            hold(b, { k });
             (act ? acts : dirs).append(b);
         }
         buttons.forEach((bt, i) => {
-            const b = el('button', `stage-pad-key is-act is-btn${bt.toggle ? ' is-toggle' : ''}`, { type: 'button', 'data-btn': bt.key, 'aria-label': bt.label, text: bt.label, ...(bt.toggle ? { 'aria-pressed': 'false' } : {}) });
+            const b = el('button', `stage-pad-key is-act is-btn${bt.toggle ? ' is-toggle' : ''}`, { type: 'button', tabindex: '-1', 'data-btn': bt.key, 'aria-label': bt.label, text: bt.label, 'aria-pressed': 'false' });
             if (!touch) b.append(el('kbd', 'stage-pad-hint', { text: String(i + 1), 'aria-hidden': 'true' }));
-            const up = () => { if (!b.classList.contains('is-down')) return; b.classList.remove('is-down'); pressButton(bt, false); };
-            b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* fine */ } b.classList.add('is-down'); pressButton(bt, true); });
-            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-            b.addEventListener('contextmenu', (e) => e.preventDefault());
-            acts.append(b);
+            hold(b, { bt });
+            btns.append(b);
         });
-        pad.append(dirs, acts);
+        // A screen reader's press (a click with no pointer behind it): down and up at once.
+        pad.addEventListener('click', (e) => {
+            const b = e.detail === 0 && e.target.closest && e.target.closest('.stage-pad-key');
+            if (!b) return;
+            const k = b.getAttribute('data-k'); const bt = buttons.find((x) => x.key === b.getAttribute('data-btn'));
+            if (k) { key(k, true); setTimeout(() => key(k, false), 120); } else if (bt) { pressButton(bt, true); if (!bt.toggle) setTimeout(() => pressButton(bt, false), 120); }
+        });
+        dirs.classList.toggle('is-row', !keys.includes('up') && !keys.includes('down'));
+        pad.append(line, ...[dirs, acts, btns].filter((g) => g.childNodes.length));
         pad.classList.toggle('has-dirs', dirs.childNodes.length > 0);
         chrome.append(pad);
+        if (layer) layer.classList.add('has-pad');
         syncButtons();
+        paintKeys();
+        placePad();
+    }
+    /** The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. */
+    function placePad() {
+        const pad = chrome && chrome.querySelector('.stage-pad');
+        if (!pad || !layer) return;
+        const L = layer.getBoundingClientRect(); const P = pad.getBoundingClientRect();
+        if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
     const OLD_FX = {
@@ -1078,7 +1184,9 @@
         if (isDown && isLeaving()) return true;   // Leave waits: no new press, and so no release to lose (leaveGame)
         if (isDown === down.has(name)) return true;
         if (isDown) down.add(name); else down.delete(name);
-        ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key');
+        const id = ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key', true);
+        if (isDown && id) pressAt.set(`k:${name}`, id); else pressAt.delete(`k:${name}`);
+        paintKeys();
         return true;
     }
     function onKey(e) {
@@ -1089,10 +1197,7 @@
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
             e.preventDefault();
             if (e.repeat) return;
-            const isDown = e.type === 'keydown';
-            const b = chrome && chrome.querySelector(`.stage-pad-key[data-btn="${bt.key}"]`);
-            if (b && !bt.toggle) b.classList.toggle('is-down', isDown);
-            pressButton(bt, isDown);
+            pressButton(bt, e.type === 'keydown');
             return;
         }
         const name = KEYMAP[e.code];
@@ -1104,7 +1209,10 @@
     }
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('keyup', onKey);
-    win.addEventListener('blur', () => { for (const k of [...down]) key(k, false); for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false); });
+    // Leaving the page (another window, another tab, the phone locked) lets every key go.
+    win.addEventListener('blur', letAllGo);
+    win.addEventListener('pagehide', letAllGo);
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) letAllGo(); });
     function hitOn() {
         if (!hit) return;
         const want = !(overlayMode && look === 'off') && !!(frame && frame.game && (frame.game.can_play || frame.tools));
@@ -1133,6 +1241,7 @@
             if (c.you) placeAt(mine, c.you);
             else { mine.classList.remove('is-placed'); Object.assign(mine.style, { left: '', top: '', right: '', bottom: '', transform: '' }); }
         }
+        placePad();
     }
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
     let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px

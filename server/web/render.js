@@ -83,6 +83,15 @@ const glyphIcon = (name, cls = 'icon') => {
     const d = found ? glyphs.path(found) : '';
     return d ? `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>` : icon(name, cls);
 };
+/**
+ * The arrows a stage game's keys wear (public/stage-view.js glyphOf), from Shared's registry: one hidden sprite in the
+ * panel's page, so the stage draws them with <use> and never types an arrow character.
+ */
+const stageGlyphs = () => {
+    if (!glyphs) return '';
+    const symbols = ['up', 'down', 'left', 'right'].map((d) => `<symbol id="ovs-g-${d}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyphs.path(`arrow-${d}`) || ''}</symbol>`).join('');
+    return `<svg class="stage-glyphs" aria-hidden="true" focusable="false" hidden>${symbols}</svg>`;
+};
 /** Hold-button icons by axis: [negative, positive]. */
 // Each axis's [low end, high end] icon, by what the axis means (server/drive-axes.js): y + is left and rotation + is
 // counter-clockwise, so their high end is drawn first, on the left.
@@ -1256,7 +1265,7 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
             + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`
             + (presence ? '<p class="bot-away" data-bot-away data-bot-hit role="status" hidden>Robot offline</p>' : '');
     const dataScript = arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : '';
-    return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${presence ? '' : ' data-stage'}${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
+    return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${presence ? '' : ' data-stage'}${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}${stageGlyphs()}</main>`;
 }
 
 /**
@@ -1350,7 +1359,7 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
     const body = `<header class="panel-top">
 ${embed ? '' : tryIt ? topbar('<span class="crumb">Try the panel</span>', '/') : topbar(`<span class="crumb">${esc(robot.name)}</span>`)}
 </header>
-<main id="panel" tabindex="0" data-robot-id="${esc(robot.id)}" data-profile-id="${esc(profile.id || '')}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}"${stage ? ' data-stage' : ''}${tryIt ? ' data-transport="local"' : ''} data-bot-view="${esc(botView)}"${embed && parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>
+<main id="panel" tabindex="0" data-robot-id="${esc(robot.id)}" data-profile-id="${esc(profile.id || '')}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}"${stage ? ' data-stage' : ''}${tryIt ? ' data-transport="local"' : ''} data-bot-view="${esc(botView)}"${embed && parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${stageGlyphs()}
 <div class="panel-head">
 ${kit.pageHead({ title: `${robot.name}`, back: embed ? null : { href: '/', label: 'Home' } })}
 <p class="meta">${stage ? '' : '<span class="pill online" data-online-pill data-state="connecting"><span class="dot"></span><span data-online-label>Connecting…</span></span>'}${(profile.name || robot.profile_id) && String(profile.name || robot.profile_id).trim().toLowerCase() !== String(robot.name || '').trim().toLowerCase() ? ` <span class="pill">${esc(profile.name || robot.profile_id)}</span>` : ''} <span class="pill role" data-role-label>${esc(ROLE_LABEL[role] || role)}</span></p>
@@ -1746,4 +1755,4 @@ function renderControllersPage({ robot, parentOrigins = [] }) {
     return page(`Controllers: ${robot.name}`, body, { scripts: ['/panel/embed-frame.js', '/panel/controllers.js'], bodyClass: 'embed-page ctl-body-page', htmlClass: 'embed-page', robots: 'noindex, nofollow' });
 }
 
-module.exports = { isStage, renderControllersPage, renderMixerFromGallery, renderStageFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+module.exports = { isStage, stageGlyphs, renderControllersPage, renderMixerFromGallery, renderStageFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
