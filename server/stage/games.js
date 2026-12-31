@@ -229,6 +229,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         if (g.timer) clearInterval(g.timer);
         g.timer = null;
         if (tape) tape.close(robotId);
+        // Joins still waiting for their kept progress: no tick plays or times them out now, so they are let go here and
+        // holdOf answers their senders (it sees the game is gone), however long their lookup takes.
+        if (g.joining) for (const waits of g.joining.values()) for (const w of waits) { if (w.giveUp) { w.giveUp(); w.giveUp = null; } }
         if (snapshot && g.loaded) {
             const r = await ask({ type: 'step', key: g.element.id, input: { dt: 0, now: now(), seed: 1, calls: [], settings: g.settings, saves: true, world: true, robot: robotFor(robotId) }, limits }, REPLY_MS + limits.callMs);
             if (!r.error) await keep(g, r);
@@ -460,6 +463,11 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
      * answered left the player "Busy" for good and their Leave never reached the game (12-31). A join given up takes
      * out only the membership it brought (had: they were in before it): a repeat Play by someone the game holds, given
      * up, took them out on Bot while the game kept them, so their next Leave was answered and never reached the game.
+     *
+     * A game that is replaced or stopped while a join waits for it (the owner saves the game as someone presses Play,
+     * the element goes, nobody watches any more) plays nothing more and times nothing out: what the join holds is not
+     * queued in the game that went, and its sender, and every move held behind it, hears so. A Leave behind it is
+     * answered yes: the game they left is gone, and they are not in the one that replaced it.
      */
     function holdOf(g, viewer, n, calls, had = false) {
         if (!g.joining) g.joining = new Map();
@@ -484,6 +492,12 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             // Taken out while it waited (a Mod's Remove, the owner's Reset): the join and what waits behind it are not
             // played; their senders hear so.
             if (wait.dropped) { for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply({ ok: false, error: 'You were taken out of the game.' }); return; }
+            // The game it waited for is gone (stop): nothing would play what it holds, so their senders hear so.
+            if (games.get(g.robotId) !== g) {
+                const no = { ok: false, error: 'The game stopped while you were joining: press Play again.' };
+                for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply(c.call.fn === 'leave' ? { ok: true } : no);
+                return;
+            }
             if (got.late) {
                 // Out on Bot too (unless a later join of theirs still waits), so their next move joins them again.
                 // A membership they had before it stays: the game holds them still, so their Leave must reach it.
