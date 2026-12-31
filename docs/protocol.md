@@ -435,12 +435,14 @@ against `platform.job-frame@1` from the pinned openvibe-contracts; an invalid on
 | device → server | `job_usage` | `id, started_ms, second, cpu_ms?` | one reading for `second` (quantity 1); ignored once `job_exit` was taken |
 | device → server | `job_exit` | `id, reason, code, result, usage{started_ms?, wall_ms, …}` | authoritative: writes (or finds) every second it stands for, sets the final state, then `job_exit_ack`. A second `job_exit` writes nothing and is acked again |
 
-**Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument whose keys are exactly
-`{ ref, sha256, bytes, type }` (four keys, by name) names a big input held in the short-lived job-inputs store: Bot never
-opens it and hands it to the worker as it is (`ref` is opaque: up to 200 letters, digits, `_ . : -`, never a URL; `type`
-a media type, parameters allowed: the grammar Run checks). A malformed one is `422 bot.invalid_job`. For one release the
-old inline copy may stand beside it (`audio_b64` beside `audio`): it must be the very bytes the ref names (SHA-256 and
-size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
+**Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument is a ref by the SDK's own rule
+(`openvibe-sdk/job-inputs` `isInput()`): a `ref` the job-inputs store mints (`ji_` and 32 lowercase hex), a `sha256`
+and a `bytes`, with a media `type` (parameters allowed) and optionally the `expires_at` that `put()` adds, and no other
+key: the descriptor `put()` returns, as it is. It names a big input held in the short-lived job-inputs store: Bot never
+opens it and hands it to the worker as it is. An object with such a `ref`, a `sha256` and a `bytes` that is not a valid
+ref is refused `422 bot.invalid_job`, the rule Run checks; any other object (`{ ref: 'main' }`, a `ref` no store
+minted) is an ordinary argument. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`):
+it must be the very bytes the ref names (SHA-256 and size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
 included, so a Link that reads only `audio_b64` still works. `run_jobs` never holds the copy, `args_inline_ended` keeps
 its SHA-256 and size (shown in `GET /jobs/:id` under `args_ended`). The copy waits in `run_job_inputs` only until the
 Link answers the job (ack, nack, `job_started`, `job_exit`), it is cancelled or refused, the account is deleted, or the

@@ -25,24 +25,31 @@
  *   - `args_ended` stays the 6 h sweep's own (NULL until it looked), so another long text of the job still leaves the
  *     row hours after the end, as before.
  *
- * An object is a ref only when its keys are exactly these four; any other object is an ordinary argument, as before.
- * The ref and its type follow the grammar of Run, the only caller (OpenVibe.Run server/jobs/input-refs.js): a job Run
- * took is never refused here for a ref Run found good (a media type with parameters, `audio/webm; codecs=opus`).
+ * Which argument is a ref is the SDK's own rule, openvibe-sdk/job-inputs isInput(): the objects a worker opens, and the
+ * descriptor put() returns, `expires_at` included. An object whose `ref` is one the store mints (`ji_` and 32 lowercase
+ * hex characters, asked of isInput() too) and that has a `sha256` and a `bytes` claims to be a ref: it must be a valid
+ * one, with a media type (`audio/webm; codecs=opus`), an ISO `expires_at` if any, and no other key, or the job is
+ * refused 422. That is the rule of Run, the only caller (OpenVibe.Run server/jobs/input-refs.js refsOf), so a job Run
+ * took is never refused here. Any other object is an ordinary argument: a git `{ ref: 'main' }`, a checks matrix, or a
+ * `ref` no store minted, which no worker opens.
  */
 const { createHash } = require('crypto');
+const { isInput } = require('openvibe-sdk/job-inputs');
 const { fail, json } = require('../util');
 
-const KEYS = ['bytes', 'ref', 'sha256', 'type'];
-const REF_RE = /^[A-Za-z0-9._:-]{1,200}$/;   // opaque: never a URL, a path or a credential (no `/`)
-const SHA_RE = /^[0-9a-f]{64}$/;
+const FIELDS = new Set(['ref', 'sha256', 'bytes', 'type', 'expires_at']);
 const TYPE_RE = /^[a-z0-9.+-]{1,40}\/[A-Za-z0-9.+-]{1,80}(; ?[A-Za-z0-9.+-]{1,40}=[A-Za-z0-9.+",-]{1,80})*$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const INLINE = '_b64';
+const ANY_SHA = '0'.repeat(64);
 
 const isObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-/** Exactly the four keys, by count and by name: a key that merely joins to the same text (`"bytes,ref,sha256,type"`) is not. */
-const isRef = (v) => isObject(v) && Object.keys(v).length === KEYS.length && KEYS.every((k) => own(v, k));
+/** A ref the store mints, by the SDK's own grammar: isInput() asked of the ref alone. */
+const minted = (ref) => typeof ref === 'string' && isInput({ ref, sha256: ANY_SHA, bytes: 1 });
+/** An argument that claims to be a ref (see above). After check() it is a valid one: check() refuses every other. */
+const isRef = (v) => isObject(v) && minted(v.ref) && own(v, 'sha256') && own(v, 'bytes');
 const digest = (v) => ({ sha256: createHash('sha256').update(v, 'utf8').digest('hex'), bytes: Buffer.byteLength(v, 'utf8') });
 
 /** The names of the inline copies a ref stands beside: `<name>_b64` for every ref `<name>`. */
@@ -56,10 +63,13 @@ function check(args) {
     if (!isObject(args)) return;
     for (const [k, v] of Object.entries(args)) {
         if (!isRef(v)) continue;
-        if (typeof v.ref !== 'string' || !REF_RE.test(v.ref)) fail(422, 'bot.invalid_job', `args.${k}.ref is not a job input reference`);
-        if (typeof v.sha256 !== 'string' || !SHA_RE.test(v.sha256)) fail(422, 'bot.invalid_job', `args.${k}.sha256 must be 64 lowercase hex digits`);
-        if (!Number.isSafeInteger(v.bytes) || v.bytes < 1) fail(422, 'bot.invalid_job', `args.${k}.bytes must be a whole number above 0`);
+        const extra = Object.keys(v).filter((key) => !FIELDS.has(key));
+        if (extra.length) fail(422, 'bot.invalid_job', `args.${k} is an input ref: it may have only ${[...FIELDS].join(', ')}, not ${extra.join(', ')}`);
+        if (!isInput(v)) fail(422, 'bot.invalid_job', `args.${k} is an input ref: sha256 must be 64 lowercase hex digits and bytes a whole number above 0`);
         if (typeof v.type !== 'string' || !TYPE_RE.test(v.type)) fail(422, 'bot.invalid_job', `args.${k}.type must be a media type`);
+        if (own(v, 'expires_at') && !(typeof v.expires_at === 'string' && ISO_RE.test(v.expires_at) && Number.isFinite(Date.parse(v.expires_at)))) {
+            fail(422, 'bot.invalid_job', `args.${k}.expires_at must be an ISO 8601 UTC time`);
+        }
     }
     for (const name of inlineCopies(args)) {
         const ref = args[name.slice(0, -INLINE.length)];

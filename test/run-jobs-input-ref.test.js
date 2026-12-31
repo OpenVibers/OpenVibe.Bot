@@ -15,7 +15,7 @@ const PROJECT = `prj_${ids.ulid()}`;
 const CAPS = { worker: { capabilities: ['worker:linux'], runtime_classes: ['linux'] } };
 const SOUND = crypto.randomBytes(320 * 1024);   // a 10 s 16 kHz mono piece
 const B64 = SOUND.toString('base64');
-const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').update(SOUND).digest('hex'), bytes: SOUND.length, type: 'audio/wav' };
+const REF = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: crypto.createHash('sha256').update(SOUND).digest('hex'), bytes: SOUND.length, type: 'audio/wav' };
 
 (async () => {
     const t = await boot();
@@ -139,7 +139,6 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
             { audio: REF, audio_b64: other },
             { audio: REF, audio_b64: `${B64.slice(0, -4)}!!!!` },
             { audio: { ...REF, bytes: REF.bytes + 1 }, audio_b64: B64 },
-            { audio: { ...REF, ref: 'https://evil.example/a.wav' } },
             { audio: { ...REF, sha256: 'ABC' } },
             { audio: { ...REF, bytes: 0 } },
             { audio: { ...REF, type: 'wav' } },
@@ -152,8 +151,11 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.strictEqual((await post(a, plain)).status, 201, 'an object that is not a ref is an ordinary argument');
     });
 
-    await check('an object whose keys only join to the ref\'s names is an ordinary argument, as before', async () => {
-        for (const audio of [{ 'bytes,ref,sha256,type': 1 }, { 'bytes,ref': 1, 'sha256,type': 2 }, { ...REF, extra: 1 }]) {
+    await check('an object whose keys only join to the ref\'s names, or whose ref no store minted, is an ordinary argument', async () => {
+        for (const audio of [
+            { 'bytes,ref,sha256,type': 1 }, { 'bytes,ref': 1, 'sha256,type': 2 },
+            { ...REF, ref: 'main' }, { ...REF, ref: 'https://evil.example/a.wav' }, { ...REF, ref: `jin_${ids.ulid()}` }, { ...REF, ref: `ji_${'a'.repeat(33)}` }, { ...REF, ref: `ji_${'A'.repeat(32)}` },
+        ]) {
             const j = job({ audio, audio_b64: 'AAAA', threads: 4 });
             const r = await post(a, j);
             assert.strictEqual(r.status, 201, `${JSON.stringify(audio).slice(0, 80)}: ${r.status} ${r.text.slice(0, 200)}`);
@@ -164,17 +166,40 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         }
     });
 
-    await check('a ref and its type in the grammar Run accepts are taken: a media type with parameters, a 200-character ref', async () => {
+    await check('the descriptor openvibe-sdk/job-inputs put() returns, expires_at and all, is a ref: the row holds no sound', async () => {
+        const { createJobInputs } = require('openvibe-sdk/job-inputs');
+        const put = await createJobInputs().put(SOUND, { scope: 'svc:run', type: 'audio/wav' });
+        assert.ok(put.expires_at, 'put() adds expires_at');
+        const j = job({ audio: put, audio_b64: B64, threads: 4 });
+        const [r, r2] = await Promise.all([post(a, j), post(a, j)]);
+        assert.deepStrictEqual([r.status, r2.status], [201, 201], `${r.status} ${r2.status} ${r.text.slice(0, 200)}`);
+        assert.deepStrictEqual((await frameOf(a, j.id)).args, j.args, 'the worker gets the descriptor and the copy');
+        assert.deepStrictEqual((await frameOf(a, j.id, 2)).args, j.args, 'the same request twice is one job, sent whole again');
+        assert.strictEqual((await t.db.one('SELECT count(*)::int AS n FROM run_jobs WHERE id = $1', [j.id])).n, 1);
+        const kept = await row(j.id);
+        assert.ok(!kept.whole.includes(B64.slice(0, 64)), 'no sound anywhere in the row');
+        assert.deepStrictEqual(kept.job.args, { audio: put, threads: 4 });
+        assert.deepStrictEqual(kept.args_inline_ended, { audio_b64: shaOf(B64) });
+        const wrong = await post(a, job({ audio: put, audio_b64: crypto.randomBytes(64).toString('base64') }));
+        assert.strictEqual(wrong.status, 422, 'and its copy must be the bytes it names');
+    });
+
+    await check('a ref and its type in the grammar Run accepts are taken: a media type with parameters', async () => {
         for (const audio of [
             { ...REF, type: 'audio/webm; codecs=opus' },
             { ...REF, type: 'audio/L16;rate=16000' },
-            { ...REF, ref: `ji_${'a'.repeat(197)}` },
+            { ...REF, expires_at: '2026-12-23T10:00:00.000Z' },
         ]) {
             const r = await post(a, job({ audio, audio_b64: B64 }));
             assert.strictEqual(r.status, 201, `${JSON.stringify(audio)}: ${r.status} ${r.text.slice(0, 200)}`);
         }
-        for (const audio of [{ ...REF, ref: `ji_${'a'.repeat(198)}` }, { ...REF, ref: 'ji/../x' }, { ...REF, type: 'audio/wav; codecs' }]) {
-            assert.strictEqual((await post(a, job({ audio }))).status, 422, JSON.stringify(audio));
+        for (const audio of [
+            { ...REF, type: 'audio/wav; codecs' }, { ...REF, extra: 1 }, { ...REF, expires_at: 'soon' }, { ...REF, expires_at: 17 },
+            { ref: REF.ref, sha256: REF.sha256, bytes: REF.bytes }, { ...REF, sha256: [REF.sha256] }, { ...REF, bytes: '320' },
+        ]) {
+            const r = await post(a, job({ audio }));
+            assert.strictEqual(r.status, 422, JSON.stringify(audio));
+            assert.strictEqual(r.json.code, 'bot.invalid_job');
         }
     });
 
