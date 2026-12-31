@@ -441,9 +441,11 @@ the `expires_at` that `put()` adds, and no other, with a `ref` the job-inputs st
 the SDK's `isInput()`). It names a big input held in the short-lived job-inputs store: Bot never opens it and hands it
 to the worker as it is. Such an object that is not a valid ref (`isInput()`, a media `type` with parameters allowed, an
 ISO `expires_at`) is refused `422 bot.invalid_job`; any other object (`{ ref: 'main' }`, a `ref` no store minted, another
-key) is an ordinary argument. Run checks refs only on its own POST; the check jobs it makes itself pass a repository's
-`strategy.matrix` as one argument unchecked, so a matrix whose axes are `ref`, `sha256` and `bytes` is never refused
-here. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`):
+key) is an ordinary argument. Run checks refs only on its own POST; the check jobs it makes itself (artifact
+`openvibe-codes`, `args.kind` `check`) pass one combination of a repository's `strategy.matrix` as `args.matrix`
+unchecked, so that argument of such a job is plain data whatever its axes: a matrix whose axes are `ref`, `sha256`,
+`bytes`, `type` and `expires_at` is kept and sent as it is, never refused. The same object as another argument, or as
+the `matrix` of any other job, is judged as a ref. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`):
 it must be the very bytes the ref names (SHA-256 and size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
 included, so a Link that reads only `audio_b64` still works. `run_jobs` never holds the copy, `args_inline_ended` keeps
 its SHA-256 and size (shown in `GET /jobs/:id` under `args_ended`). The copy waits in `run_job_inputs` only until the

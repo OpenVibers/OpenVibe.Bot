@@ -222,6 +222,33 @@ const REF = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: crypt
         }
     });
 
+    await check('five-axis-matrix: a check job\'s matrix with all five descriptor axes is a matrix; the same object elsewhere is a malformed ref', async () => {
+        // A workflow may name its axes ref, sha256, bytes, type and expires_at: put()'s own keys, with a ji_ ref. Run's
+        // check job (server/checks/service.js) passes that combination as args.matrix unchecked; Bot keeps and sends it.
+        const matrix = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: 'abc', bytes: 128, type: 'audio/wav', expires_at: '2026-12-23T10:00:00Z' };
+        const checkJob = (args, artifact = { name: 'openvibe-codes', version: '1.0.0' }) => ({ ...job({ kind: 'check', repo: 'https://github.com/o/r.git', sha: 'a'.repeat(40), ...args, ref: 'refs/heads/main' }), artifact });
+        const j = checkJob({ matrix, matrix_b64: 'AAAA' });
+        const r = await post(a, j);
+        assert.strictEqual(r.status, 201, `${r.status} ${r.text.slice(0, 200)}`);
+        assert.deepStrictEqual((await frameOf(a, j.id)).args, j.args, 'the worker gets the matrix intact');
+        const kept = await row(j.id);
+        assert.deepStrictEqual(kept.job.args, j.args, 'the row keeps the matrix, and nothing beside it is taken for a copy');
+        assert.strictEqual(kept.args_inline_ended, null);
+        assert.strictEqual(await input(j.id), null);
+        // The same object as any other argument, or as the matrix of a job Run's checks did not make, is a malformed ref.
+        for (const bad of [
+            job({ audio: matrix }),
+            job({ matrix }),
+            checkJob({ audio: matrix, matrix: { os: 'linux' } }),
+            checkJob({ matrix }, { name: 'openvibe-asr', version: '1.0.0' }),
+            { ...job({ kind: 'build', matrix }), artifact: { name: 'openvibe-codes', version: '1.0.0' } },
+        ]) {
+            const refused = await post(a, bad);
+            assert.strictEqual(refused.status, 422, `${JSON.stringify(bad.args).slice(0, 120)}: ${refused.status}`);
+            assert.strictEqual(refused.json.code, 'bot.invalid_job');
+        }
+    });
+
     await check('another long text beside a ref still leaves the row hours after the end, with the sound', async () => {
         const argsEnd = require('../server/jobs/args-end');
         const { cancel } = require('../server/jobs/dispatch');
