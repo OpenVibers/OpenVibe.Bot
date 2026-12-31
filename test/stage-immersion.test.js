@@ -48,15 +48,22 @@ fire();
 assert.ok(!ctx.idle(), 'never while a tool is armed');
 ctx.armed = null;
 
-// A phone's keys stay up while playing (12-31): the first touch of a faded key would land on the picture. A computer's
-// keys fade with the rest, and a phone with no keys drawn fades as before.
-let pad = {};
+// On a phone the keys of a game played with nothing else stay up (12-31): the first touch of a faded key would only bring
+// it back. A game that also takes taps on its picture, a computer's keys and a phone with no keys drawn fade as before.
+let pad = {}, input = { tap: false, aim: false, keys: ['left', 'right', 'a'] };
+ctx.inputOf = () => input;
 ctx.chrome.querySelector = (sel) => (sel === '.stage-pad' ? pad : null);
 let finger = true;
 ctx.win.matchMedia = (q) => ({ matches: q === '(pointer: coarse)' && finger });
 fire();
 assert.ok(!ctx.idle(), 'a phone with its keys drawn keeps them up');
 assert.ok(timers.some((x) => x.fn), 'and looks again later');
+for (const other of [{ tap: true, aim: false, keys: ['a'] }, { tap: false, aim: true, keys: ['a'] }]) {
+    const was = input; input = other;
+    fire();
+    assert.ok(ctx.idle(), 'a game that also takes the picture fades, its keys with it');
+    ctx.wake(); input = was;
+}
 finger = false;
 fire();
 assert.ok(ctx.idle() && ctx.layer.classList.contains('is-idle'), 'a computer\'s keys fade with the rest');

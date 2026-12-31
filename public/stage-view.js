@@ -224,6 +224,7 @@
     const IDLE_MS = 3500;
     // A phone or tablet (a finger, not a mouse): its keys stay up while playing, and are drawn large (renderPad).
     const coarse = () => !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
+    const keysOnly = () => { const i = inputOf(); return i.tap === false && !i.aim; };
     let idleTimer = 0;
     let idleNow = false;
     function setIdle(on) {
@@ -238,8 +239,9 @@
     }
     function idleCheck() {
         idleTimer = 0;
-        // A phone's keys stay up: the first touch of a faded key would land on the picture (12-31).
-        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement)) || (coarse() && chrome && chrome.querySelector('.stage-pad'))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
+        // On a phone the keys stay up in a game played with nothing else: the first touch of a faded key would only bring it
+        // back (12-31). A game that also takes taps on its picture fades as it always did.
+        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement)) || (coarse() && keysOnly() && chrome && chrome.querySelector('.stage-pad'))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
         setIdle(true);
     }
     function wake() {
@@ -1030,7 +1032,7 @@
         const input = inputOf();
         const touch = coarse();
         // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
-        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || (input.tap === false && !input.aim));
+        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
         const buttons = buttonsOf();
         if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad'); btnLocal.clear(); btnDown.clear(); return; }
         if (pad) { syncButtons(); paintKeys(); placePad(); return; }
