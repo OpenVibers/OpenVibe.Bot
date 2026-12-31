@@ -181,9 +181,11 @@ function wav(samples, channels = 1) {
     });
 
     // Bot's own audit, through the real gate and ack: the row's time is the ack's, so the window starts at the send.
+    // `slowMs` moves the injected clock on at every read Bot makes while it sends the drive (its own bookkeeping after
+    // the frame went out: activity, play-by-play, the operators card), as a busy process does.
     const t = await boot();
-    await check("Bot's audit answer lines up: a drive acked 40 ms late starts its window when it went out", async () => {
-        const alex = t.network.newUser('alex');
+    async function driveAcked40msLate(name, { slowMs = 0 } = {}) {
+        const alex = t.network.newUser(name);
         const created = await t.robot(alex, { profile_id: 'adeept.adr036' });
         const robot = created.robot;
         const paired = await t.call('POST', '/api/v1/pair', { token: null, body: { robot: robot.id, code: created.pairing.code, agent_version: '0.90.0', device_kind: 'onboard', drivers: ['pca9685', 'ads7830'], capabilities: { pca9685: { pan: true, tilt: true } }, name: 'mic' } });
@@ -195,19 +197,51 @@ function wav(samples, channels = 1) {
         const op = await t.ws('/control', { headers: { Authorization: `Bearer ${t.network.signUser(alex)}` } });
         op.send({ type: 'join', robot_id: robot.id });
         assert.strictEqual((await op.waitFor((m) => m.type === 'joined')).role, 'owner');
-        op.send({ type: 'command', id: 'k-drive', kind: 'drive', value: { throttle: 0.5, steer: 0 } });
-        const sent = await Promise.race([
-            dev.waitFor((m) => m.type === 'command' && m.ref === 'k-drive'),
-            op.waitFor((m) => m.type === 'command_result' && m.id === 'k-drive').then((r) => assert.fail(`drive ${r.result} ${r.code || ''} ${r.reason || ''}`)),
-        ]);
-        t.clock.offset += 40;
-        dev.send({ type: 'ack', id: sent.id });
-        assert.strictEqual((await op.waitFor((m) => m.type === 'command_result' && m.id === 'k-drive')).result, 'ack');
-        const page = await t.call('GET', `/api/v1/robots/${robot.id}/audit`, { user: alex });
-        assert.strictEqual(page.status, 200, page.text);
-        const d = driveWindows(page.json, { startMs: sent.ts, holdMs: 500 });
-        assert.strictEqual(d.windows.length, 1, JSON.stringify(page.json.audit.map((r) => [r.kind, r.result])));
+        let offset = t.clock.offset;
+        let slow = false;
+        let ticks = 0;
+        Object.defineProperty(t.clock, 'offset', {
+            configurable: true,
+            set(v) { offset = v; },
+            get() {
+                if (!slow || !slowMs) return offset;
+                const limit = Error.stackTraceLimit;
+                Error.stackTraceLimit = 50;
+                const stack = new Error().stack;
+                Error.stackTraceLimit = limit;
+                if (/\n\s+at sendOperatorCommand /.test(stack)) { offset += slowMs; ticks++; }
+                return offset;
+            },
+        });
+        try {
+            slow = true;
+            op.send({ type: 'command', id: 'k-drive', kind: 'drive', value: { throttle: 0.5, steer: 0 } });
+            const sent = await Promise.race([
+                dev.waitFor((m) => m.type === 'command' && m.ref === 'k-drive'),
+                op.waitFor((m) => m.type === 'command_result' && m.id === 'k-drive').then((r) => assert.fail(`drive ${r.result} ${r.code || ''} ${r.reason || ''}`)),
+            ]);
+            slow = false;
+            t.clock.offset += 40;
+            dev.send({ type: 'ack', id: sent.id });
+            assert.strictEqual((await op.waitFor((m) => m.type === 'command_result' && m.id === 'k-drive')).result, 'ack');
+            const page = await t.call('GET', `/api/v1/robots/${robot.id}/audit`, { user: alex });
+            assert.strictEqual(page.status, 200, page.text);
+            const d = driveWindows(page.json, { startMs: sent.ts, holdMs: 500 });
+            assert.strictEqual(d.windows.length, 1, JSON.stringify(page.json.audit.map((r) => [r.kind, r.result])));
+            return { d, ticks };
+        } finally {
+            slow = false;
+            Object.defineProperty(t.clock, 'offset', { value: offset, writable: true, configurable: true, enumerable: true });
+        }
+    }
+    await check("Bot's audit answer lines up: a drive acked 40 ms late starts its window when it went out", async () => {
+        const { d } = await driveAcked40msLate('alex');
         assert.ok(Math.abs(d.windows[0].start) <= 5, `the window starts when the drive went out, not at its ack: ${d.windows[0].start}`);
+    });
+    await check('a busy Bot after the send does not move the window: the latency counts from the frame that went out', async () => {
+        const { d, ticks } = await driveAcked40msLate('blair', { slowMs: 5 });
+        assert.ok(ticks >= 3, `the clock moved while Bot sent the drive (${ticks} reads)`);
+        assert.ok(Math.abs(d.windows[0].start) <= 5, `the window starts when the drive went out, not after Bot's bookkeeping: ${d.windows[0].start}`);
     });
     done();
 })();

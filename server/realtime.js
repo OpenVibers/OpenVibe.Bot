@@ -1405,7 +1405,9 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         queueOperatorsState(robotId);
         // A headlight is not motion: its short deadline must not renew a drive/head movement lease.
         if (decision.deadlineMs != null && decision.kind !== 'headlight') movementLeaseUntil.set(robotId, Math.max(movementLeaseUntil.get(robotId) || 0, decision.deadlineMs));
-        const p = { id: deviceCmdId, opId: id, key, deviceId: device.device.id, conn, robotId, subject: conn.subject, operatorKind: conn.principal.kind, role: decision.role, kind: decision.kind, value: decision.value, at: now(), timer: null };
+        // The command left Bot at the frame's ts, not after the bookkeeping above: its ack's latency counts from there,
+        // so the audit's ack time less its latency is when it went out (server/mic-motor-check.js reads it so).
+        const p = { id: deviceCmdId, opId: id, key, deviceId: device.device.id, conn, robotId, subject: conn.subject, operatorKind: conn.principal.kind, role: decision.role, kind: decision.kind, value: decision.value, at: issuedAt, timer: null };
         pendingCmds.set(deviceCmdId, p);
         inflight.set(key, deviceCmdId);
         const waitMs = (decision.deadlineMs ? Math.max(0, decision.deadlineMs - now()) : 1000) + 1500;
