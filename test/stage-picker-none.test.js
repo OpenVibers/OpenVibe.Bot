@@ -21,6 +21,9 @@
  *   unheld-leave      a Leave from someone the game does not hold was never answered, so the page waited on it.
  *   stray-tap         a tap on the picture joined a game with nothing to pick (one that takes no taps, too).
  *   stuck-progress    a lookup of kept progress that never answered left the player "Busy" for good, their Leave held.
+ * The review on 32161cad (12-31) found one more:
+ *   retry-timeout-then-leave  a repeat Play from someone in the game, its lookup given up, took them out on Bot while the
+ *                     game kept them: their next Leave was answered and never reached the game (HUD n=1).
  * Each check plays its own game, so its log holds only its own moves, and ends on an owner's mark: everything sent
  * before the mark has reached the game when the mark shows.
  *
@@ -254,6 +257,51 @@ const BUTTONS = GAME('none').replace(`a: 'Harvest' }`, `a: 'Harvest', buttons: [
             assert.strictEqual((await ask(ws, 'g6', { type: 'join' })).ok, true);
             const hud = await mark(o, 'mark4');
             assert.deepStrictEqual([hud.log, hud.n], ['join: mark1 mark2 leave mark3 join: mark4', 1]);
+        });
+
+        await check('retry-timeout-then-leave: a first join given up is out; a repeat one keeps them in, and their Leave reaches the game', async () => {
+            const { owner: o, ws } = await fresh(GAME('none'), dana);
+            const late = 'Your progress did not load in time: try again.';
+            const giveUp = async (id) => {
+                const slow = slowSaves();   // never let go before the give-up
+                try {
+                    ws.send({ type: 'stage_input', id, input: { type: 'join' } });
+                    await taken(ws, `${id}t`);
+                    t.clock.offset += 3000;
+                    return await result(ws, id);
+                } finally { slow.release(); t.clock.offset -= 3000; }
+            };
+            // A first join given up: not in on Bot either, so a Leave has nothing to do and the game hears nothing.
+            const first = await giveUp('f1');
+            assert.deepStrictEqual([first.ok, first.error], [false, late]);
+            assert.strictEqual((await ask(ws, 'f2', { type: 'leave' })).ok, true);
+            let hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['mark1', 0], 'the given-up join brought no membership');
+            // In, then a repeat Play given up: still in, and their Leave reaches the game.
+            assert.strictEqual((await ask(ws, 'f3', { type: 'join' })).ok, true);
+            hud = await mark(o, 'mark2');
+            assert.deepStrictEqual([hud.log, hud.n], ['mark1 join: mark2', 1]);
+            const r = await giveUp('f4');
+            assert.deepStrictEqual([r.ok, r.error], [false, late]);
+            assert.strictEqual((await ask(ws, 'f5', { type: 'leave' })).ok, true);
+            hud = await mark(o, 'mark3');
+            assert.deepStrictEqual([hud.log, hud.n], ['mark1 join: mark2 leave mark3', 0], 'the Leave reached the game');
+            // In again, a repeat Play waits, Leave during its wait, then the lookup answers: join, leave, and still out.
+            assert.strictEqual((await ask(ws, 'f6', { type: 'join' })).ok, true);
+            const slow = slowSaves();
+            try {
+                ws.send({ type: 'stage_input', id: 'f7', input: { type: 'join' } });
+                ws.send({ type: 'stage_input', id: 'f8', input: { type: 'leave' } });
+                await taken(ws, 'f9');
+            } finally { slow.release(); }
+            const answers = await Promise.all(['f7', 'f8'].map((id) => result(ws, id)));
+            assert.deepStrictEqual(answers.map((a) => a.ok), [true, true]);
+            hud = await mark(o, 'mark4');
+            assert.deepStrictEqual([hud.log, hud.n], ['mark1 join: mark2 leave mark3 join: join: leave mark4', 0]);
+            // Out on Bot too: another Leave is answered at once and the game hears nothing.
+            assert.strictEqual((await ask(ws, 'f10', { type: 'leave' })).ok, true);
+            hud = await mark(o, 'mark5');
+            assert.deepStrictEqual([hud.log, hud.n], ['mark1 join: mark2 leave mark3 join: join: leave mark4 mark5', 0]);
         });
 
         await check('reverse-joins: two Plays, the second\'s progress read first, then Leave: the joins in order, then out', async () => {

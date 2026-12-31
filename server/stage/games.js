@@ -371,12 +371,14 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const player = { id: viewer.playerId, name: viewer.name, role: viewer.role, guest: !!viewer.guest };
         const ref = `${++seq}`;
         if (type === 'join') {
-            if (!g.players.has(viewer.playerId) && g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
+            // In already (a repeat Play): a join of theirs that gives up must leave them in (holdOf).
+            const had = g.players.has(viewer.playerId);
+            if (!had && g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
             g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
             const style = typeof (msg.input && msg.input.style) === 'string' ? msg.input.style.slice(0, 32) : '';
             g.came.set(viewer.playerId, style);
             if (g.came.size > 5000) g.came.delete(g.came.keys().next().value);
-            holdOf(g, viewer, 1, (save) => [{ call: { ref, fn: 'join', player, args: { style }, save }, reply }]);
+            holdOf(g, viewer, 1, (save) => [{ call: { ref, fn: 'join', player, args: { style }, save }, reply }], had);
             return { ok: true, pending: true };
         }
         // Back after a dropped connection (another tab, a phone asleep, a new network) or after Bot restarted: the game
@@ -452,14 +454,17 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
      * A lookup that has not answered in SAVE_WAIT_MS (lateWaits, each tick) is given up: the join is not played (never
      * without their progress, which the game would then save over), its sender hears so, and so does every move held
      * behind it, but a Leave behind it (the page's, or the page closed) still reaches the game. A lookup that never
-     * answered left the player "Busy" for good and their Leave never reached the game (12-31).
+     * answered left the player "Busy" for good and their Leave never reached the game (12-31). A join given up takes
+     * out only the membership it brought (had: they were in before it): a repeat Play by someone the game holds, given
+     * up, took them out on Bot while the game kept them, so their next Leave was answered and never reached the game.
      */
-    function holdOf(g, viewer, n, calls) {
+    function holdOf(g, viewer, n, calls, had = false) {
         if (!g.joining) g.joining = new Map();
         const waits = g.joining.get(viewer.playerId) || [];
         if (!viewer.signedIn && !waits.length) { g.calls.push(...calls(null)); return; }
         const before = waits[waits.length - 1];
-        const wait = { n, held: [], at: now() };
+        // Their membership before this join leans on the join before it while that one waits (on).
+        const wait = { n, held: [], at: now(), had, on: had ? before : null };
         const late = new Promise((r) => { wait.giveUp = r; });
         waits.push(wait);
         g.joining.set(viewer.playerId, waits);
@@ -470,18 +475,22 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             wait.giveUp = null;
             const i = waits.indexOf(wait);
             if (i >= 0) waits.splice(i, 1);
+            // In before this join and that from a join the game played (not only one given up too): theirs to keep.
+            wait.kept = wait.had && (!wait.on || !!wait.on.joined || !!wait.on.kept);
             if (!waits.length && g.joining.get(viewer.playerId) === waits) g.joining.delete(viewer.playerId);
             // Taken out while it waited (a Mod's Remove, the owner's Reset): the join and what waits behind it are not
             // played; their senders hear so.
             if (wait.dropped) { for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply({ ok: false, error: 'You were taken out of the game.' }); return; }
             if (got.late) {
                 // Out on Bot too (unless a later join of theirs still waits), so their next move joins them again.
-                if (!waits.length && g.players.has(viewer.playerId)) g.players.delete(viewer.playerId);
+                // A membership they had before it stays: the game holds them still, so their Leave must reach it.
+                if (!waits.length && !wait.kept && g.players.has(viewer.playerId)) g.players.delete(viewer.playerId);
                 const no = { ok: false, error: 'Your progress did not load in time: try again.' };
                 for (const c of calls(null)) if (c.reply) c.reply(no);
                 for (const c of wait.held) { if (c.call.fn === 'leave') g.calls.push(c); else if (c.reply) c.reply(no); }
                 return;
             }
+            wait.joined = true;
             g.calls.push(...calls(got.save), ...wait.held);
         });
     }
