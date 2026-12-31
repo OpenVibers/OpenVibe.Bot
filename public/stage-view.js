@@ -187,7 +187,7 @@
         frame = m;
         polls = m.polls || {};
         if (typeof m.now === 'number') skew = m.now - Date.now();
-        if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; return; }
+        if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; tellKeys(); return; }   // the game stopped: its keys went
         build();
         if (!layer) return;
         layer.hidden = false;
@@ -251,6 +251,18 @@
         idleTimer = win.setTimeout(idleCheck, IDLE_MS);
     }
     let told = false;
+    let frameKeys = false;
+    /**
+     * The page around the frame hears whether this viewer's keys are up (ov-bot-keys, OpenVibe.Live #2216): on a phone
+     * held upright it then gives them a strip of their own under the picture. Said once when they come and once when they
+     * go (the game changed or stopped, the viewer left it), only to the pages allowed to frame this panel.
+     */
+    function tellKeys() {
+        const on = !!(overlayMode && frame && frame.game && playing && chrome && chrome.querySelector('.stage-pad [data-k]'));
+        if (on === frameKeys || win.parent === win) return;
+        frameKeys = on;
+        toParent({ type: 'ov-bot-keys', keys: on });
+    }
     /** Once a page: a panel framed under a stream tells the page that its stage has a game (it plays over the video). */
     function tellParent() {
         if (told) return;
@@ -1034,8 +1046,8 @@
         // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
         const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
         const buttons = buttonsOf();
-        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad'); btnLocal.clear(); btnDown.clear(); return; }
-        if (pad) { syncButtons(); paintKeys(); placePad(); return; }
+        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnDown.clear(); tellKeys(); return; }
+        if (pad) { syncButtons(); paintKeys(); placePad(); tellKeys(); return; }
         pad = el('div', `stage-pad${touch ? '' : ' is-desk'}`, { 'data-bot-hit': '' });
         const line = el('p', 'stage-pad-line', { role: 'status' });
         line.append(el('span'));
@@ -1079,12 +1091,20 @@
         syncButtons();
         paintKeys();
         placePad();
+        tellKeys();
     }
-    /** The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. */
+    /**
+     * The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. When the frame runs
+     * on below the picture (ov-bot-video's rect) by the pad's height at least, the page gave the keys a strip of their own:
+     * the pad stands in it, 8 px from its foot (panel.css .has-keys-room), and never over the picture.
+     */
     function placePad() {
         const pad = chrome && chrome.querySelector('.stage-pad');
         if (!pad || !layer) return;
-        const L = layer.getBoundingClientRect(); const P = pad.getBoundingClientRect();
+        let L = layer.getBoundingClientRect(); let P = pad.getBoundingClientRect();
+        const room = overlayMode && pageRect ? L.height - (pageRect.y + pageRect.h) : 0;
+        const inRoom = P.height > 0 && room >= P.height + 8;
+        if (inRoom !== layer.classList.contains('has-keys-room')) { layer.classList.toggle('has-keys-room', inRoom); L = layer.getBoundingClientRect(); P = pad.getBoundingClientRect(); }
         if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
@@ -1307,7 +1327,7 @@
         if (!playing) setIdle(false);
         chrome.textContent = '';
         const game = frame && frame.game;
-        if (!game) return;
+        if (!game) { if (layer) layer.classList.remove('has-pad', 'has-keys-room'); tellKeys(); return; }
         if (game.error && frame.tools) chrome.append(el('p', 'stage-error', { text: game.error, role: 'status' }));
         const bar = el('div', 'stage-bar', { 'data-bot-hit': '' });
         if (!playing && game.can_play && game.running) {

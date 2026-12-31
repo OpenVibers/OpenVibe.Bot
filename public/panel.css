@@ -2000,6 +2000,9 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 .stage-layer.is-overlay .stage-you { bottom: max(16%, calc(var(--stage-safe-b, 0px) + 8px)); }
 .stage-layer.is-overlay .stage-me, .stage-layer.is-overlay .stage-pad { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay[data-backdrop] .stage-pad { bottom: calc(var(--stage-safe-b, 0px) + 8px); }   /* no stream under it: no player bar to keep clear */
+/* The page gave the keys a strip of their own under the picture (OpenVibe.Live #2216, a phone held upright): the frame runs
+   on below the picture by the pad's height at least (stage-view.js placePad), so the pad stands in it, off the picture. */
+.stage-layer.is-overlay.has-keys-room .stage-pad.stage-pad { bottom: 8px; }
 .stage-layer.is-overlay.bar-bottom .stage-bar { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay.bar-bottom .stage-you, .stage-layer.is-overlay.bar-bottom .stage-me { bottom: max(calc(14% + 58px), calc(var(--stage-safe-b, 0px) + 58px)); }
 
