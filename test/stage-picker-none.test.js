@@ -6,6 +6,15 @@
  * the game yet joins them first (as a chat move does), and !play joins as before. Games that say nothing, or
  * 'swatch', keep their picker and "Join first.".
  *
+ * The review on 7d55df26 (12-31) found three ways a player ended where they did not ask to be:
+ *   held-leave-press  a key pressed after Leave while the first join still waited went in behind that Leave with no join
+ *                     of its own: the game heard join, a:down, leave, left:down and the player was out.
+ *   late-up           a key held through Leave and let go before Leave's answer joined them again: out on the page, in
+ *                     the game.
+ *   reverse-joins     two Plays, the second's kept progress read first: join, leave, then the first join put them back.
+ * Each check plays its own game, so its log holds only its own moves, and ends on an owner's mark: everything sent
+ * before the mark has reached the game when the mark shows.
+ *
  *   node test/stage-picker-none.test.js
  */
 const assert = require('assert');
@@ -21,12 +30,13 @@ const GAME = (picker) => `module.exports = {
   init(world) { world.in = {}; world.log = []; },
   join(world, player, args) { world.in[player.id] = true; world.log.push('join:' + (args.style || '')); },
   leave(world, player) { delete world.in[player.id]; world.log.push('leave'); },
-  input(world, player, input) { if (input.type === 'key') world.log.push(input.key + (input.down ? ':down' : ':up')); },
+  input(world, player, input) { if (input.type === 'key' || input.type === 'button') world.log.push(input.key + (input.down ? ':down' : ':up')); },
+  owner(world, action) { world.log.push(action); },
   tick() {},
-  view(world) { return { sprites: [], hud: { n: Object.keys(world.in).length, log: world.log.slice(-4).join(' ') } }; },
+  view(world) { return { sprites: [], hud: { n: Object.keys(world.in).length, log: world.log.join(' ') } }; },
 };`;
-
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// The same keypad with one button of its own (a hold): its release after Leave must not join them again either.
+const BUTTONS = GAME('none').replace(`a: 'Harvest' }`, `a: 'Harvest', buttons: [{ key: 'fire', label: 'Fire' }] }`);
 
 (async () => {
     await check('meta.picker takes none beside sprite and swatch; anything else is sprite', () => {
@@ -42,10 +52,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const cara = t.network.newUser('cara');
     const live = t.network.signService({ sub: 'svc:live', cap: ['bot.robot.read', 'bot.robot.control'] });
     const socks = [];
-    const stage = async (picker) => {
-        const { robot } = await t.robot(alex, { name: `Keys ${picker || 'sprite'}`, profile_id: 'stream.stage' });
+    let robots = 0;
+    const stage = async (code) => {
+        const { robot } = await t.robot(alex, { name: `Keys ${++robots}`, profile_id: 'stream.stage' });
         await t.db.query('UPDATE robots SET embed_public = true WHERE id = $1', [robot.id]);
-        const made = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: alex, body: { kind: 'game', code: GAME(picker) } });
+        const made = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: alex, body: { kind: 'game', code } });
         assert.strictEqual(made.status, 201, made.text);
         return robot;
     };
@@ -56,11 +67,64 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         await s.waitFor((m) => m.type === 'stage' && m.game && m.game.running, 6000);
         return s;
     };
-    const ask = async (s, id, input) => { s.send({ type: 'stage_input', id, input }); return s.waitFor((m) => m.type === 'stage_result' && m.id === id, 6000); };
+    /** A game of its own, with the owner's page open on it (so it keeps running), and a player's. */
+    const fresh = async (code = GAME('none')) => {
+        const robot = await stage(code);
+        const owner = await open(alex, robot);
+        const user = t.network.newUser(`p${robots}`);
+        const player = await open(user, robot);
+        return { robot, owner, ws: player, user };
+    };
+    const result = (s, id) => s.waitFor((m) => m.type === 'stage_result' && m.id === id, 6000);
+    const ask = async (s, id, input) => { s.send({ type: 'stage_input', id, input }); return result(s, id); };
     const logHas = (s, re) => s.waitFor((m) => m.type === 'stage_view' && m.view && m.view.hud && re.test(String(m.view.hud.log || '')), 6000);
+    /** The owner's mark: when the game logs it, every move sent before it has reached the game. → that view's hud. */
+    const mark = async (owner, name) => {
+        owner.send({ type: 'stage_owner', id: name, action: name });
+        await result(owner, name);
+        return (await logHas(owner, new RegExp(`(?:^| )${name}$`))).view.hud;
+    };
+    /** The player's own messages before this one were taken in: a tool they may not use is refused at once. */
+    const taken = async (s, id) => { s.send({ type: 'stage_owner', id, action: 'food' }); await result(s, id); };
+    /**
+     * A slow database: the lookup of kept progress (stage_saves) waits until let go, the first `first` of them (all,
+     * unless said). → { release, quick }: quick resolves once a lookup that did not wait has been answered and its
+     * caller has moved on.
+     */
+    const slowSaves = (first = Infinity) => {
+        let release; const gate = new Promise((r) => { release = r; });
+        let quick; const quickDone = new Promise((r) => { quick = r; });
+        let n = 0;
+        const maybe = t.db.maybe;
+        t.db.maybe = async (sql, ...a) => {
+            if (!/stage_saves/.test(sql)) return maybe(sql, ...a);
+            if (n++ < first) { await gate; return maybe(sql, ...a); }
+            const out = await maybe(sql, ...a);
+            setImmediate(quick);
+            return out;
+        };
+        return { release: () => { release(); t.db.maybe = maybe; }, quick: quickDone };
+    };
+    /**
+     * Every lookup of kept progress, counted while it runs. → a promise that resolves once none runs and their callers
+     * have moved on (a join that waited for one is queued by then).
+     */
+    let lookups = 0; let idle = [];
+    {
+        const maybe = t.db.maybe.bind(t.db);
+        t.db.maybe = async (sql, ...a) => {
+            if (!/stage_saves/.test(sql)) return maybe(sql, ...a);
+            lookups += 1;
+            try { return await maybe(sql, ...a); } finally {
+                lookups -= 1;
+                if (!lookups) setImmediate(() => { if (!lookups) { const w = idle; idle = []; for (const f of w) f(); } });
+            }
+        };
+    }
+    const lookedUp = () => new Promise((r) => { if (!lookups) setImmediate(r); else idle.push(r); });
     let browser = null;
     try {
-        const keys = await stage('none');
+        const keys = await stage(GAME('none'));
         const owner = await open(alex, keys);   // the owner's page stays open, so the game keeps running
 
         await check('every viewer\'s frame says picker none', async () => {
@@ -76,25 +140,6 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
             await ask(ws, 'k2', { type: 'key', key: 'left', down: false });
         });
 
-        await check('a key pressed and let go while their join waits for their kept progress: join, down, up, in order', async () => {
-            // A slow database: the stage_saves lookup waits until let go. The key-up came straight after the key-down
-            // and the game heard it first (refused), then the join, then the key-down: the key stayed held.
-            const dana = t.network.newUser('dana');
-            const ws = await open(dana, keys);
-            let release; const gate = new Promise((r) => { release = r; });
-            const maybe = t.db.maybe.bind(t.db);
-            t.db.maybe = async (sql, ...a) => { if (/stage_saves/.test(sql)) await gate; return maybe(sql, ...a); };
-            try {
-                ws.send({ type: 'stage_input', id: 'd1', input: { type: 'key', key: 'a', down: true } });
-                ws.send({ type: 'stage_input', id: 'd2', input: { type: 'key', key: 'a', down: false } });
-                // Answered at once (not a Mod), so the two keys before it were taken in.
-                ws.send({ type: 'stage_owner', id: 'd3', action: 'reset' });
-                await ws.waitFor((m) => m.type === 'stage_result' && m.id === 'd3', 6000);
-            } finally { release(); t.db.maybe = maybe; }
-            const seen = await logHas(owner, /a:down/);
-            assert.match(seen.view.hud.log, /join: a:down a:up$/);
-        });
-
         await check('!play joins at once and names the keys', async () => {
             const r = await t.call('POST', `/api/v1/robots/${keys.id}/stage/chat`, { token: live, headers: { 'X-OV-Subject': cara.subject }, body: { word: 'play', name: 'cara' } });
             assert.strictEqual(r.status, 200, r.text);
@@ -102,8 +147,119 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
             assert.match(r.json.message, /^You joined Keys\. Play with !left, !a\.$/);
         });
 
+        await check('a key pressed and let go while their join waits for their kept progress: join, down, up, in order', async () => {
+            // The key-up came straight after the key-down and the game heard it first (refused), then the join, then the
+            // key-down: the key stayed held.
+            const { owner: o, ws } = await fresh();
+            const slow = slowSaves();
+            try {
+                ws.send({ type: 'stage_input', id: 'd1', input: { type: 'key', key: 'a', down: true } });
+                ws.send({ type: 'stage_input', id: 'd2', input: { type: 'key', key: 'a', down: false } });
+                await taken(ws, 'd3');
+            } finally { slow.release(); }
+            await Promise.all([result(ws, 'd1'), result(ws, 'd2')]);
+            const hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: a:down a:up mark1', 1]);
+        });
+
+        await check('held-leave-press: A down, Leave, Left down while the first join waits: join, a:down, leave, join, left:down; in', async () => {
+            const { owner: o, ws } = await fresh();
+            const slow = slowSaves();
+            try {
+                ws.send({ type: 'stage_input', id: 'h1', input: { type: 'key', key: 'a', down: true } });
+                ws.send({ type: 'stage_input', id: 'h2', input: { type: 'leave' } });
+                ws.send({ type: 'stage_input', id: 'h3', input: { type: 'key', key: 'left', down: true } });
+                await taken(ws, 'h4');
+            } finally { slow.release(); }
+            const answers = await Promise.all(['h1', 'h2', 'h3'].map((id) => result(ws, id)));
+            assert.deepStrictEqual(answers.map((r) => r.ok), [true, true, true]);
+            const hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: a:down leave join: left:down mark1', 1]);
+        });
+
+        await check('held-leave-press, no Leave: A down, Left down while the join waits is one join', async () => {
+            const { owner: o, ws } = await fresh();
+            const slow = slowSaves();
+            try {
+                ws.send({ type: 'stage_input', id: 'n1', input: { type: 'key', key: 'a', down: true } });
+                ws.send({ type: 'stage_input', id: 'n2', input: { type: 'key', key: 'left', down: true } });
+                await taken(ws, 'n3');
+            } finally { slow.release(); }
+            await Promise.all([result(ws, 'n1'), result(ws, 'n2')]);
+            const hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: a:down left:down mark1', 1]);
+        });
+
+        await check('late-up: a key or a button let go after Leave does not join them again; a fresh press does, then plays', async () => {
+            const { owner: o, ws } = await fresh(BUTTONS);
+            assert.strictEqual((await ask(ws, 'e0', { type: 'key', key: 'left', down: true })).ok, true);
+            // Leave, and the key held through it let go before Leave's answer. A release with nothing to let go of is
+            // taken quietly (no answer, as a second Leave is): the barrier, then any join it started has been queued.
+            ws.send({ type: 'stage_input', id: 'e1', input: { type: 'leave' } });
+            ws.send({ type: 'stage_input', id: 'e2', input: { type: 'key', key: 'left', down: false } });
+            await taken(ws, 'e2b');
+            assert.strictEqual((await result(ws, 'e1')).ok, true);
+            await lookedUp();
+            let hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: left:down leave mark1', 0]);
+            // A button's release (its press before Leave) is the same.
+            ws.send({ type: 'stage_input', id: 'e3', input: { type: 'button', key: 'fire', down: false } });
+            await taken(ws, 'e3b');
+            await lookedUp();
+            hud = await mark(o, 'mark2');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: left:down leave mark1 mark2', 0]);
+            // A fresh press is a move: it joins them, then plays.
+            assert.strictEqual((await ask(ws, 'e4', { type: 'key', key: 'a', down: true })).ok, true);
+            hud = await mark(o, 'mark3');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: left:down leave mark1 mark2 join: a:down mark3', 1]);
+        });
+
+        await check('reverse-joins: two Plays, the second\'s progress read first, then Leave: the joins in order, then out', async () => {
+            const { owner: o, ws } = await fresh();
+            const slow = slowSaves(1);   // the first join's lookup waits; the second's is answered at once
+            try {
+                ws.send({ type: 'stage_input', id: 'j1', input: { type: 'join' } });
+                ws.send({ type: 'stage_input', id: 'j2', input: { type: 'join' } });
+                await slow.quick;
+                ws.send({ type: 'stage_input', id: 'j3', input: { type: 'leave' } });
+                await taken(ws, 'j4');
+            } finally { slow.release(); }
+            const answers = await Promise.all(['j1', 'j2', 'j3'].map((id) => result(ws, id)));
+            assert.deepStrictEqual(answers.map((r) => r.ok), [true, true, true]);
+            // In the order they were sent: the first join's answer before the second's and before Leave's.
+            const order = ws.messages.filter((m) => m.type === 'stage_result' && /^j[123]$/.test(m.id)).map((m) => m.id);
+            assert.deepStrictEqual(order, ['j1', 'j2', 'j3']);
+            const hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: join: leave mark1', 0]);
+        });
+
+        await check('taken out while the join waits (Remove, Reset): the join and the moves behind it are not played', async () => {
+            const { owner: o, ws, user } = await fresh();
+            for (const [n, tool] of [[1, { action: 'remove', args: { player: user.subject } }], [2, { action: 'reset', args: {} }]]) {
+                const slow = slowSaves();
+                try {
+                    ws.send({ type: 'stage_input', id: `r${n}a`, input: { type: 'join' } });
+                    ws.send({ type: 'stage_input', id: `r${n}b`, input: { type: 'key', key: 'a', down: true } });
+                    await taken(ws, `r${n}c`);
+                    o.send({ type: 'stage_owner', id: `r${n}d`, ...tool });
+                    assert.strictEqual((await result(o, `r${n}d`)).ok, true);
+                } finally { slow.release(); }
+                const answers = await Promise.all([`r${n}a`, `r${n}b`].map((id) => result(ws, id)));
+                assert.deepStrictEqual(answers.map((r) => [r.ok, r.error]), [[false, 'You were taken out of the game.'], [false, 'You were taken out of the game.']]);
+            }
+            const hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['remove reset mark1', 0]);
+        });
+
+        await check('reverse-joins, one Play: one join, in', async () => {
+            const { owner: o, ws } = await fresh();
+            assert.strictEqual((await ask(ws, 's1', { type: 'join' })).ok, true);
+            const hud = await mark(o, 'mark1');
+            assert.deepStrictEqual([hud.log, hud.n], ['join: mark1', 1]);
+        });
+
         await check('a game that says nothing keeps its picker: a key first is still "Join first."', async () => {
-            const plain = await stage(null);
+            const plain = await stage(GAME(null));
             await open(alex, plain);
             const ws = await open(cara, plain);
             const st = ws.messages.find((m) => m.type === 'stage' && m.game);
@@ -117,23 +273,86 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         } else {
             browser = await h.launch({ tmpDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ov-stage-picker-none-')) });
             for (const width of [390, 1280]) {
-                await check(`in Chrome at ${width} px: Play on the play page joins at once, no sheet`, async () => {
+                await check(`in Chrome at ${width} px: Play twice joins once, no sheet; a key held through Leave is let go before it`, async () => {
+                    const robot = await stage(GAME('none'));
+                    const o = await open(alex, robot);
                     const ctx = await browser.newContext();
                     const pg = await h.openPage(browser, ctx, { width, height: width < 600 ? 844 : 800 });
                     try {
-                        await pg.goto(`${t.base}/stage/play/${keys.id}`, { maxMs: 10000 });
-                        const until = async (expr, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await pg.evaluate(expr); if (v) return v; await wait(40); } return false; };
-                        const play = `[...document.querySelectorAll('.stage-chip')].find((b) => b.textContent === 'Play Keys')`;
-                        assert.ok(await until(`!!${play}`), 'the page shows Play Keys');
-                        await pg.evaluate(`${play}.click()`);
+                        await pg.goto(`${t.base}/stage/play/${robot.id}`, { maxMs: 10000 });
+                        // Waits in the page for the DOM to say so (a MutationObserver), never a timer that polls.
+                        const until = (expr, ms = 8000) => pg.evaluate(`new Promise((done) => {
+                            const test = () => { try { return !!(${expr}); } catch { return false; } };
+                            if (test()) return done(true);
+                            const mo = new MutationObserver(() => { if (test()) { mo.disconnect(); done(true); } });
+                            mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+                            setTimeout(() => { mo.disconnect(); done(test()); }, ${ms});
+                        })`, ms + 2000);
+                        const chip = (text) => `[...document.querySelectorAll('.stage-chip')].find((b) => b.textContent === ${JSON.stringify(text)})`;
+                        const play = chip('Play Keys');
+                        assert.ok(await until(`${play}`), 'the page shows Play Keys');
+                        // Two clicks before any answer: one join.
+                        await pg.evaluate(`(() => { const b = ${play}; b.click(); b.click(); })()`);
                         assert.ok(await until(`!${play}`), 'Play is gone: they are playing');
-                        const seen = await pg.evaluate(`JSON.stringify({ sheet: !!document.querySelector('.stage-sheet'), leave: [...document.querySelectorAll('.stage-chip')].some((b) => b.textContent === 'Leave') })`);
-                        assert.deepStrictEqual(JSON.parse(seen).sheet, false, 'no picker sheet opened');
-                        await logHas(owner, /join:(?: |$)/);
+                        assert.strictEqual(await pg.evaluate(`!!document.querySelector('.stage-picker')`), false, 'no picker sheet opened');
+                        let hud = await mark(o, 'markA');
+                        assert.deepStrictEqual([hud.log, hud.n], ['join: markA', 1]);
+                        // Left held, then Leave (on a phone in the You chip's sheet), then Left let go before Leave's answer.
+                        await pg.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', bubbles: true }))`);
+                        await logHas(o, / left:down$/);
+                        const leave = width < 600 ? `[...document.querySelectorAll('.stage-sheet .stage-chip')].find((b) => b.textContent === 'Leave the game')` : chip('Leave');
+                        if (width < 600) {
+                            assert.ok(await until(`document.querySelector('.stage-me')`), 'the You chip is there');
+                            await pg.evaluate(`document.querySelector('.stage-me').click()`);
+                        }
+                        assert.ok(await until(`${leave}`), 'Leave is there');
+                        await pg.evaluate(`(() => { ${leave}.click(); document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowLeft', bubbles: true })); })()`);
+                        assert.ok(await until(`${play}`), 'Play is back: they left');
+                        hud = await mark(o, 'markB');
+                        assert.deepStrictEqual([hud.log, hud.n], ['join: markA left:down left:up leave markB', 0]);
+                        assert.ok(await pg.evaluate(`!!${play}`), 'still out after the game heard it all');
                         assert.deepStrictEqual(pg.state.errors.filter((e) => !/favicon/.test(e.text || '')), [], 'no console or CSP errors');
                     } finally { await pg.close(); await ctx.dispose(); }
                 });
             }
+            await check('in Chrome: Play waits for a lost answer 5 s at most; a join\'s yes that lands after Leave no longer says playing', async () => {
+                // The join's answer is held back in the page (a dropped connection lost it): Play again sends nothing,
+                // and with the clock 6 s on it joins again. Leave, answered; then the first join's yes lands.
+                const robot = await stage(GAME('none'));
+                const o = await open(alex, robot);
+                const ctx = await browser.newContext();
+                const pg = await h.openPage(browser, ctx, { width: 1280, height: 800 });
+                try {
+                    await pg.goto(`${t.base}/stage/play/${robot.id}`, { maxMs: 10000 });
+                    const until = (expr, ms = 8000) => pg.evaluate(`new Promise((done) => {
+                        const test = () => { try { return !!(${expr}); } catch { return false; } };
+                        if (test()) return done(true);
+                        const mo = new MutationObserver(() => { if (test()) { mo.disconnect(); done(true); } });
+                        mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+                        setTimeout(() => { mo.disconnect(); done(test()); }, ${ms});
+                    })`, ms + 2000);
+                    const chip = (text) => `[...document.querySelectorAll('.stage-chip')].find((b) => b.textContent === ${JSON.stringify(text)})`;
+                    assert.ok(await until(chip('Play Keys')), 'the page shows Play Keys');
+                    await pg.evaluate(`(() => {
+                        const real = window.OVStage.onFrame;
+                        window.OVStage.onFrame = (m) => { if (!window.__heldJoin && m.type === 'stage_result') { window.__heldJoin = m; return; } real(m); };
+                        window.__deliver = () => real(window.__heldJoin);
+                        ${chip('Play Keys')}.click();
+                    })()`);
+                    assert.ok(await until('window.__heldJoin'), 'the join was answered (and held back here)');
+                    await pg.evaluate(`${chip('Play Keys')}.click()`);
+                    assert.deepStrictEqual(Object.values(await mark(o, 'markA')), [1, 'join: markA'], 'one join: Play again waited');
+                    await pg.evaluate(`(() => { const real = Date.now; Date.now = () => real() + 6000; ${chip('Play Keys')}.click(); })()`);
+                    assert.ok(await until(chip('Leave')), 'the second join was answered: Leave shows');
+                    assert.deepStrictEqual(Object.values(await mark(o, 'markA2')), [1, 'join: markA join: markA2']);
+                    await pg.evaluate(`${chip('Leave')}.click()`);
+                    assert.ok(await until(chip('Play Keys')), 'Play is back: they left');
+                    const after = await pg.evaluate(`(() => { window.__deliver(); return { play: !!${chip('Play Keys')}, playing: window.OVStage._state().playing }; })()`);
+                    assert.deepStrictEqual(after, { play: true, playing: false }, 'the late yes is forgotten');
+                    const hud = await mark(o, 'markB');
+                    assert.deepStrictEqual([hud.log, hud.n], ['join: markA join: markA2 leave markB', 0]);
+                } finally { await pg.close(); await ctx.dispose(); }
+            });
         }
     } finally {
         for (const s of socks) { try { s.close(); } catch { /* closed */ } }

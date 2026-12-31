@@ -75,6 +75,8 @@
     const images = new Map();    // asset id → HTMLImageElement
     const effects = [];          // bubbles, rings and words that fade
     const pending = new Map();   // request id → what it was
+    let joinSent = null;         // the last join Play sent with nothing to pick: { id, at }
+    const JOIN_WAIT_MS = 5000;
     let seq = 0;
 
     const motion = () => doc.documentElement.getAttribute('data-ov-motion') || 'full';
@@ -324,12 +326,25 @@
         if (was === 'move') toast('Done');
         if (was === 'vote') toast('Voted');
     }
-    function ask(type, body, what) {
+    /**
+     * Leave (the bar's chip, the You sheet's button): the keys and buttons still held are let go first, so the game hears
+     * their release while the player is in (a release after Leave came too late), and a join still waiting is forgotten:
+     * its late yes no longer says "playing" after this Leave (12-31).
+     */
+    function leaveGame() {
+        for (const k of [...down]) key(k, false);
+        for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
+        for (const [id, was] of [...pending]) if (was === 'join') pending.delete(id);
+        ask('stage_input', { input: { type: 'leave' } }, 'leave');
+    }
+    /** Send a stage message; its answer comes as stage_result. → what send returned, or its id when byId. */
+    function ask(type, body, what, byId) {
         if (!send) return false;
         const id = `st${++seq}`;
         pending.set(id, what || type);
         if (pending.size > 50) pending.delete(pending.keys().next().value);
-        return send({ type, id, ...body });
+        const sent = send({ type, id, ...body });
+        return byId ? (sent === false ? null : id) : sent;
     }
 
     // ── Sounds: the owner's sound for a game event, played here (Web Audio, after this viewer taps; Sound mutes) ───
@@ -1154,7 +1169,7 @@
             // A phone: Leave, your numbers, the moves and sound wait in the You chip's sheet (renderYou).
         } else if (playing) {
             const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave' });
-            leave.addEventListener('click', () => ask('stage_input', { input: { type: 'leave' } }, 'leave'));
+            leave.addEventListener('click', leaveGame);
             bar.append(leave);
         }
         if (frame.tools) {
@@ -1238,8 +1253,15 @@
         const game = frame && frame.game;
         if (!game) return;
         closeSheet();
-        // Nothing to pick (meta.picker: 'none', a keypad): Play joins at once.
-        if (game.picker === 'none' && game.can_play) { ask('stage_input', { input: { type: 'join' } }, 'join'); return; }
+        // Nothing to pick (meta.picker: 'none', a keypad): Play joins at once, and a second Play while that join waits
+        // sends nothing (two joins, the Leave between their answers and the late one's yes put the player back, 12-31).
+        // An answer lost with a dropped connection or a stopped game holds Play back no longer than JOIN_WAIT_MS.
+        if (game.picker === 'none' && game.can_play) {
+            if (joinSent && pending.has(joinSent.id) && Date.now() - joinSent.at < JOIN_WAIT_MS) return;
+            const id = ask('stage_input', { input: { type: 'join' } }, 'join', true);
+            joinSent = id ? { id, at: Date.now() } : null;
+            return;
+        }
         fitSheet();
         sheet = el('div', 'stage-sheet stage-picker', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
         const head = el('div', 'stage-sheet-head');
@@ -1465,7 +1487,7 @@
         if (Object.keys(soundsOf()).length) foot.append(soundChip());
         if (overlayMode && !backdropOn) foot.append(lookChip());
         const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave the game' });
-        leave.addEventListener('click', () => { closeSheet(); ask('stage_input', { input: { type: 'leave' } }, 'leave'); });
+        leave.addEventListener('click', () => { closeSheet(); leaveGame(); });
         foot.append(leave);
         sheet.append(foot);
         chrome.append(sheet);
