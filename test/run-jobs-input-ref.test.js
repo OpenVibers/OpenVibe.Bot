@@ -15,7 +15,7 @@ const PROJECT = `prj_${ids.ulid()}`;
 const CAPS = { worker: { capabilities: ['worker:linux'], runtime_classes: ['linux'] } };
 const SOUND = crypto.randomBytes(320 * 1024);   // a 10 s 16 kHz mono piece
 const B64 = SOUND.toString('base64');
-const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').update(SOUND).digest('hex'), bytes: SOUND.length, type: 'audio/wav' };
+const REF = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: crypto.createHash('sha256').update(SOUND).digest('hex'), bytes: SOUND.length, type: 'audio/wav' };
 
 (async () => {
     const t = await boot();
@@ -139,7 +139,6 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
             { audio: REF, audio_b64: other },
             { audio: REF, audio_b64: `${B64.slice(0, -4)}!!!!` },
             { audio: { ...REF, bytes: REF.bytes + 1 }, audio_b64: B64 },
-            { audio: { ...REF, ref: 'https://evil.example/a.wav' } },
             { audio: { ...REF, sha256: 'ABC' } },
             { audio: { ...REF, bytes: 0 } },
             { audio: { ...REF, type: 'wav' } },
@@ -152,8 +151,12 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         assert.strictEqual((await post(a, plain)).status, 201, 'an object that is not a ref is an ordinary argument');
     });
 
-    await check('an object whose keys only join to the ref\'s names is an ordinary argument, as before', async () => {
-        for (const audio of [{ 'bytes,ref,sha256,type': 1 }, { 'bytes,ref': 1, 'sha256,type': 2 }, { ...REF, extra: 1 }]) {
+    await check('an object whose keys only join to the ref\'s names, or whose ref no store minted, is an ordinary argument', async () => {
+        for (const audio of [
+            { 'bytes,ref,sha256,type': 1 }, { 'bytes,ref': 1, 'sha256,type': 2 },
+            { ...REF, ref: 'main' }, { ...REF, ref: 'https://evil.example/a.wav' }, { ...REF, ref: `jin_${ids.ulid()}` }, { ...REF, ref: `ji_${'a'.repeat(33)}` }, { ...REF, ref: `ji_${'A'.repeat(32)}` },
+            { ...REF, extra: 1 }, { ref: REF.ref, sha256: REF.sha256, bytes: REF.bytes },
+        ]) {
             const j = job({ audio, audio_b64: 'AAAA', threads: 4 });
             const r = await post(a, j);
             assert.strictEqual(r.status, 201, `${JSON.stringify(audio).slice(0, 80)}: ${r.status} ${r.text.slice(0, 200)}`);
@@ -164,17 +167,85 @@ const REF = { ref: `jin_${ids.ulid()}`, sha256: crypto.createHash('sha256').upda
         }
     });
 
-    await check('a ref and its type in the grammar Run accepts are taken: a media type with parameters, a 200-character ref', async () => {
+    await check('the descriptor openvibe-sdk/job-inputs put() returns, expires_at and all, is a ref: the row holds no sound', async () => {
+        const { createJobInputs } = require('openvibe-sdk/job-inputs');
+        const put = await createJobInputs().put(SOUND, { scope: 'svc:run', type: 'audio/wav' });
+        assert.ok(put.expires_at, 'put() adds expires_at');
+        const j = job({ audio: put, audio_b64: B64, threads: 4 });
+        const [r, r2] = await Promise.all([post(a, j), post(a, j)]);
+        assert.deepStrictEqual([r.status, r2.status], [201, 201], `${r.status} ${r2.status} ${r.text.slice(0, 200)}`);
+        assert.deepStrictEqual((await frameOf(a, j.id)).args, j.args, 'the worker gets the descriptor and the copy');
+        assert.deepStrictEqual((await frameOf(a, j.id, 2)).args, j.args, 'the same request twice is one job, sent whole again');
+        assert.strictEqual((await t.db.one('SELECT count(*)::int AS n FROM run_jobs WHERE id = $1', [j.id])).n, 1);
+        const kept = await row(j.id);
+        assert.ok(!kept.whole.includes(B64.slice(0, 64)), 'no sound anywhere in the row');
+        assert.deepStrictEqual(kept.job.args, { audio: put, threads: 4 });
+        assert.deepStrictEqual(kept.args_inline_ended, { audio_b64: shaOf(B64) });
+        const wrong = await post(a, job({ audio: put, audio_b64: crypto.randomBytes(64).toString('base64') }));
+        assert.strictEqual(wrong.status, 422, 'and its copy must be the bytes it names');
+    });
+
+    await check('a ref and its type in the grammar Run accepts are taken: a media type with parameters', async () => {
         for (const audio of [
             { ...REF, type: 'audio/webm; codecs=opus' },
             { ...REF, type: 'audio/L16;rate=16000' },
-            { ...REF, ref: `ji_${'a'.repeat(197)}` },
+            { ...REF, expires_at: '2026-12-23T10:00:00.000Z' },
         ]) {
             const r = await post(a, job({ audio, audio_b64: B64 }));
             assert.strictEqual(r.status, 201, `${JSON.stringify(audio)}: ${r.status} ${r.text.slice(0, 200)}`);
         }
-        for (const audio of [{ ...REF, ref: `ji_${'a'.repeat(198)}` }, { ...REF, ref: 'ji/../x' }, { ...REF, type: 'audio/wav; codecs' }]) {
-            assert.strictEqual((await post(a, job({ audio }))).status, 422, JSON.stringify(audio));
+        for (const audio of [
+            { ...REF, type: 'audio/wav; codecs' }, { ...REF, expires_at: 'soon' }, { ...REF, expires_at: 17 },
+            { ...REF, sha256: [REF.sha256] }, { ...REF, bytes: '320' }, { ...REF, type: 7 },
+        ]) {
+            const r = await post(a, job({ audio }));
+            assert.strictEqual(r.status, 422, JSON.stringify(audio));
+            assert.strictEqual(r.json.code, 'bot.invalid_job');
+        }
+    });
+
+    await check('a check job Run makes, whose matrix has the axes ref, sha256 and bytes, goes to the worker as it is', async () => {
+        // OpenVibe.Run server/checks/service.js passes a repository's strategy.matrix combination as one argument and
+        // judges no ref in it (its refsOf runs on its own POST only); Bot gets the job through the same POST /api/v1/jobs.
+        const sha = crypto.createHash('sha256').update('x').digest('hex');
+        for (const matrix of [
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: 'abc', bytes: 128 },
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: sha, bytes: 128 },
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: 'main', bytes: 'x' },
+            { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: sha, bytes: 128, type: 'audio/wav', os: 'linux' },
+        ]) {
+            const j = { ...job({ kind: 'check', repo: 'https://github.com/o/r.git', sha: 'a'.repeat(40), matrix, ref: 'refs/heads/main' }), artifact: { name: 'openvibe-codes', version: '1.0.0' } };
+            const r = await post(a, j);
+            assert.strictEqual(r.status, 201, `${JSON.stringify(matrix)}: ${r.status} ${r.text.slice(0, 200)}`);
+            assert.deepStrictEqual((await frameOf(a, j.id)).args, j.args, 'the worker gets the matrix as it was sent');
+            assert.deepStrictEqual((await row(j.id)).job.args, j.args);
+        }
+    });
+
+    await check('five-axis-matrix: a check job\'s matrix with all five descriptor axes is a matrix; the same object elsewhere is a malformed ref', async () => {
+        // A workflow may name its axes ref, sha256, bytes, type and expires_at: put()'s own keys, with a ji_ ref. Run's
+        // check job (server/checks/service.js) passes that combination as args.matrix unchecked; Bot keeps and sends it.
+        const matrix = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: 'abc', bytes: 128, type: 'audio/wav', expires_at: '2026-12-23T10:00:00Z' };
+        const checkJob = (args, artifact = { name: 'openvibe-codes', version: '1.0.0' }) => ({ ...job({ kind: 'check', repo: 'https://github.com/o/r.git', sha: 'a'.repeat(40), ...args, ref: 'refs/heads/main' }), artifact });
+        const j = checkJob({ matrix, matrix_b64: 'AAAA' });
+        const r = await post(a, j);
+        assert.strictEqual(r.status, 201, `${r.status} ${r.text.slice(0, 200)}`);
+        assert.deepStrictEqual((await frameOf(a, j.id)).args, j.args, 'the worker gets the matrix intact');
+        const kept = await row(j.id);
+        assert.deepStrictEqual(kept.job.args, j.args, 'the row keeps the matrix, and nothing beside it is taken for a copy');
+        assert.strictEqual(kept.args_inline_ended, null);
+        assert.strictEqual(await input(j.id), null);
+        // The same object as any other argument, or as the matrix of a job Run's checks did not make, is a malformed ref.
+        for (const bad of [
+            job({ audio: matrix }),
+            job({ matrix }),
+            checkJob({ audio: matrix, matrix: { os: 'linux' } }),
+            checkJob({ matrix }, { name: 'openvibe-asr', version: '1.0.0' }),
+            { ...job({ kind: 'build', matrix }), artifact: { name: 'openvibe-codes', version: '1.0.0' } },
+        ]) {
+            const refused = await post(a, bad);
+            assert.strictEqual(refused.status, 422, `${JSON.stringify(bad.args).slice(0, 120)}: ${refused.status}`);
+            assert.strictEqual(refused.json.code, 'bot.invalid_job');
         }
     });
 

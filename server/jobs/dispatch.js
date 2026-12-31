@@ -137,7 +137,7 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now. run_jobs keeps the ref only; the
     // inline copy waits in run_job_inputs until the Link answers or the job's ttl runs out, so a resend on a reconnect
     // still carries it.
-    inputRefs.check(job.args);
+    inputRefs.check(job);
     const kept = inputRefs.rowForm(job);
     const device = await liveDevice(db, nodeId);
     if (!device) fail(404, 'bot.device_not_found', 'no such device, or it is revoked');

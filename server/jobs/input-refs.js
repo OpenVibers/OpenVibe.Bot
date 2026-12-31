@@ -25,43 +25,73 @@
  *   - `args_ended` stays the 6 h sweep's own (NULL until it looked), so another long text of the job still leaves the
  *     row hours after the end, as before.
  *
- * An object is a ref only when its keys are exactly these four; any other object is an ordinary argument, as before.
- * The ref and its type follow the grammar of Run, the only caller (OpenVibe.Run server/jobs/input-refs.js): a job Run
- * took is never refused here for a ref Run found good (a media type with parameters, `audio/webm; codecs=opus`).
+ * Which argument is a ref: the descriptor openvibe-sdk/job-inputs put() returns, as it is. An object whose keys are
+ * `ref`, `sha256`, `bytes` and `type`, optionally `expires_at` (put() adds it), and no other, and whose `ref` is one the
+ * store mints (`ji_` and 32 lowercase hex characters, asked of the SDK's isInput()), is a ref: it must be a valid one
+ * (isInput(), a media type such as `audio/webm; codecs=opus`, an ISO `expires_at` if any) or the job is refused 422.
+ * Any other object is an ordinary argument: a git `{ ref: 'main' }`, a `ref` no store minted, which no worker opens.
+ *
+ * And a check job's matrix, whatever its axes. Run judges a job's refs only on its own POST /api/v1/jobs (OpenVibe.Run
+ * server/jobs/input-refs.js refsOf); the check jobs it makes itself (server/checks/service.js queueJobAdmitted:
+ * artifact `openvibe-codes`, `args.kind` 'check') carry one combination of a repository's `strategy.matrix` as
+ * `args.matrix`, never checked, and reach Bot through the same POST. Its axes are the repository's own words, so a
+ * matrix whose axes are `ref`, `sha256`, `bytes`, `type` and `expires_at` is a matrix: never refused, kept and sent as it
+ * is. Only that argument of such a job is plain by what made it; its other arguments, and a `matrix` of any other job,
+ * are judged as above.
  */
 const { createHash } = require('crypto');
+const { isInput } = require('openvibe-sdk/job-inputs');
 const { fail, json } = require('../util');
 
-const KEYS = ['bytes', 'ref', 'sha256', 'type'];
-const REF_RE = /^[A-Za-z0-9._:-]{1,200}$/;   // opaque: never a URL, a path or a credential (no `/`)
-const SHA_RE = /^[0-9a-f]{64}$/;
+const NEEDED = ['ref', 'sha256', 'bytes', 'type'];
+const FIELDS = new Set([...NEEDED, 'expires_at']);
 const TYPE_RE = /^[a-z0-9.+-]{1,40}\/[A-Za-z0-9.+-]{1,80}(; ?[A-Za-z0-9.+-]{1,40}=[A-Za-z0-9.+",-]{1,80})*$/;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const INLINE = '_b64';
+const ANY_SHA = '0'.repeat(64);
+// Run's check job (see above): its artifact, its kind and the argument that carries the workflow's matrix.
+const CHECK_ARTIFACT = 'openvibe-codes';
+const CHECK_KIND = 'check';
+const MATRIX = 'matrix';
 
 const isObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-/** Exactly the four keys, by count and by name: a key that merely joins to the same text (`"bytes,ref,sha256,type"`) is not. */
-const isRef = (v) => isObject(v) && Object.keys(v).length === KEYS.length && KEYS.every((k) => own(v, k));
+/** A ref the store mints, by the SDK's own grammar: isInput() asked of the ref alone. */
+const minted = (ref) => typeof ref === 'string' && isInput({ ref, sha256: ANY_SHA, bytes: 1 });
+/** The descriptor's keys and no other (see above), by name: a key that merely joins to the same text is not one. */
+const shaped = (v) => NEEDED.every((k) => own(v, k)) && Object.keys(v).every((k) => FIELDS.has(k));
+/** An argument that is a ref (see above). After check() it is a valid one: check() refuses every other. */
+const isRef = (v) => isObject(v) && shaped(v) && minted(v.ref);
+/** Whether `job` is a check job Run made (see above): its `args.matrix` is a workflow's matrix, never a ref. */
+const isCheckJob = (job) => Boolean(job && isObject(job.artifact) && job.artifact.name === CHECK_ARTIFACT && isObject(job.args) && job.args.kind === CHECK_KIND);
+/** The names of the arguments of `job` that are refs: every ref-shaped one but a check job's matrix. */
+function refNames(job) {
+    const args = job && job.args;
+    if (!isObject(args)) return [];
+    const checkJob = isCheckJob(job);
+    return Object.keys(args).filter((k) => !(checkJob && k === MATRIX) && isRef(args[k]));
+}
 const digest = (v) => ({ sha256: createHash('sha256').update(v, 'utf8').digest('hex'), bytes: Buffer.byteLength(v, 'utf8') });
 
-/** The names of the inline copies a ref stands beside: `<name>_b64` for every ref `<name>`. */
-function inlineCopies(args) {
-    if (!isObject(args)) return [];
-    return Object.keys(args).filter((k) => isRef(args[k]) && own(args, `${k}${INLINE}`)).map((k) => `${k}${INLINE}`);
+/** The names of the inline copies a ref of `job` stands beside: `<name>_b64` for every ref `<name>`. */
+function inlineCopies(job) {
+    const args = job && job.args;
+    return refNames(job).filter((k) => own(args, `${k}${INLINE}`)).map((k) => `${k}${INLINE}`);
 }
 
-/** Refuse (422 bot.invalid_job) a malformed ref, or an inline copy that is not the bytes its ref names. */
-function check(args) {
-    if (!isObject(args)) return;
-    for (const [k, v] of Object.entries(args)) {
-        if (!isRef(v)) continue;
-        if (typeof v.ref !== 'string' || !REF_RE.test(v.ref)) fail(422, 'bot.invalid_job', `args.${k}.ref is not a job input reference`);
-        if (typeof v.sha256 !== 'string' || !SHA_RE.test(v.sha256)) fail(422, 'bot.invalid_job', `args.${k}.sha256 must be 64 lowercase hex digits`);
-        if (!Number.isSafeInteger(v.bytes) || v.bytes < 1) fail(422, 'bot.invalid_job', `args.${k}.bytes must be a whole number above 0`);
+/** Refuse (422 bot.invalid_job) a malformed ref of `job`, or an inline copy that is not the bytes its ref names. */
+function check(job) {
+    const args = job && job.args;
+    for (const k of refNames(job)) {
+        const v = args[k];
+        if (!isInput(v)) fail(422, 'bot.invalid_job', `args.${k} is an input ref: sha256 must be 64 lowercase hex digits and bytes a whole number above 0`);
         if (typeof v.type !== 'string' || !TYPE_RE.test(v.type)) fail(422, 'bot.invalid_job', `args.${k}.type must be a media type`);
+        if (own(v, 'expires_at') && !(typeof v.expires_at === 'string' && ISO_RE.test(v.expires_at) && Number.isFinite(Date.parse(v.expires_at)))) {
+            fail(422, 'bot.invalid_job', `args.${k}.expires_at must be an ISO 8601 UTC time`);
+        }
     }
-    for (const name of inlineCopies(args)) {
+    for (const name of inlineCopies(job)) {
         const ref = args[name.slice(0, -INLINE.length)];
         const text = args[name];
         if (typeof text !== 'string' || !B64_RE.test(text)) fail(422, 'bot.invalid_job', `args.${name} must be base64`);
@@ -78,7 +108,7 @@ function check(args) {
  * was left out: the row is the request, as before)
  */
 function rowForm(job) {
-    const names = inlineCopies(job && job.args);
+    const names = inlineCopies(job);
     if (!names.length) return { job, inline: null, ended: null };
     const args = { ...job.args };
     const inline = {};
