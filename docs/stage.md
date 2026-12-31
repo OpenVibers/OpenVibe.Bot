@@ -306,7 +306,7 @@ meta: {
   tick_hz: 12,                        // 2 to 20
   join: 'Pick your critter',          // the picker's title
   tap: 'Tap to move',                 // the hint shown when a viewer joins
-  picker: 'sprite',                   // or 'swatch': the picker shows plain colours (a paint game)
+  picker: 'sprite',                   // or 'swatch': plain colours (a paint game); or 'none': no picker, Play joins at once
   styles: ['blob', 'fish'],           // the characters to pick from, when no option lists them (below)
   art: { blob: { … } },               // the characters' drawn looks: see Characters
   tools: [ … ],                       // the owner's buttons: see Tools

@@ -1238,6 +1238,8 @@
         const game = frame && frame.game;
         if (!game) return;
         closeSheet();
+        // Nothing to pick (meta.picker: 'none', a keypad): Play joins at once.
+        if (game.picker === 'none' && game.can_play) { ask('stage_input', { input: { type: 'join' } }, 'join'); return; }
         fitSheet();
         sheet = el('div', 'stage-sheet stage-picker', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
         const head = el('div', 'stage-sheet-head');

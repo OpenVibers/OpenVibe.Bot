@@ -381,7 +381,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const back = !g.players.has(viewer.playerId);
         if (back) {
             if (type === 'leave') return { ok: true };
-            if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId)) return { ok: false, error: 'Join first.' };
+            // A game with nothing to pick (meta.picker: 'none', a keypad) joins them on their first move, as chat does.
+            if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId) && !(g.meta && g.meta.picker === 'none')) return { ok: false, error: 'Join first.' };
             if (g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
         }
         const push = (c) => (back ? rejoin(g, viewer, player, c) : g.calls.push(c));
@@ -842,8 +843,9 @@ function metaOf(meta, fallbackName) {
         styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, require('./catalog').MAX_LOOKS) : [],
         join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
         tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
-        // How the join picker shows the styles: drawn as the game draws them, or as plain colours (a paint game).
-        picker: m.picker === 'swatch' ? 'swatch' : 'sprite',
+        // How the join picker shows the styles: drawn as the game draws them, as plain colours (a paint game), or not at
+        // all (a keypad with no characters): Play joins at once.
+        picker: ['swatch', 'none'].includes(m.picker) ? m.picker : 'sprite',
         options: cleanOptionSchema(m.options),
         actions: typeof m.actions === 'string' ? m.actions.slice(0, 30) : 'Your moves',
         you: Object.fromEntries(Object.entries(m.you && typeof m.you === 'object' ? m.you : {}).filter(([k, v]) => /^[A-Za-z0-9_]{1,32}$/.test(k) && typeof v === 'string').slice(0, 8).map(([k, v]) => [k, v.slice(0, 24)])),
