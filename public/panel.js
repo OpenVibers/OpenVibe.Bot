@@ -281,6 +281,8 @@
     // The embeddable panel's two compact views (?mode=overlay|compact): only the live controls, over a picture or
     // in one row. The controls fade after four seconds without a touch, and come back on the first one.
     const BOT_VIEW = main.dataset.botView || 'panel';
+    // A stream's stage (data-stage, profile stream.stage) has no robot: never online or offline, and no Stop to send.
+    const NO_ROBOT = 'stage' in main.dataset;
     const botSurface = $('[data-bot-overlay], [data-bot-compact]');
     let botIdle = 0;
     function botWake() {
@@ -1017,7 +1019,7 @@
             e.preventDefault(); if (!e.repeat) pressProfileButton(focusedButton, `key:${e.code}`); return;
         }
         // Stop and the drive keys first: a button's key never shadows them.
-        if (e.code === 'Space') { e.preventDefault(); stopDrive(); return; }
+        if (e.code === 'Space' && !NO_ROBOT) { e.preventDefault(); stopDrive(); return; }
         if (keyValue(e.code)) { e.preventDefault(); if (!e.repeat) keyPress(e.code, `key:${e.code}`); return; }
         // A robot made of buttons: the drive keys press its direction buttons.
         if (buttonDrive && KEY_DIR[e.code] && dirButton(KEY_DIR[e.code])) { e.preventDefault(); if (!e.repeat) dirPress(KEY_DIR[e.code], `key:${e.code}`); return; }
@@ -2229,11 +2231,13 @@
         if (!state) return;
         lastPainted = state;
         paintFaults(state);
-        const now = onlineNow(state);
-        setOnline(now === 'online' ? 'online' : now === 'reconnecting' ? 'disconnected' : 'offline', now === 'online' ? 'Online' : now === 'reconnecting' ? 'Reconnecting…' : 'Device offline');
-        paintBotPill(state);
-        overlayPresence(!!state.online);
-        main.dataset.deviceOnline = String(!!state.online);
+        const now = NO_ROBOT ? 'online' : onlineNow(state);
+        if (!NO_ROBOT) {
+            setOnline(now === 'online' ? 'online' : now === 'reconnecting' ? 'disconnected' : 'offline', now === 'online' ? 'Online' : now === 'reconnecting' ? 'Reconnecting…' : 'Device offline');
+            paintBotPill(state);
+            overlayPresence(!!state.online);
+            main.dataset.deviceOnline = String(!!state.online);
+        }
         // The channel owner, on a stream whose robot is offline: which robot this is, and how to show another (12-02).
         for (const el of $$('[data-owner-offline]')) el.hidden = !(now === 'offline' && myRole === 'owner');
         if (state.telemetry) lastTelemetryAt = performance.now();
