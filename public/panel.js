@@ -2508,6 +2508,8 @@
 
     // The stage (public/stage-view.js): its elements and game draw over the video; it sends through this socket.
     if (window.OVStage) window.OVStage.connect((f) => raw(f));
+    // The socket closed: the stage's answers still awaited on it are lost (a Leave waits on the next stage frame).
+    function stageClosed() { if (window.OVStage && typeof window.OVStage.closed === 'function') window.OVStage.closed(); }
     function onFrame(m) {
         if (window.OVStage && (m.type === 'stage' || m.type === 'stage_view' || m.type === 'stage_result' || m.type === 'robot_state')) {
             window.OVStage.onFrame(m);
@@ -2585,7 +2587,7 @@
             ws = new LOCAL(wsUrl(path));
             ws.onopen = () => raw({ type: 'join', robot_id: ROBOT_ID });
             ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onFrame(m); };
-            ws.onclose = () => { releaseAll(); joined = false; enableControls(); };
+            ws.onclose = () => { releaseAll(); joined = false; enableControls(); stageClosed(); };
             return;
         }
         if (driving && ticket) {
@@ -2601,6 +2603,7 @@
         ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onFrame(m); };
         ws.onclose = (e) => {
             releaseAll();
+            stageClosed();
             stopTurnTimer();
             joined = false;
             enableControls();

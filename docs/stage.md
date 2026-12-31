@@ -309,7 +309,7 @@ meta: {
   tick_hz: 12,                        // 2 to 20
   join: 'Pick your critter',          // the picker's title
   tap: 'Tap to move',                 // the hint shown when a viewer joins
-  picker: 'sprite',                   // or 'swatch': the picker shows plain colours (a paint game)
+  picker: 'sprite',                   // or 'swatch': plain colours (a paint game); or 'none': no picker, Play joins at once
   styles: ['blob', 'fish'],           // the characters to pick from, when no option lists them (below)
   art: { blob: { … } },               // the characters' drawn looks: see Characters
   tools: [ … ],                       // the owner's buttons: see Tools
@@ -385,7 +385,7 @@ moving them a little each tick looks smooth.
 | Field | Meaning |
 |---|---|
 | `id` | stable id (a player's id for their own character) |
-| `player` | the viewer it belongs to: they see a ring under it, and it is "theirs" in the owner's player list. Keep it: a viewer whose connection dropped (another tab, a phone asleep) is put back in by their next tap because the game still has a character of theirs |
+| `player` | the viewer it belongs to: they see a ring under it, and it is "theirs" in the owner's player list. Keep it: a viewer whose connection dropped (another tab, a phone asleep) is put back in by their next tap or press (never a key's or a button's release) because the game still has a character of theirs |
 | `ring` | `false`: no ring under the viewer's own (it stays theirs) |
 | `style` | the character's key (from `meta.styles`, a characters option, or `meta.art`) |
 | `x`, `y` | its centre, -0.2 to 1.2 |

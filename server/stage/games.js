@@ -39,6 +39,8 @@ const LOAD_REPLY_MS = 4000;
 const SNAPSHOT_MS = 30000;
 const SAVES_EVERY_MS = 5000;
 const IDLE_DROP_MS = 60000;
+// How long a join waits for the player's kept progress (store.save) before it gives up, by the game's clock (holdOf).
+const SAVE_WAIT_MS = 3000;
 const MAX_CALLS = 200;
 const PLAY_MAX_STEPS = 240;
 const PLAY_NAMES = ['Ada', 'Bo', 'Cy', 'Dee'];
@@ -255,6 +257,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return;
         }
         g.idleSince = 0;
+        lateWaits(g);
         g.busy = true;
         try {
             if (!g.loaded) { await load(g); if (!g.loaded) return; }
@@ -361,31 +364,39 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         if (!viewer.playerId) return { ok: false, error: viewer.signedIn ? 'Join first.' : 'Sign in to play.' };
         if (viewer.guest && !g.settings.guests) return { ok: false, error: 'Sign in to play: the owner keeps this game for signed-in people.' };
         if (viewer.timedOut) return { ok: false, error: 'You are timed out here.' };
-        if (g.calls.length >= MAX_CALLS) return { ok: false, error: 'Busy: try again in a moment.' };
+        // Their joins that wait for their kept progress, and the moves behind them (holdOf): counted here too.
+        const waits = (g.joining && g.joining.get(viewer.playerId)) || [];
+        if (g.calls.length + waits.reduce((n, w) => n + w.n + w.held.length, 0) >= MAX_CALLS) return { ok: false, error: 'Busy: try again in a moment.' };
         const type = String(msg.input && msg.input.type || msg.action || '');
         const player = { id: viewer.playerId, name: viewer.name, role: viewer.role, guest: !!viewer.guest };
         const ref = `${++seq}`;
         if (type === 'join') {
-            if (!g.players.has(viewer.playerId) && g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
+            // In already (a repeat Play): a join of theirs that gives up must leave them in (holdOf).
+            const had = g.players.has(viewer.playerId);
+            if (!had && g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
             g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
             const style = typeof (msg.input && msg.input.style) === 'string' ? msg.input.style.slice(0, 32) : '';
             g.came.set(viewer.playerId, style);
             if (g.came.size > 5000) g.came.delete(g.came.keys().next().value);
-            const queue = (save) => g.calls.push({ call: { ref, fn: 'join', player, args: { style }, save }, reply });
-            if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(queue, () => queue(null));
-            else queue(null);
+            holdOf(g, viewer, 1, (save) => [{ call: { ref, fn: 'join', player, args: { style }, save }, reply }], had);
             return { ok: true, pending: true };
         }
         // Back after a dropped connection (another tab, a phone asleep, a new network) or after Bot restarted: the game
         // still has their character, so their first move puts them back in, as the character they had, and is played.
         const back = !g.players.has(viewer.playerId);
         if (back) {
-            if (type === 'leave') return { ok: true };
-            if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId)) return { ok: false, error: 'Join first.' };
+            // Not in the game: a Leave has nothing to do, and says so (the page waits for its answer: 12-31).
+            if (type === 'leave') { if (reply) reply({ ok: true }); return { ok: true }; }
+            // A game with nothing to pick (meta.picker: 'none', a keypad) joins them on their first move, as chat does.
+            if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId) && !(g.meta && g.meta.picker === 'none')) return { ok: false, error: 'Join first.' };
+            // A key's or a button's release never puts them back in: its press came before they left (a key held
+            // through Leave, let go before Leave's answer), and the game already heard them go.
+            if ((type === 'key' || type === 'button') && msg.input && msg.input.down === false) return { ok: true };
             if (g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
         }
-        const push = (c) => (back ? rejoin(g, viewer, player, c) : g.calls.push(c));
-        if (type === 'leave') { g.players.delete(viewer.playerId); g.came.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
+        const wait = waits[waits.length - 1];
+        const push = (c) => (back ? rejoin(g, viewer, player, c) : wait ? wait.held.push(c) : g.calls.push(c));
+        if (type === 'leave') { g.players.delete(viewer.playerId); g.came.delete(viewer.playerId); push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
         if (type === 'button') {
             // One of the game's own buttons (meta.input.buttons): a hold sends down and up, a toggle sends its press
             // with the state the player asked for (on). Only a button the game declared; as fast as keys, no faster.
@@ -432,6 +443,72 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         push({ call: { ref, fn: 'input', player, input: clean }, reply });
         return { ok: true, pending: true };
     }
+    /**
+     * A join waits for the player's kept progress (store.save); their moves meanwhile (a key's release right after its
+     * press, a first key and the next, a Leave, a closed page) wait behind it, so the game never hears them before the
+     * join: a key-up first, then the join, then its key-down left the key held. A join that comes while one waits (a
+     * second Play, a key after Leave) waits behind that one and what it holds, however soon its own progress is read:
+     * a later join's quicker read went first, and the Leave behind the earlier one left the player out (12-31).
+     * calls(save) → the join's calls (n of them), queued in that order with the moves held behind it.
+     *
+     * A lookup that has not answered in SAVE_WAIT_MS (lateWaits, each tick) is given up: the join is not played (never
+     * without their progress, which the game would then save over), its sender hears so, and so does every move held
+     * behind it, but a Leave behind it (the page's, or the page closed) still reaches the game. A lookup that never
+     * answered left the player "Busy" for good and their Leave never reached the game (12-31). A join given up takes
+     * out only the membership it brought (had: they were in before it): a repeat Play by someone the game holds, given
+     * up, took them out on Bot while the game kept them, so their next Leave was answered and never reached the game.
+     */
+    function holdOf(g, viewer, n, calls, had = false) {
+        if (!g.joining) g.joining = new Map();
+        const waits = g.joining.get(viewer.playerId) || [];
+        if (!viewer.signedIn && !waits.length) { g.calls.push(...calls(null)); return; }
+        const before = waits[waits.length - 1];
+        // Their membership before this join leans on the join before it while that one waits (on).
+        const wait = { n, held: [], at: now(), had, on: had ? before : null };
+        const late = new Promise((r) => { wait.giveUp = r; });
+        waits.push(wait);
+        g.joining.set(viewer.playerId, waits);
+        const saved = viewer.signedIn
+            ? Promise.race([store.save(g.element.id, viewer.playerId).then((s) => ({ save: s }), () => ({ save: null })), late.then(() => ({ late: true }))])
+            : { save: null };
+        wait.done = Promise.all([saved, before && before.done]).then(([got]) => {
+            wait.giveUp = null;
+            const i = waits.indexOf(wait);
+            if (i >= 0) waits.splice(i, 1);
+            // In before this join and that from a join the game played (not only one given up too): theirs to keep.
+            wait.kept = wait.had && (!wait.on || !!wait.on.joined || !!wait.on.kept);
+            if (!waits.length && g.joining.get(viewer.playerId) === waits) g.joining.delete(viewer.playerId);
+            // Taken out while it waited (a Mod's Remove, the owner's Reset): the join and what waits behind it are not
+            // played; their senders hear so.
+            if (wait.dropped) { for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply({ ok: false, error: 'You were taken out of the game.' }); return; }
+            if (got.late) {
+                // Out on Bot too (unless a later join of theirs still waits), so their next move joins them again.
+                // A membership they had before it stays: the game holds them still, so their Leave must reach it.
+                if (!waits.length && !wait.kept && g.players.has(viewer.playerId)) g.players.delete(viewer.playerId);
+                const no = { ok: false, error: 'Your progress did not load in time: try again.' };
+                for (const c of calls(null)) if (c.reply) c.reply(no);
+                for (const c of wait.held) { if (c.call.fn === 'leave') g.calls.push(c); else if (c.reply) c.reply(no); }
+                return;
+            }
+            wait.joined = true;
+            g.calls.push(...calls(got.save), ...wait.held);
+        });
+    }
+    /** Joins whose kept progress has not come in SAVE_WAIT_MS are given up (holdOf). */
+    function lateWaits(g) {
+        if (!g.joining) return;
+        const t = now();
+        for (const waits of g.joining.values()) for (const w of waits) if (w.giveUp && t - w.at >= SAVE_WAIT_MS) { w.giveUp(); w.giveUp = null; }
+    }
+    /** A player taken out (or everyone, no id): their joins still waiting are dropped (holdOf). */
+    function dropWaits(g, playerId) {
+        if (!g.joining) return;
+        for (const [id, waits] of [...g.joining]) {
+            if (playerId !== undefined && id !== playerId) continue;
+            for (const w of waits) w.dropped = true;
+            g.joining.delete(id);
+        }
+    }
     /** A character of theirs is in the game's last view (by its id or its player). */
     function hasCharacter(g, playerId) {
         const sprites = (g.lastView && g.lastView.sprites) || [];
@@ -440,12 +517,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     /** Join again (their kept progress, the character they picked last), then play the move that brought them back. */
     function rejoin(g, viewer, player, next) {
         g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
-        const go = (save) => {
-            g.calls.push({ call: { ref: `${++seq}`, fn: 'join', player, args: { style: g.came.get(viewer.playerId) || '' }, save } });
-            g.calls.push(next);
-        };
-        if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(go, () => go(null));
-        else go(null);
+        holdOf(g, viewer, 2, (save) => [{ call: { ref: `${++seq}`, fn: 'join', player, args: { style: g.came.get(viewer.playerId) || '' }, save } }, next]);
     }
 
     /** The owner's or a Mod's tool: food, reset, remove … (the game decides what its tools are). The owner wrote the game
@@ -467,8 +539,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return { ok: true, pending: true };
         }
         if (viewer.role !== 'owner' && !modMay(g, action, args)) return { ok: false, error: 'That is not one of this game\'s tools.' };
-        if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); }
-        if (action === 'reset') { g.players.clear(); g.came.clear(); }
+        if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); dropWaits(g, args.player); }
+        if (action === 'reset') { g.players.clear(); g.came.clear(); dropWaits(g); }
         g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
         if (!g.timer && !g.error) start(g);
         return { ok: true, pending: true };
@@ -492,7 +564,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const still = hub.subscribers(viewer.robotId).some((c) => { const v = hub.viewerOf(c); return v && v.playerId === viewer.playerId && c !== viewer.conn; });
         if (still) return;
         g.players.delete(viewer.playerId);
-        g.calls.push({ call: { ref: `${++seq}`, fn: 'leave', player: { id: viewer.playerId, name: viewer.name, guest: !!viewer.guest } } });
+        const leave = { call: { ref: `${++seq}`, fn: 'leave', player: { id: viewer.playerId, name: viewer.name, guest: !!viewer.guest } } };
+        const waits = g.joining && g.joining.get(viewer.playerId);
+        if (waits && waits.length) waits[waits.length - 1].held.push(leave); else g.calls.push(leave);
     }
 
     /** An element was saved or removed (the API, the editor, an agent): reload what changed and tell every viewer. */
@@ -842,8 +916,9 @@ function metaOf(meta, fallbackName) {
         styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, require('./catalog').MAX_LOOKS) : [],
         join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
         tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
-        // How the join picker shows the styles: drawn as the game draws them, or as plain colours (a paint game).
-        picker: m.picker === 'swatch' ? 'swatch' : 'sprite',
+        // How the join picker shows the styles: drawn as the game draws them, as plain colours (a paint game), or not at
+        // all (a keypad with no characters): Play joins at once.
+        picker: ['swatch', 'none'].includes(m.picker) ? m.picker : 'sprite',
         options: cleanOptionSchema(m.options),
         actions: typeof m.actions === 'string' ? m.actions.slice(0, 30) : 'Your moves',
         you: Object.fromEntries(Object.entries(m.you && typeof m.you === 'object' ? m.you : {}).filter(([k, v]) => /^[A-Za-z0-9_]{1,32}$/.test(k) && typeof v === 'string').slice(0, 8).map(([k, v]) => [k, v.slice(0, 24)])),

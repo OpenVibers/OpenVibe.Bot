@@ -4,7 +4,7 @@
  * over the video on Live (the overlay frame) and over the camera in Bot's panel. Plain ES, no build step, canvas and DOM
  * only (every word is textContent), so the page's CSP is untouched.
  *
- * panel.js hands it the socket (OVStage.connect(send)) and every frame (OVStage.onFrame(m)):
+ * panel.js hands it the socket (OVStage.connect(send)), every frame (OVStage.onFrame(m)) and the socket's close (OVStage.closed()):
  *   stage         { elements, game, you, tools, owner }   what is on the stage for this viewer
  *   stage_view    { element, n, view }                    the game's world, about ten times a second
  *   stage_result  { id, ok, error }                       the answer to a move or a tool
@@ -75,6 +75,9 @@
     const images = new Map();    // asset id → HTMLImageElement
     const effects = [];          // bubbles, rings and words that fade
     const pending = new Map();   // request id → what it was
+    let joinSent = null;         // the last join Play sent with nothing to pick: { id, at }
+    const JOIN_WAIT_MS = 5000;
+    let leaving = null;          // the Leave this page sent, until it settles (isLeaving): { id }
     let seq = 0;
 
     const motion = () => doc.documentElement.getAttribute('data-ov-motion') || 'full';
@@ -199,9 +202,12 @@
         if (m.game) {
             interval = 1000 / (m.game.tick_hz || 10);
             playing = !!m.game.playing;
+            // Bot takes a Leave out of its players the moment it reads it: a frame that says "not playing" is after it.
+            // So is the first frame on a new socket (the old one's answers are lost: closed()).
+            if (leaving && (!playing || leaving.lost)) settleLeave();
             if (m.game.view) applyView({ view: m.game.view, n: m.game.n, you: m.game.you || null });
             for (const st of Object.values(gameStyles())) if (st.asset) image(st.asset);
-        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); }
+        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); if (leaving) settleLeave(); }
         renderElements();
         renderChrome();
         renderYou();
@@ -314,6 +320,9 @@
     function applyResult(m) {
         const was = pending.get(m.id);
         pending.delete(m.id);
+        // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
+        if (leaving && m.id === leaving.id) leaving = null;
+        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); }
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
             if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
@@ -324,12 +333,52 @@
         if (was === 'move') toast('Done');
         if (was === 'vote') toast('Voted');
     }
-    function ask(type, body, what) {
+    /**
+     * Leave (the bar's chip, the You sheet's button): the keys and buttons still held are let go first, so the game hears
+     * their release while the player is in (a release after Leave came too late), and a join still waiting is forgotten:
+     * its late yes no longer says "playing" after this Leave (12-31). Until Leave is answered the page sends no new move
+     * (isLeaving): a key pressed then reached Bot after the Leave and joined them again, while the answer showed Play and
+     * the key's release was dropped (left:down held in the game, 12-31). No clock ends that wait (a press 5 s on, before a
+     * slow answer, joined them again: 12-31); it ends with the answer, a frame that says they are out (settleLeave), or
+     * the socket closing and the next frame saying where they are.
+     */
+    function leaveGame() {
+        if (isLeaving()) return;
+        for (const k of [...down]) key(k, false);
+        for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
+        aiming = null;
+        for (const [id, was] of [...pending]) if (was === 'join') pending.delete(id);
+        const id = ask('stage_input', { input: { type: 'leave' } }, 'leave', true);
+        leaving = id ? { id } : null;
+    }
+    /** This page's Leave is on its way and not settled yet. */
+    function isLeaving() { return !!leaving; }
+    /**
+     * Bot's frame says where they are, so the Leave is settled without its answer: its late answer is forgotten (retired
+     * from pending) and nothing is held any more.
+     */
+    function settleLeave() {
+        pending.delete(leaving.id);
+        leaving = null;
+        if (!playing) { leftHere = true; down.clear(); btnDown.clear(); }
+    }
+    /** The socket closed: every answer still awaited is lost; the next stage frame (a new socket's) settles a Leave. */
+    function closed() {
+        pending.clear();
+        if (leaving) leaving.lost = true;
+    }
+    /**
+     * Send a stage message; its answer comes as stage_result. → what send returned, or its id when byId. While this
+     * page's Leave waits, a move (anything but a release) is not sent.
+     */
+    function ask(type, body, what, byId) {
         if (!send) return false;
+        if (type === 'stage_input' && isLeaving() && !(body.input && body.input.down === false)) return byId ? null : false;
         const id = `st${++seq}`;
         pending.set(id, what || type);
         if (pending.size > 50) pending.delete(pending.keys().next().value);
-        return send({ type, id, ...body });
+        const sent = send({ type, id, ...body });
+        return byId ? (sent === false ? null : id) : sent;
     }
 
     // ── Sounds: the owner's sound for a game event, played here (Web Audio, after this viewer taps; Sound mutes) ───
@@ -853,6 +902,7 @@
     function btnOn(key) { return you && Array.isArray(you.on) ? you.on.includes(key) : !!btnLocal.get(key); }
     function pressButton(bt, isDown) {
         if (!playing || !bt) return false;
+        if (isDown && isLeaving()) return true;   // Leave waits: no new press (leaveGame)
         if (bt.toggle) {
             if (!isDown) return true;
             const on = !btnOn(bt.key);
@@ -996,7 +1046,10 @@
             if (motion() !== 'off') effect({ type: armed.name, x, y });
             return;
         }
-        if (!playing) { openPicker(); return; }
+        // Not playing: a tap opens the picker. A game with nothing to pick joins only on Play: a stray tap on the picture
+        // put the viewer in (one that says input.tap: false too, 12-31).
+        if (!playing) { if (frame.game.picker !== 'none' || !frame.game.can_play) openPicker(); return; }
+        if (isLeaving()) return;   // Leave waits: no new move (leaveGame)
         const input = inputOf();
         if (input.tap === false && !input.aim) return;
         ask('stage_input', { input: { type: 'tap', x, y } }, 'tap');
@@ -1008,7 +1061,7 @@
     const inputOf = () => (frame && frame.game && frame.game.input) || { tap: true, aim: false, keys: [] };
     let aiming = null;
     function onAim(e) {
-        if (!aiming || e.pointerId !== aiming.id || !playing) return;
+        if (!aiming || e.pointerId !== aiming.id || !playing || isLeaving()) return;
         const t = performance.now();
         if (t - aiming.last < Math.max(100, (frame.game.settings && frame.game.settings.tap_ms) || 250)) return;
         const r = canvas.getBoundingClientRect(); const A = playArea();
@@ -1022,6 +1075,7 @@
     const down = new Set();
     function key(name, isDown) {
         if (!playing || !(inputOf().keys || []).includes(name)) return false;
+        if (isDown && isLeaving()) return true;   // Leave waits: no new press, and so no release to lose (leaveGame)
         if (isDown === down.has(name)) return true;
         if (isDown) down.add(name); else down.delete(name);
         ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key');
@@ -1154,7 +1208,7 @@
             // A phone: Leave, your numbers, the moves and sound wait in the You chip's sheet (renderYou).
         } else if (playing) {
             const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave' });
-            leave.addEventListener('click', () => ask('stage_input', { input: { type: 'leave' } }, 'leave'));
+            leave.addEventListener('click', leaveGame);
             bar.append(leave);
         }
         if (frame.tools) {
@@ -1238,6 +1292,15 @@
         const game = frame && frame.game;
         if (!game) return;
         closeSheet();
+        // Nothing to pick (meta.picker: 'none', a keypad): Play joins at once, and a second Play while that join waits
+        // sends nothing (two joins, the Leave between their answers and the late one's yes put the player back, 12-31).
+        // An answer lost with a dropped connection or a stopped game holds Play back no longer than JOIN_WAIT_MS.
+        if (game.picker === 'none' && game.can_play) {
+            if (joinSent && pending.has(joinSent.id) && Date.now() - joinSent.at < JOIN_WAIT_MS) return;
+            const id = ask('stage_input', { input: { type: 'join' } }, 'join', true);
+            joinSent = id ? { id, at: Date.now() } : null;
+            return;
+        }
         fitSheet();
         sheet = el('div', 'stage-sheet stage-picker', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
         const head = el('div', 'stage-sheet-head');
@@ -1463,7 +1526,7 @@
         if (Object.keys(soundsOf()).length) foot.append(soundChip());
         if (overlayMode && !backdropOn) foot.append(lookChip());
         const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave the game' });
-        leave.addEventListener('click', () => { closeSheet(); ask('stage_input', { input: { type: 'leave' } }, 'leave'); });
+        leave.addEventListener('click', () => { closeSheet(); leaveGame(); });
         foot.append(leave);
         sheet.append(foot);
         chrome.append(sheet);
@@ -1965,7 +2028,7 @@
 
     // preview(canvas, style name, style): a style as the game draws it (the Stage page's Look tab shows it before a sheet).
     win.OVStage = {
-        connect(fn) { send = fn; }, onFrame,
+        connect(fn) { send = fn; }, closed, onFrame,
         preview: (c, name, st, o) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st, o); } finally { frame = keep; } },
         mergeStyle, LOOKS, PATTERNS, BODIES: ['shrimp', 'shape', 'glyph', 'parts'], SHAPES: ['circle', 'square', 'triangle', 'diamond', 'star', 'hex', 'blob', 'heart', 'ring'],
         _state: () => ({ frame, sprites, playing, box, shapes, effects, armed }),
