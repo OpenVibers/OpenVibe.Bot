@@ -236,7 +236,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // the SD-card setup and the legal pages have none and are marked HTML. The legal pages, the sitemap and the full text
     // are ## Optional.
     const llmsLink = (p) => ({ title: p.title, url: `${config.baseUrl}${p.path}`, note: p.note, ...(LLMS_NO_TWIN.has(p.path) ? { html: true } : {}) });
-    r.get('/llms.txt', (req, res) => {
+    // The map's Markdown twin: a crawler that names it (/llms.txt.md, or /llms.txt?format=markdown) gets the same map as
+    // Markdown. server/app.js keeps those two addresses out of the agent layer, which has no page for the map.
+    r.get(['/llms.txt', '/llms.txt.md'], (req, res) => {
         const txt = seo.llmsTxt({
             name: LLMS_NAME, summary: LLMS_SUMMARY, markdown: true, base: config.baseUrl,
             // The shared tail names every other OpenVibe site. It knows Bot by id, so Bot is never one of the "others" at
@@ -251,7 +253,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         });
         const block = commandLineBlock(config.baseUrl);
         const optionalAt = txt.indexOf('\n## Optional\n');
-        res.type('text/plain').send(optionalAt >= 0 ? txt.slice(0, optionalAt + 1) + block + txt.slice(optionalAt + 1) : txt + '\n' + block);
+        const map = optionalAt >= 0 ? txt.slice(0, optionalAt + 1) + block + txt.slice(optionalAt + 1) : txt + '\n' + block;
+        const twin = String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown');
+        return twin ? res.type('text/markdown; charset=utf-8').send(map) : res.type('text/plain').send(map);
     });
     r.get('/llms-full.txt', (req, res) => {
         const body = seo.llmsFull({

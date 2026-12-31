@@ -357,8 +357,11 @@ function createApp(opts = {}) {
             // The manifest and MCP discovery card: the rest of /.well-known/ (security.txt) belongs to the app.
             if (req.path === '/.well-known/agent.json' || req.path === '/.well-known/mcp.json' || req.path === '/.well-known/mcp') return agentRouter(req, res, next);
             const p = String(req.path || '');
-            if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
-                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
+            const named = p.endsWith('.md') || (req.query && req.query.format === 'markdown');
+            // The map's own Markdown twin: /llms.txt.md and /llms.txt?format=markdown are answered by the site's own route
+            // (web/routes.js). The layer renders pages and has none for the map, so it would answer "# Not found".
+            if (named && (p === '/llms.txt' || p === '/llms.txt.md')) return next();
+            if (named || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
             return next();
         });
     }
