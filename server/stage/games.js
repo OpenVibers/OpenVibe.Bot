@@ -361,7 +361,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         if (!viewer.playerId) return { ok: false, error: viewer.signedIn ? 'Join first.' : 'Sign in to play.' };
         if (viewer.guest && !g.settings.guests) return { ok: false, error: 'Sign in to play: the owner keeps this game for signed-in people.' };
         if (viewer.timedOut) return { ok: false, error: 'You are timed out here.' };
-        if (g.calls.length >= MAX_CALLS) return { ok: false, error: 'Busy: try again in a moment.' };
+        // Moves that came while their join waits for their kept progress wait behind it (holdOf): counted here too.
+        const held = g.joining && g.joining.get(viewer.playerId);
+        if (g.calls.length + (held ? held.length : 0) >= MAX_CALLS) return { ok: false, error: 'Busy: try again in a moment.' };
         const type = String(msg.input && msg.input.type || msg.action || '');
         const player = { id: viewer.playerId, name: viewer.name, role: viewer.role, guest: !!viewer.guest };
         const ref = `${++seq}`;
@@ -371,7 +373,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const style = typeof (msg.input && msg.input.style) === 'string' ? msg.input.style.slice(0, 32) : '';
             g.came.set(viewer.playerId, style);
             if (g.came.size > 5000) g.came.delete(g.came.keys().next().value);
-            const queue = (save) => g.calls.push({ call: { ref, fn: 'join', player, args: { style }, save }, reply });
+            const queue = holdOf(g, viewer.playerId, (save) => [{ call: { ref, fn: 'join', player, args: { style }, save }, reply }]);
             if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(queue, () => queue(null));
             else queue(null);
             return { ok: true, pending: true };
@@ -385,8 +387,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId) && !(g.meta && g.meta.picker === 'none')) return { ok: false, error: 'Join first.' };
             if (g.players.size >= g.settings.max_players * 2) return { ok: false, error: 'The game is full right now.' };
         }
-        const push = (c) => (back ? rejoin(g, viewer, player, c) : g.calls.push(c));
-        if (type === 'leave') { g.players.delete(viewer.playerId); g.came.delete(viewer.playerId); g.calls.push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
+        const push = (c) => (held ? held.push(c) : back ? rejoin(g, viewer, player, c) : g.calls.push(c));
+        if (type === 'leave') { g.players.delete(viewer.playerId); g.came.delete(viewer.playerId); push({ call: { ref, fn: 'leave', player }, reply }); return { ok: true, pending: true }; }
         if (type === 'button') {
             // One of the game's own buttons (meta.input.buttons): a hold sends down and up, a toggle sends its press
             // with the state the player asked for (on). Only a button the game declared; as fast as keys, no faster.
@@ -433,6 +435,20 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         push({ call: { ref, fn: 'input', player, input: clean }, reply });
         return { ok: true, pending: true };
     }
+    /**
+     * A join waits for the player's kept progress (store.save); their moves meanwhile (a key's release right after its
+     * press, a first key and the next, a Leave, a closed page) wait behind it, so the game never hears them before the
+     * join: a key-up first, then the join, then its key-down left the key held. → the function that queues the join.
+     */
+    function holdOf(g, playerId, calls) {
+        const held = [];
+        if (!g.joining) g.joining = new Map();
+        g.joining.set(playerId, held);
+        return (save) => {
+            if (g.joining.get(playerId) === held) g.joining.delete(playerId);
+            g.calls.push(...calls(save), ...held);
+        };
+    }
     /** A character of theirs is in the game's last view (by its id or its player). */
     function hasCharacter(g, playerId) {
         const sprites = (g.lastView && g.lastView.sprites) || [];
@@ -441,10 +457,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
     /** Join again (their kept progress, the character they picked last), then play the move that brought them back. */
     function rejoin(g, viewer, player, next) {
         g.players.set(viewer.playerId, { name: viewer.name, guest: !!viewer.guest });
-        const go = (save) => {
-            g.calls.push({ call: { ref: `${++seq}`, fn: 'join', player, args: { style: g.came.get(viewer.playerId) || '' }, save } });
-            g.calls.push(next);
-        };
+        const go = holdOf(g, viewer.playerId, (save) => [{ call: { ref: `${++seq}`, fn: 'join', player, args: { style: g.came.get(viewer.playerId) || '' }, save } }, next]);
         if (viewer.signedIn) store.save(g.element.id, viewer.playerId).then(go, () => go(null));
         else go(null);
     }
@@ -493,7 +506,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const still = hub.subscribers(viewer.robotId).some((c) => { const v = hub.viewerOf(c); return v && v.playerId === viewer.playerId && c !== viewer.conn; });
         if (still) return;
         g.players.delete(viewer.playerId);
-        g.calls.push({ call: { ref: `${++seq}`, fn: 'leave', player: { id: viewer.playerId, name: viewer.name, guest: !!viewer.guest } } });
+        const leave = { call: { ref: `${++seq}`, fn: 'leave', player: { id: viewer.playerId, name: viewer.name, guest: !!viewer.guest } } };
+        const held = g.joining && g.joining.get(viewer.playerId);
+        if (held) held.push(leave); else g.calls.push(leave);
     }
 
     /** An element was saved or removed (the API, the editor, an agent): reload what changed and tell every viewer. */

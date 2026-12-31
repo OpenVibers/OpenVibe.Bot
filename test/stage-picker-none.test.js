@@ -76,6 +76,25 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
             await ask(ws, 'k2', { type: 'key', key: 'left', down: false });
         });
 
+        await check('a key pressed and let go while their join waits for their kept progress: join, down, up, in order', async () => {
+            // A slow database: the stage_saves lookup waits until let go. The key-up came straight after the key-down
+            // and the game heard it first (refused), then the join, then the key-down: the key stayed held.
+            const dana = t.network.newUser('dana');
+            const ws = await open(dana, keys);
+            let release; const gate = new Promise((r) => { release = r; });
+            const maybe = t.db.maybe.bind(t.db);
+            t.db.maybe = async (sql, ...a) => { if (/stage_saves/.test(sql)) await gate; return maybe(sql, ...a); };
+            try {
+                ws.send({ type: 'stage_input', id: 'd1', input: { type: 'key', key: 'a', down: true } });
+                ws.send({ type: 'stage_input', id: 'd2', input: { type: 'key', key: 'a', down: false } });
+                // Answered at once (not a Mod), so the two keys before it were taken in.
+                ws.send({ type: 'stage_owner', id: 'd3', action: 'reset' });
+                await ws.waitFor((m) => m.type === 'stage_result' && m.id === 'd3', 6000);
+            } finally { release(); t.db.maybe = maybe; }
+            const seen = await logHas(owner, /a:down/);
+            assert.match(seen.view.hud.log, /join: a:down a:up$/);
+        });
+
         await check('!play joins at once and names the keys', async () => {
             const r = await t.call('POST', `/api/v1/robots/${keys.id}/stage/chat`, { token: live, headers: { 'X-OV-Subject': cara.subject }, body: { word: 'play', name: 'cara' } });
             assert.strictEqual(r.status, 200, r.text);
