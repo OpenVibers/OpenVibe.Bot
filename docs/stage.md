@@ -184,7 +184,8 @@ Bot paces taps and aims per player (`settings.tap_ms`, 250 ms by default). A key
 always arrives, so a key never sticks. Use `kit.press`, `kit.held` and `kit.axis` to keep track of keys.
 
 A stage with no hardware (profile `stream.stage`) has no robot: it takes no robot commands, not even Stop, so Space
-is only the game's A there, and its panel, embed and overlay never say online or offline.
+is only the game's A there, and its panel, embed and overlay never say online or offline. Its card in the directory
+(/robots) and its public page (/r/:id) say there is no robot, never Offline.
 
 ## What a game and its elements can read
 

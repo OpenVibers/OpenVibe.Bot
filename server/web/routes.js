@@ -60,7 +60,7 @@ async function pairingWords(base) {
     } catch { return null; } // An unavailable explanation must not prevent phone pairing.
 }
 
-const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderStageFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider } = require('./render');
+const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderStageFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider, isStage } = require('./render');
 const sharedServe = require('openvibe-shared/serve');
 const layoutStore = require('./layouts');
 const surface = require('./surface');
@@ -595,9 +595,16 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const modelName = (row) => (byId.get(row.profile_id) || { name: row.profile_id.startsWith('local.') ? 'Its own profile' : row.profile_id }).name;
         const rows = await domain.robots.listListed({ limit: 60 });
         const names = await namesOf(rows.map((r) => r.owner_subject));
+        // A stream's stage (profile stream.stage) has no robot and no device, ever: its card says so instead of Offline.
+        const stageOf = async (row) => {
+            const model = byId.get(row.profile_id);
+            if (model) return isStage(model.profile);
+            const own = await getProfile(domain.db, row.profile_id, row.profile_version);   // its own profile, not in the catalogue
+            return isStage(own && own.profile);
+        };
         const listed = await Promise.all(rows.map(async (row) => ({
             id: row.id, name: row.name, access_policy: row.access_policy, model_name: modelName(row),
-            owner: names.get(row.owner_subject) || null, online: await onlineOf(row.id),
+            owner: names.get(row.owner_subject) || null, online: await onlineOf(row.id), stage: await stageOf(row),
         })));
         const mine = req.viewer ? (await domain.robots.list(req.viewer.subject)).map((row) => ({ id: row.id, name: row.name, listed: !!row.listed, model_name: modelName(row) })) : null;
         res.type('html').send(renderDirectory({ config, listed, mine, models, signedIn: !!req.viewer }));
