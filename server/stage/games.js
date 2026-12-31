@@ -39,6 +39,8 @@ const LOAD_REPLY_MS = 4000;
 const SNAPSHOT_MS = 30000;
 const SAVES_EVERY_MS = 5000;
 const IDLE_DROP_MS = 60000;
+// How long a join waits for the player's kept progress (store.save) before it gives up, by the game's clock (holdOf).
+const SAVE_WAIT_MS = 3000;
 const MAX_CALLS = 200;
 const PLAY_MAX_STEPS = 240;
 const PLAY_NAMES = ['Ada', 'Bo', 'Cy', 'Dee'];
@@ -255,6 +257,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return;
         }
         g.idleSince = 0;
+        lateWaits(g);
         g.busy = true;
         try {
             if (!g.loaded) { await load(g); if (!g.loaded) return; }
@@ -380,7 +383,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         // still has their character, so their first move puts them back in, as the character they had, and is played.
         const back = !g.players.has(viewer.playerId);
         if (back) {
-            if (type === 'leave') return { ok: true };
+            // Not in the game: a Leave has nothing to do, and says so (the page waits for its answer: 12-31).
+            if (type === 'leave') { if (reply) reply({ ok: true }); return { ok: true }; }
             // A game with nothing to pick (meta.picker: 'none', a keypad) joins them on their first move, as chat does.
             if (!g.came.has(viewer.playerId) && !hasCharacter(g, viewer.playerId) && !(g.meta && g.meta.picker === 'none')) return { ok: false, error: 'Join first.' };
             // A key's or a button's release never puts them back in: its press came before they left (a key held
@@ -444,25 +448,48 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
      * second Play, a key after Leave) waits behind that one and what it holds, however soon its own progress is read:
      * a later join's quicker read went first, and the Leave behind the earlier one left the player out (12-31).
      * calls(save) → the join's calls (n of them), queued in that order with the moves held behind it.
+     *
+     * A lookup that has not answered in SAVE_WAIT_MS (lateWaits, each tick) is given up: the join is not played (never
+     * without their progress, which the game would then save over), its sender hears so, and so does every move held
+     * behind it, but a Leave behind it (the page's, or the page closed) still reaches the game. A lookup that never
+     * answered left the player "Busy" for good and their Leave never reached the game (12-31).
      */
     function holdOf(g, viewer, n, calls) {
         if (!g.joining) g.joining = new Map();
         const waits = g.joining.get(viewer.playerId) || [];
         if (!viewer.signedIn && !waits.length) { g.calls.push(...calls(null)); return; }
         const before = waits[waits.length - 1];
-        const wait = { n, held: [] };
+        const wait = { n, held: [], at: now() };
+        const late = new Promise((r) => { wait.giveUp = r; });
         waits.push(wait);
         g.joining.set(viewer.playerId, waits);
-        const saved = viewer.signedIn ? store.save(g.element.id, viewer.playerId).then((s) => s, () => null) : null;
-        wait.done = Promise.all([saved, before && before.done]).then(([save]) => {
+        const saved = viewer.signedIn
+            ? Promise.race([store.save(g.element.id, viewer.playerId).then((s) => ({ save: s }), () => ({ save: null })), late.then(() => ({ late: true }))])
+            : { save: null };
+        wait.done = Promise.all([saved, before && before.done]).then(([got]) => {
+            wait.giveUp = null;
             const i = waits.indexOf(wait);
             if (i >= 0) waits.splice(i, 1);
             if (!waits.length && g.joining.get(viewer.playerId) === waits) g.joining.delete(viewer.playerId);
             // Taken out while it waited (a Mod's Remove, the owner's Reset): the join and what waits behind it are not
             // played; their senders hear so.
-            if (wait.dropped) { for (const c of [...calls(save), ...wait.held]) if (c.reply) c.reply({ ok: false, error: 'You were taken out of the game.' }); return; }
-            g.calls.push(...calls(save), ...wait.held);
+            if (wait.dropped) { for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply({ ok: false, error: 'You were taken out of the game.' }); return; }
+            if (got.late) {
+                // Out on Bot too (unless a later join of theirs still waits), so their next move joins them again.
+                if (!waits.length && g.players.has(viewer.playerId)) g.players.delete(viewer.playerId);
+                const no = { ok: false, error: 'Your progress did not load in time: try again.' };
+                for (const c of calls(null)) if (c.reply) c.reply(no);
+                for (const c of wait.held) { if (c.call.fn === 'leave') g.calls.push(c); else if (c.reply) c.reply(no); }
+                return;
+            }
+            g.calls.push(...calls(got.save), ...wait.held);
         });
+    }
+    /** Joins whose kept progress has not come in SAVE_WAIT_MS are given up (holdOf). */
+    function lateWaits(g) {
+        if (!g.joining) return;
+        const t = now();
+        for (const waits of g.joining.values()) for (const w of waits) if (w.giveUp && t - w.at >= SAVE_WAIT_MS) { w.giveUp(); w.giveUp = null; }
     }
     /** A player taken out (or everyone, no id): their joins still waiting are dropped (holdOf). */
     function dropWaits(g, playerId) {

@@ -4,7 +4,7 @@
  * over the video on Live (the overlay frame) and over the camera in Bot's panel. Plain ES, no build step, canvas and DOM
  * only (every word is textContent), so the page's CSP is untouched.
  *
- * panel.js hands it the socket (OVStage.connect(send)) and every frame (OVStage.onFrame(m)):
+ * panel.js hands it the socket (OVStage.connect(send)), every frame (OVStage.onFrame(m)) and the socket's close (OVStage.closed()):
  *   stage         { elements, game, you, tools, owner }   what is on the stage for this viewer
  *   stage_view    { element, n, view }                    the game's world, about ten times a second
  *   stage_result  { id, ok, error }                       the answer to a move or a tool
@@ -77,7 +77,7 @@
     const pending = new Map();   // request id → what it was
     let joinSent = null;         // the last join Play sent with nothing to pick: { id, at }
     const JOIN_WAIT_MS = 5000;
-    let leaving = null;          // the Leave this page sent, until its answer: { id, at }
+    let leaving = null;          // the Leave this page sent, until it settles (isLeaving): { id }
     let seq = 0;
 
     const motion = () => doc.documentElement.getAttribute('data-ov-motion') || 'full';
@@ -202,9 +202,12 @@
         if (m.game) {
             interval = 1000 / (m.game.tick_hz || 10);
             playing = !!m.game.playing;
+            // Bot takes a Leave out of its players the moment it reads it: a frame that says "not playing" is after it.
+            // So is the first frame on a new socket (the old one's answers are lost: closed()).
+            if (leaving && (!playing || leaving.lost)) settleLeave();
             if (m.game.view) applyView({ view: m.game.view, n: m.game.n, you: m.game.you || null });
             for (const st of Object.values(gameStyles())) if (st.asset) image(st.asset);
-        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); }
+        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); if (leaving) settleLeave(); }
         renderElements();
         renderChrome();
         renderYou();
@@ -319,6 +322,7 @@
         pending.delete(m.id);
         // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
         if (leaving && m.id === leaving.id) leaving = null;
+        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); }
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
             if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
@@ -334,7 +338,9 @@
      * their release while the player is in (a release after Leave came too late), and a join still waiting is forgotten:
      * its late yes no longer says "playing" after this Leave (12-31). Until Leave is answered the page sends no new move
      * (isLeaving): a key pressed then reached Bot after the Leave and joined them again, while the answer showed Play and
-     * the key's release was dropped (left:down held in the game, 12-31). An answer lost holds moves back JOIN_WAIT_MS.
+     * the key's release was dropped (left:down held in the game, 12-31). No clock ends that wait (a press 5 s on, before a
+     * slow answer, joined them again: 12-31); it ends with the answer, a frame that says they are out (settleLeave), or
+     * the socket closing and the next frame saying where they are.
      */
     function leaveGame() {
         if (isLeaving()) return;
@@ -343,12 +349,23 @@
         aiming = null;
         for (const [id, was] of [...pending]) if (was === 'join') pending.delete(id);
         const id = ask('stage_input', { input: { type: 'leave' } }, 'leave', true);
-        leaving = id ? { id, at: Date.now() } : null;
+        leaving = id ? { id } : null;
     }
-    /** This page's Leave is on its way and not answered yet. */
-    function isLeaving() {
-        if (leaving && (!pending.has(leaving.id) || Date.now() - leaving.at >= JOIN_WAIT_MS)) leaving = null;
-        return !!leaving;
+    /** This page's Leave is on its way and not settled yet. */
+    function isLeaving() { return !!leaving; }
+    /**
+     * Bot's frame says where they are, so the Leave is settled without its answer: its late answer is forgotten (retired
+     * from pending) and nothing is held any more.
+     */
+    function settleLeave() {
+        pending.delete(leaving.id);
+        leaving = null;
+        if (!playing) { leftHere = true; down.clear(); btnDown.clear(); }
+    }
+    /** The socket closed: every answer still awaited is lost; the next stage frame (a new socket's) settles a Leave. */
+    function closed() {
+        pending.clear();
+        if (leaving) leaving.lost = true;
     }
     /**
      * Send a stage message; its answer comes as stage_result. → what send returned, or its id when byId. While this
@@ -1029,7 +1046,9 @@
             if (motion() !== 'off') effect({ type: armed.name, x, y });
             return;
         }
-        if (!playing) { openPicker(); return; }
+        // Not playing: a tap opens the picker. A game with nothing to pick joins only on Play: a stray tap on the picture
+        // put the viewer in (one that says input.tap: false too, 12-31).
+        if (!playing) { if (frame.game.picker !== 'none' || !frame.game.can_play) openPicker(); return; }
         if (isLeaving()) return;   // Leave waits: no new move (leaveGame)
         const input = inputOf();
         if (input.tap === false && !input.aim) return;
@@ -2009,7 +2028,7 @@
 
     // preview(canvas, style name, style): a style as the game draws it (the Stage page's Look tab shows it before a sheet).
     win.OVStage = {
-        connect(fn) { send = fn; }, onFrame,
+        connect(fn) { send = fn; }, closed, onFrame,
         preview: (c, name, st, o) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st, o); } finally { frame = keep; } },
         mergeStyle, LOOKS, PATTERNS, BODIES: ['shrimp', 'shape', 'glyph', 'parts'], SHAPES: ['circle', 'square', 'triangle', 'diamond', 'star', 'hex', 'blob', 'heart', 'ring'],
         _state: () => ({ frame, sprites, playing, box, shapes, effects, armed }),
