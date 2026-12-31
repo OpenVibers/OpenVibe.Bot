@@ -75,6 +75,8 @@ const GAME = `module.exports = {
             assert.match(js, /const NO_ROBOT = 'stage' in main\.dataset;/);
             assert.match(js, /if \(e\.code === 'Space' && !NO_ROBOT\) \{ e\.preventDefault\(\); stopDrive\(\); return; \}/);
             assert.match(js, /const now = NO_ROBOT \? 'online' : onlineNow\(state\);\n\s+if \(!NO_ROBOT\) \{\n\s+setOnline\(/);
+            const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'stage.md'), 'utf8');
+            assert.match(doc, /A stage with no hardware \(profile `stream\.stage`\) has no robot: it takes no robot commands, not even Stop/);
         });
 
         await check('a real robot keeps its Stop and still says it is offline', async () => {
