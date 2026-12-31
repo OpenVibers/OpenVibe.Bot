@@ -26,6 +26,8 @@
     const TELEMETRY_MS = 200;
     const BATTERY_FLOOR = 20;
 
+    // Physics runs more often than the panel reads. Keep a stop until its next report.
+    let bumpPending = false;
     const rover = {
         pose: { ...W.START }, drive: {}, deadline: 0, headlights: null, horn: null, hornUntil: 0,
         battery: 100, bumped: false,
@@ -82,7 +84,7 @@
             telemetry: {
                 battery: { percent: Math.round(rover.battery) },
                 sensors: { distance_cm: W.distanceCm(rover.pose), line: W.line(rover.pose) },
-                sim: { pose: { ...rover.pose }, drive: { ...rover.drive }, headlights: rover.headlights, horn: rover.horn, bumped: rover.bumped },
+                sim: { pose: { ...rover.pose }, drive: { ...rover.drive }, headlights: rover.headlights, horn: rover.horn, bumped: bumpPending },
             },
             status: null, queue: null,
         };
@@ -100,7 +102,7 @@
         if (moving) {
             const r = W.step(rover.pose, rover.drive, dt);
             rover.pose = r.pose;
-            if (r.bumped && !rover.bumped) halt();                        // the bumper stops the wheels
+            if (r.bumped && !rover.bumped) { halt(); bumpPending = true; } // the bumper stops the wheels
             rover.bumped = r.bumped;
             rover.battery = Math.max(BATTERY_FLOOR, rover.battery - 0.25 * dt);
         } else rover.bumped = false;
@@ -156,12 +158,12 @@
         removeEventListener() {}
     }
     LocalSocket.CONNECTING = 0; LocalSocket.OPEN = 1; LocalSocket.CLOSING = 2; LocalSocket.CLOSED = 3;
-    function broadcast() { const s = state(); for (const ws of sockets) if (ws.joined) ws.deliver({ type: 'robot_state', state: s }); }
+    function broadcast() { const s = state(); bumpPending = false; for (const ws of sockets) if (ws.joined) ws.deliver({ type: 'robot_state', state: s }); }
     setInterval(() => { if (!document.hidden) broadcast(); }, TELEMETRY_MS);
     window.OVBotLocalSocket = LocalSocket;
 
     // "Back to the start": put the rover where it began (a page-only control, not a robot command).
     for (const b of document.querySelectorAll('[data-try-reset]')) {
-        b.addEventListener('click', () => { halt(); rover.pose = { ...W.START }; rover.bumped = false; rover.battery = 100; broadcast(); });
+        b.addEventListener('click', () => { halt(); rover.pose = { ...W.START }; rover.bumped = false; bumpPending = false; rover.battery = 100; broadcast(); });
     }
 })();

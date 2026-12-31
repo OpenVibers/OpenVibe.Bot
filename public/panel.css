@@ -472,6 +472,9 @@ html[data-ov-motion="off"] .crowd-dot { transition: none; }
 .camera-screen > .sim-map { position: absolute; right: 0.5rem; bottom: 0.5rem; width: clamp(6.5rem, 26%, 12rem); height: auto; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18); }
 .camera-screen > .sim-hud { position: absolute; left: 0.6rem; bottom: 0.6rem; padding: 0.15rem 0.5rem; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #e6edf3; font: 600 0.8rem ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .camera-screen.sim-live > .camera-icon, .camera-screen.sim-live > .camera-title, .camera-screen.sim-live > .camera-sub { display: none; }
+/* Keep a live region present while empty, and show the simulated bumper receipt without covering controls. */
+.sim-bumper-notice { margin: 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.sim-bumper-notice:not(:empty) { margin-top: 0.5rem; padding: 0.5rem 0.75rem; background: var(--raised); border-radius: 8px; }
 
 /* /try: what this is before the panel, and the way to a real robot after it. */
 .try-intro { grid-column: 1 / -1; margin: 0 0 1rem; max-width: 52rem; }
