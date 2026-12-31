@@ -1,0 +1,119 @@
+'use strict';
+/**
+ * Keys for a show that runs elsewhere (12-31): a creator's own program runs the show and needs the viewers' presses.
+ * The creator adds the Show keys template with one press, its program downloads the reader from /docs/stage/keys.js,
+ * and the reader, as downloaded, plays against this Bot's public /watch socket: a viewer's held arrow is one press and
+ * is counted held, then let go; a chat word from another site is a press; a dropped socket connects again by itself and
+ * plays the presses it missed once, never an old one again. The guide names every step it relies on.
+ */
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { boot, check, done } = require('./helpers/app');
+
+(async () => {
+    const t = await boot();
+    const creator = t.network.newUser('creator');
+    const viewer = t.network.newUser('viewer');
+    const live = t.network.signService({ sub: 'svc:live', cap: ['bot.robot.read', 'bot.robot.control'] });
+    let feed = null;
+    try {
+        const { robot } = await t.robot(creator, { name: 'My show', profile_id: 'stream.stage' });
+
+        await check('Show keys is among the stage game templates, and one press adds it', async () => {
+            const st = await t.call('GET', `/api/v1/robots/${robot.id}/stage`, { user: creator });
+            const tpl = st.json.templates.find((x) => x.id === 'show-keys');
+            assert.ok(tpl && tpl.name === 'Show keys' && /public feed/.test(tpl.words), JSON.stringify(st.json.templates));
+            // What the editor's card sends (public/stage-editor.js renderAdd): the template, no code.
+            const made = await t.call('POST', `/api/v1/robots/${robot.id}/stage/elements`, { user: creator, body: { kind: 'game', name: tpl.name, props: { template: tpl.id } } });
+            assert.strictEqual(made.status, 201, made.text);
+            const again = await t.call('GET', `/api/v1/robots/${robot.id}/stage`, { user: creator });
+            assert.strictEqual(again.json.game_meta.picker, 'none', 'Play joins at once: no character to choose');
+            assert.deepStrictEqual(again.json.game_meta.input.keys, ['up', 'down', 'left', 'right', 'a', 'b']);
+        });
+        // The creator's "Show on your stream" (POST /robots/:id/on-stream) turns this on.
+        await t.db.query('UPDATE robots SET embed_public = true WHERE id = $1', [robot.id]);
+
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'show-keys-'));
+        await check('the reader downloads as plain text, the same file as docs/stage/keys.js', async () => {
+            const r = await fetch(`${t.base}/docs/stage/keys.js`);
+            assert.strictEqual(r.status, 200);
+            assert.match(r.headers.get('content-type'), /^text\/plain/);
+            const text = await r.text();
+            assert.strictEqual(text, fs.readFileSync(path.join(__dirname, '..', 'docs', 'stage', 'keys.js'), 'utf8'));
+            assert.ok(text.includes("'wss://openvibe.bot/watch'"), 'it connects to the public watch socket by default');
+            fs.writeFileSync(path.join(dir, 'keys.js'), text);
+        });
+
+        const { listen } = require(path.join(dir, 'keys.js'));
+        const presses = [], helds = [], states = [];
+        const wsUrl = `${t.base.replace(/^http/, 'ws')}/watch`;
+        feed = listen(robot.id, { press: (p) => presses.push(p), held: (h) => helds.push(h), state: (s) => states.push(s) }, { url: wsUrl });
+        const until = async (ok, what, ms = 8000) => {
+            const end = Date.now() + ms;
+            while (!ok()) {
+                if (Date.now() > end) throw new Error(`waited for ${what}: ${JSON.stringify({ presses, helds: helds.slice(-3), states })}`);
+                await new Promise((r) => setTimeout(r, 25));
+            }
+        };
+        await until(() => helds.length > 0, 'the first frame');
+
+        const v = await t.ws('/control', { headers: { Authorization: `Bearer ${t.network.signUser(viewer)}` } });
+        await check('a viewer holds an arrow: one press, counted held, then let go', async () => {
+            v.send({ type: 'join', robot_id: robot.id });
+            await v.waitFor((m) => m.type === 'stage' && m.game && m.game.running, 6000);
+            v.send({ type: 'stage_input', input: { type: 'join' } });
+            await v.waitFor((m) => m.type === 'stage_result', 6000);
+            v.send({ type: 'stage_input', input: { type: 'key', key: 'up', down: true } });
+            await until(() => helds.some((h) => h.up === 1), 'up held');
+            v.send({ type: 'stage_input', input: { type: 'key', key: 'up', down: false } });
+            await until(() => helds.at(-1).up === 0 && helds.some((h) => h.up === 1), 'up let go');
+            assert.deepStrictEqual(presses.map((p) => [p.n, p.key]), [[1, 'up']]);
+            assert.strictEqual(typeof presses[0].name, 'string');
+        });
+
+        await check('a word from another site\'s chat is a press, a button\'s word too', async () => {
+            for (const word of ['left', 'map']) {
+                const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word, relay: { platform: 'rs', name: 'viewer-two' } } });
+                assert.deepStrictEqual([r.status, r.json.handled, r.json.ok], [200, true, true], r.text);
+                await until(() => presses.some((p) => p.key === word), `${word} played`);
+            }
+            assert.deepStrictEqual(presses.map((p) => [p.n, p.key]), [[1, 'up'], [2, 'left'], [3, 'map']]);
+        });
+
+        await check('a dropped socket connects again by itself: the press it missed plays once, old ones never again', async () => {
+            const before = states.length;
+            t.hub.closeWatchers(robot.id, 'test: the line dropped');
+            await until(() => states.slice(before).includes('closed'), 'closed');
+            // While the reader is away (it waits 0.5 s before it connects again).
+            const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word: 'right', relay: { platform: 'rs', name: 'viewer-two' } } });
+            assert.strictEqual(r.json.ok, true, r.text);
+            await until(() => states.slice(before).includes('connected'), 'connected again');
+            await until(() => presses.some((p) => p.key === 'right'), 'right played');
+            // A frame after the reconnect still carries the old presses in p1 to p12: none of them plays again.
+            v.send({ type: 'stage_input', input: { type: 'key', key: 'b', down: true } });
+            await until(() => presses.some((p) => p.key === 'b'), 'b played');
+            assert.deepStrictEqual(presses.map((p) => [p.n, p.key]), [[1, 'up'], [2, 'left'], [3, 'map'], [4, 'right'], [5, 'b']]);
+        });
+
+        await check('the guide gives every step in order, one command each, with no key or token in it', async () => {
+            const md = await (await fetch(`${t.base}/docs/stage.md`)).text();
+            const part = md.slice(md.indexOf('## Keys for a show that runs elsewhere'), md.indexOf('## API'));
+            assert.ok(part.length > 1000, 'the part is there, before the API');
+            const steps = ['/robots/new', 'A stream (no robot)', 'Add robot', 'Show keys', 'Show on your stream', 'node --version',
+                '/docs/stage/keys.js', 'node keys.js rob_…', 'wss://openvibe.bot/watch', '"type":"join"'];
+            let at = -1;
+            for (const s of steps) { const i = part.indexOf(s, at + 1); assert.ok(i > at, `"${s}" comes next`); at = i; }
+            for (const field of ['`n`', '`p1` to `p12`', '`h_up`', '`h_b`', 'reconnect', 'silent', '4003']) assert.ok(part.includes(field), field);
+            assert.doesNotMatch(part, /eyJ[A-Za-z0-9_-]{10,}|Bearer [A-Za-z0-9]|rob_[A-Za-z0-9]/, 'no token and no real id');
+            // The words it names on the pages are the pages' own.
+            assert.ok((await (await fetch(`${t.base}/robots/new`, { headers: { Cookie: `ov_token=${t.network.signUser(creator)}` } })).text()).includes('A stream (no robot)'));
+            assert.ok(fs.readFileSync(path.join(__dirname, '..', 'server', 'stage', 'page.js'), 'utf8').includes('>Show on your stream</button>'));
+        });
+    } finally {
+        if (feed) feed.stop();
+        await t.close();
+    }
+    done();
+})();

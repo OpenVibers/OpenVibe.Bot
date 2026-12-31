@@ -530,6 +530,12 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         if (!code) return next();
         res.set('Cache-Control', 'public, max-age=300').set('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8').send(code);
     });
+    // The reader of the Show keys stage's presses (docs/stage/keys.js; docs/stage.md "Keys for a show that runs
+    // elsewhere"): a creator's own program downloads it as plain text and runs it with Node.
+    r.get('/docs/stage/keys.js', (req, res) => {
+        res.set('Cache-Control', 'public, max-age=300').set('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8')
+            .send(require('./stage-guide').reader());
+    });
     r.post('/docs/profiles/validate', frameCsp, ...validateLimit, express.urlencoded({ extended: false, limit: '32kb' }), (req, res, next) => {
         try {
             if (!sameOrigin(req)) return res.status(403).type('text/plain').send('cross-site form posts are refused\n');
