@@ -222,6 +222,8 @@
     // panel). Never while a sheet is open, a tool is armed or the keyboard is in the chips, nor for someone not playing
     // (the Play chip stays).
     const IDLE_MS = 3500;
+    // A phone or tablet (a finger, not a mouse): its keys stay up while playing, and are drawn large (renderPad).
+    const coarse = () => !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
     let idleTimer = 0;
     let idleNow = false;
     function setIdle(on) {
@@ -958,7 +960,6 @@
     const KEY_HINT = { a: 'Space', b: 'X' };
     const padHeld = new Map();   // pointer id → { k } or { bt }: the key each finger or the mouse holds
     const pressAt = new Map();   // 'k:up' or 'b:map' → the id of the press still held (a refusal names it)
-    const coarse = () => !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
     function glyphOf(dir) {
         // Shared's arrows, drawn once in the panel's page (server/web/render.js stageGlyphs); a page without them keeps
         // the pad's drawn triangles.

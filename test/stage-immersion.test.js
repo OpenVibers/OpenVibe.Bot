@@ -46,6 +46,25 @@ assert.ok(!ctx.idle(), 'never for someone not playing (the Play chip stays)');
 ctx.playing = true; ctx.armed = {};
 fire();
 assert.ok(!ctx.idle(), 'never while a tool is armed');
+ctx.armed = null;
+
+// A phone's keys stay up while playing (12-31): the first touch of a faded key would land on the picture. A computer's
+// keys fade with the rest, and a phone with no keys drawn fades as before.
+let pad = {};
+ctx.chrome.querySelector = (sel) => (sel === '.stage-pad' ? pad : null);
+let finger = true;
+ctx.win.matchMedia = (q) => ({ matches: q === '(pointer: coarse)' && finger });
+fire();
+assert.ok(!ctx.idle(), 'a phone with its keys drawn keeps them up');
+assert.ok(timers.some((x) => x.fn), 'and looks again later');
+finger = false;
+fire();
+assert.ok(ctx.idle() && ctx.layer.classList.contains('is-idle'), 'a computer\'s keys fade with the rest');
+ctx.wake();
+finger = true; pad = null;
+fire();
+assert.ok(ctx.idle(), 'a phone with no keys drawn fades as before');
+ctx.wake();
 
 // The wiring: activity anywhere in the panel, the page's wake, a re-render while not playing, a toast; the CSS.
 assert.match(src, /for \(const ev of \['pointerdown', 'pointermove', 'wheel'\]\) doc\.addEventListener\(ev, wake, \{ passive: true, capture: true \}\);/);
