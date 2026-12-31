@@ -551,6 +551,10 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // The embed flag is web-only: domain.present.robot (and so /api/v1) does not carry it.
     const presentForPage = (row) => ({ ...domain.present.robot(row), embed_public: !!row.embed_public, listed: !!row.listed, agent_control: !!row.agent_control });
 
+    // The front page rail's order: a robot with a device first, then a stream's stage (no robot to be offline, and its
+    // stage is always there to open), then the robots that are offline. Sorting by online alone put a stage last.
+    const railRank = (r) => (r.online ? 0 : r.stage ? 1 : 2);
+
     // The front page of openvibe.bot (server/web/home.js): public, indexable, with the OpenVibe Frame. Its two
     // actions differ by sign-in, so it is never stored by a shared cache.
     // Its data sections: the catalogue, the robots people list (online first), the first kit, and robotics openings
@@ -562,8 +566,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             const names = await namesOf(rows.map((row) => row.owner_subject));
             const robots = (await Promise.all(rows.map(async (row) => ({
                 id: row.id, name: row.name, access_policy: row.access_policy, owner: names.get(row.owner_subject) || null, online: await onlineOf(row.id),
+                stage: await stageOf(row, byId),
                 model_name: (byId.get(row.profile_id) || { name: row.profile_id.startsWith('local.') ? 'Its own profile' : row.profile_id }).name,
-            })))).sort((a, b) => Number(b.online) - Number(a.online));
+            })))).sort((a, b) => railRank(a) - railRank(b));
             const kit = kits.list()[0] || null;
             res.setHeader('Content-Security-Policy', HOME_CSP);
             res.setHeader('Cache-Control', 'private, no-cache');
@@ -586,6 +591,15 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         try { return await identity.names([...new Set(subjects)]); } catch (e) { log.warn(`[Bot] directory names: ${e.message}`); return new Map(); }
     };
     const onlineOf = async (id) => { try { return !!(hub && (await hub.robotState(id)).online); } catch { return false; } };
+    // A stream's stage (profile stream.stage) has no robot and no device, ever, so nothing of its is online or offline.
+    // Its profile is the catalogue's when it is there (`byId`), its own row when it is a profile of its owner's.
+    const stageOf = async (row, byId) => {
+        const { isStage } = require('./render');
+        const model = byId.get(row.profile_id);
+        if (model) return isStage(model.profile);
+        const own = await getProfile(domain.db, row.profile_id, row.profile_version);
+        return isStage(own && own.profile);
+    };
 
     r.get('/robots', frameCsp, page(async (req, res) => {
         res.setHeader('Cache-Control', 'private, no-cache');
