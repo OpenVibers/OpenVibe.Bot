@@ -98,6 +98,8 @@ function computerSummary(kind, value) {
     if (kind === 'exec') return { program: String(value.argv[0]).slice(0, 120), args: value.argv.length - 1, ...where, ...(value.detach === true ? { detach: true } : {}) };
     // A model's prompt is the person's own words: the audit keeps the model, how many messages and how long, never the text.
     // With tools (contracts 0.277.0): how many were offered, never their names' arguments or the results sent back.
+    // Read-aloud has one string and no messages. Keep neither the words nor the selected voice.
+    if (kind === 'ai' && typeof value.input === 'string') return { model: String(value.model).slice(0, 120), speech: true, chars: Array.from(value.input).length };
     // An embedding (contracts 0.448.0: { model, input }; 11-18, it crashed here reading messages): how many texts and how
     // long, never the texts.
     if (kind === 'ai' && Array.isArray(value.input)) return { model: String(value.model).slice(0, 120), embed: true, inputs: value.input.length, chars: value.input.reduce((n, x) => n + String(x || '').length, 0) };
@@ -127,7 +129,7 @@ function aiMeterMeta(value) {
     return {
         model: (community ? wanted.slice('community/'.length) : wanted) || 'unknown',
         community,
-        operation: Array.isArray(value.input) ? 'embedding' : 'chat',
+        operation: typeof value.input === 'string' ? 'speech' : Array.isArray(value.input) ? 'embedding' : 'chat',
         ...(typeof value.task === 'string' && value.task ? { task: value.task.slice(0, 200) } : {}),
     };
 }
@@ -2537,4 +2539,4 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     };
 }
 
-module.exports = { createRealtime, ACCESS_COOKIE, describeAction, readoutKeys, SENSOR_KEYS };
+module.exports = { createRealtime, ACCESS_COOKIE, describeAction, readoutKeys, SENSOR_KEYS, computerSummary, aiMeterMeta };
