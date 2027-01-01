@@ -1,8 +1,10 @@
 'use strict';
-// A stopped machine is not listening, even though its voice switch is still on (the machines dot):
-// the owner turns voice on in Bot (a database switch), the machine is listening while its Link is
-// connected, and `openvibe-link stop` closes the mic and the socket. The machines view must then
-// report the switch still on but not listening, so nothing suggests it hears when it is closed.
+// A stopped machine is not listening, even though its voice switch is still on (the machines dot).
+// The owner turns voice on in Bot (a database switch). `openvibe-link stop` closes the Link's mic but keeps its socket
+// open: the Link stops its plugins, sets its latch and reports `estop_state latched:true` on that same socket, and
+// `openvibe-link resume` reports `latched:false`. The machines view must then say the switch is on but the machine is
+// not listening, and listening again after the resume. A quit, crash or heartbeat timeout takes it offline, which
+// is not listening either.
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/app');
 
@@ -11,44 +13,85 @@ const { boot, check, done } = require('./helpers/app');
     const alex = t.network.newUser('alex');
     let seq = 0;
     const frame = (type, fields) => ({ v: 1, seq: ++seq, ts: Date.now(), type, ...fields });
-    const poll = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await t.wait(30); } return null; };
 
     const principal = t.network.addNode({ owner: alex.subject, ref: `worker:${alex.subject}`, name: 'desk-pc' });
     const c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(principal)}` } });
     const deviceId = (await c.waitFor((m) => m.type === 'hello')).device_id;
-    const firstConfig = await c.waitFor((m) => m.type === 'config');
-    c.send(frame('status', { capabilities: { voice: { engine: 'vosk', call_word: true } }, drivers: [], faults: [] }));
-    const beat = setInterval(() => { try { c.send(frame('heartbeat', { t: Date.now() })); } catch { /* closed */ } }, Math.max(100, Math.floor(firstConfig.heartbeat_ms / 2)));
-    c.ws.on('close', () => clearInterval(beat));
+    await c.waitFor((m) => m.type === 'config');
+    // Bot handles a frame's stop report without waiting on anything, so the ack to a later heartbeat means it is in.
+    let mark = 0;
+    const sent = async (type, fields) => {
+        c.send(frame(type, fields));
+        const t0 = -(++mark);
+        c.send(frame('heartbeat', { t: t0 }));
+        await c.waitFor((m) => m.type === 'heartbeat_ack' && m.echo === t0);
+    };
 
     const machine = async () => {
         const listed = await t.call('GET', '/api/v1/machines', { user: alex });
         assert.strictEqual(listed.status, 200, listed.text);
         return listed.json.machines.find((m) => m.id === deviceId);
     };
+    const voiceOf = (m) => [m.voice.on, m.voice.listening];
 
     try {
         await check('voice on and the machine connected: it is listening', async () => {
+            await sent('status', { capabilities: { voice: { engine: 'vosk', call_word: true } }, drivers: [], faults: [] });
             const r = await t.call('POST', `/api/v1/machines/${deviceId}/voice`, { user: alex, body: { on: true } });
             assert.strictEqual(r.status, 200, r.text);
-            assert.deepStrictEqual([r.json.machine.voice.on, r.json.machine.voice.listening], [true, true]);
-            assert.deepStrictEqual([(await machine()).voice.on, (await machine()).voice.listening], [true, true]);
+            assert.deepStrictEqual(voiceOf(r.json.machine), [true, true]);
+            assert.deepStrictEqual(voiceOf(await machine()), [true, true]);
         });
 
-        await check('the Link stops (openvibe-link stop): the switch stays on but it is not listening', async () => {
-            c.close();
-            const stopped = await poll(async () => { const m = await machine(); return m && !m.online ? m : null; });
-            assert.ok(stopped, 'the machine goes offline when its Link stops');
-            assert.deepStrictEqual([stopped.voice.on, stopped.voice.listening], [true, false]);
+        await check('the Link stops (openvibe-link stop): still connected, the switch stays on, not listening', async () => {
+            await sent('estop_state', { latched: true, by: 'device', at: new Date().toISOString(), local_stop: true, reason: 'openvibe-link stop' });
+            const m = await machine();
+            assert.strictEqual(m.online, true, 'a stop keeps the Link connected');
+            assert.deepStrictEqual(voiceOf(m), [true, false]);
+            assert.ok(!c.messages.some((x) => x.type === 'error'), JSON.stringify(c.messages.filter((x) => x.type === 'error')));
         });
 
-        await check('voice turned off while stopped: neither on nor listening', async () => {
+        await check('the Link resumes (openvibe-link resume): listening again', async () => {
+            await sent('estop_state', { latched: false, by: 'device', at: new Date().toISOString(), local_stop: false });
+            const m = await machine();
+            assert.strictEqual(m.online, true);
+            assert.deepStrictEqual(voiceOf(m), [true, true]);
+        });
+
+        await check('the Link\'s status says it is stopped (estop_latched), then not: not listening, then listening', async () => {
+            await sent('status', { capabilities: { voice: { engine: 'vosk', call_word: true } }, drivers: [], faults: [], estop_latched: true, local_stop: true });
+            assert.deepStrictEqual(voiceOf(await machine()), [true, false]);
+            await sent('status', { capabilities: { voice: { engine: 'vosk', call_word: true } }, drivers: [], faults: [], estop_latched: false, local_stop: false });
+            assert.deepStrictEqual(voiceOf(await machine()), [true, true]);
+        });
+
+        await check('the Link quits or drops (offline): the switch stays on, not listening', async () => {
+            // Bot marks the connection offline before it writes the offline row, so that write means the drop is in.
+            const setOnline = t.domain.devices.setOnline;
+            const offline = new Promise((resolve) => {
+                t.domain.devices.setOnline = async (device, online) => {
+                    const r = await setOnline(device, online);
+                    if (device.id === deviceId && online === false) resolve();
+                    return r;
+                };
+            });
+            try {
+                c.close();
+                await offline;
+            } finally { t.domain.devices.setOnline = setOnline; }
+            const m = await machine();
+            assert.strictEqual(m.online, false);
+            assert.deepStrictEqual(voiceOf(m), [true, false]);
+        });
+
+        await check('voice turned off while offline: neither on nor listening', async () => {
             const r = await t.call('POST', `/api/v1/machines/${deviceId}/voice`, { user: alex, body: { on: false } });
             assert.strictEqual(r.status, 200, r.text);
-            assert.deepStrictEqual([r.json.machine.voice.on, r.json.machine.voice.listening], [false, false]);
+            assert.deepStrictEqual(voiceOf(r.json.machine), [false, false]);
         });
     } finally {
         c.close();
-        await done(t);
+        await t.close();
     }
+    done();
 })().catch((e) => { console.error(e); process.exit(1); });

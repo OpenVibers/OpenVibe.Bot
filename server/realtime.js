@@ -1047,6 +1047,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'telemetry': return onTelemetry(conn, msg);
             case 'status':
                 conn.status = msg;
+                // The Link's status carries its latch too (`estop_latched`), beside the estop_state report.
+                if (typeof msg.estop_latched === 'boolean') conn.stopped = msg.estop_latched;
                 noteReadyAll(conn, true);
                 // A robot's machine that turns its computer plugin on is told it takes the computer kinds, and one
                 // that reports a speaker is told it takes speech.
@@ -1230,11 +1232,14 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     // A device may report a Stop held on the machine itself (the tray's own button or a driver's local stop).
     // That stays local: Bot does not latch it, gate on it, clear it or audit it. The field keeps its old name
     // because devices already send it; the tray itself decides when the robot moves again.
+    // Bot only remembers the last report on this connection (`conn.stopped`, display only, gone with the socket):
+    // `openvibe-link stop` keeps the Link connected with its mic closed, so the machines view must not say it listens.
     async function onStopReport(conn, msg) {
         const attached = deviceRobotIds(conn.device);
         if (msg.robot_id != null && !attached.includes(msg.robot_id)) {
             return sendError(conn, 'bot.forbidden', 'this device is not attached to that robot');
         }
+        if (typeof msg.latched === 'boolean') conn.stopped = msg.latched;
         return undefined;
     }
 
@@ -1951,7 +1956,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return any;
     }
     function closeDevice(deviceId, reason = 'revoked') { const c = deviceConns.get(deviceId); if (c) { try { c.ws.close(4003, reason); } catch { /* gone */ } dropDevice(c); } }
-    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
+    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, stopped: c.stopped === true, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, stopped: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
 
     // A device may report battery the legacy way (a 0..1 fraction) or the Node's top-level percent (0..100), or as
     // OpenVibe Link does ({volts, percent}). The LOOI tray's p7_battery.pct is a last resort; its `at` and
