@@ -6,7 +6,9 @@
  *   - the page hears ov-bot-keys { keys: true } once when the keys come and { keys: false } once when they go (the viewer
  *     left, the game changed to one without keys, the game stopped), and nothing more for the same state;
  *   - only the origins allowed to frame the panel hear it; a game without keys says nothing at all;
- *   - with the strip (390 px), the keys stand in it, 8 px from its foot, never over the picture;
+ *   - with the strip (390 px), the keys stand in it, 8 px from its foot, never over the picture; the page is told how
+ *     high they stand (height), so a narrow phone (320 px, A and B on a row of their own) gets a strip they fit, and
+ *     the cross the directions take after the next frame still fits; a refused press's line does not lift them;
  *   - an old page that answers nothing, or a page that gives no strip (a computer), keeps the keys where #962 puts them.
  * OV_SHOTS=<dir> keeps a picture of each, dark and light.
  */
@@ -22,7 +24,8 @@ if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) {
     console.log('stage-keys-strip-chrome: skipped (no Chrome; set CHROME_BIN)');
     process.exit(0);
 }
-const STRIP = 190;   // Live's default strip (bot-embed.js KEYS_ROOM)
+// Live's strip (bot-embed.js keysRoom): the height the frame says, kept within 120–320 px; 190 when it says none.
+const STRIP = 190;
 const SHOW_KEYS = { tap: false, aim: false, keys: ['up', 'down', 'left', 'right', 'a', 'b'], a: 'Harvest', b: 'Water', buttons: [{ key: 'map', label: 'Map' }] };
 const TAPS = { tap: true, aim: false, keys: [] };
 const stageOf = (input, { playing = true } = {}) => ({ type: 'stage', you: 'usr_x', elements: [], game: { element: 'g1', name: 'Show keys', join: 'Play', picker: 'none', can_play: true, running: true, playing,
@@ -33,16 +36,20 @@ const framePage = (parents) => `<!doctype html><html class="embed-page bot-mode-
 <body class="embed-page bot-mode-overlay"><main id="panel" class="bot-surface" tabindex="0" data-robot-id="rbt_x" data-parent-origins="${parents}" data-stage><div class="bot-overlay" data-bot-overlay></div>${stageGlyphs()}</main>
 <script src="/panel/stage-art.js"></script><script src="/panel/stage-view.js"></script>
 <script>
-OVStage.connect((m) => { setTimeout(() => OVStage.onFrame({ type: 'stage_result', id: m.id, ok: true }), 20); return true; });
+window.refuse = false;
+OVStage.connect((m) => { const no = window.refuse; setTimeout(() => OVStage.onFrame(no ? { type: 'stage_result', id: m.id, ok: false, error: 'Too fast, wait a moment.' } : { type: 'stage_result', id: m.id, ok: true }), 20); return true; });
 OVStage.onFrame(JSON.parse(new URLSearchParams(location.search).get('stage')));
 // The test's own channel to the frame (not Bot's): a new stage, or where the keys are drawn.
 addEventListener('message', (e) => {
     if (e.source !== parent || !e.data || !e.data.test) return;
     if (e.data.test === 'stage') OVStage.onFrame(e.data.stage);
+    // A key the game refuses: its line shows in the pad (padLine).
+    if (e.data.test === 'refuse') { window.refuse = true; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', bubbles: true })); }
     if (e.data.test === 'measure') {
         const r = (n) => { const b = n.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
         const pad = document.querySelector('.stage-pad');
-        parent.postMessage({ test: 'measured', h: innerHeight, pad: pad ? r(pad) : null, room: !!document.querySelector('.stage-layer.has-keys-room'),
+        const line = document.querySelector('.stage-pad-line:not([hidden])');
+        parent.postMessage({ test: 'measured', h: innerHeight, pad: pad ? r(pad) : null, line: line ? r(line) : null, room: !!document.querySelector('.stage-layer.has-keys-room'),
             keys: [...document.querySelectorAll('.stage-pad-key')].map((n) => ({ name: n.getAttribute('aria-label'), ...r(n) })) }, '*');
     }
 });
@@ -55,16 +62,16 @@ const parentPage = ({ bot, stage, strip, old }) => `<!doctype html><html><head><
 :root { color-scheme: light dark; --bg: #f6f6fa; --fg: #111; --line: #d0d0da; } @media (prefers-color-scheme: dark) { :root { --bg: #0b0b10; --fg: #eee; --line: #2a2a35; } }
 html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px system-ui; }
 .player { position: relative; width: 100%; aspect-ratio: 16 / 9; background: linear-gradient(135deg, #1b4d5c, #3c6e3a); }
-.player.keys { clip-path: inset(0 0 -${STRIP}px 0); }
+.player.keys { clip-path: inset(0 0 calc(-1 * var(--strip)) 0); }
 .player iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; }
-.player.keys iframe { height: calc(100% + ${STRIP}px); }
-.room { display: none; height: ${STRIP}px; border-bottom: 1px solid var(--line); }
+.player.keys iframe { height: calc(100% + var(--strip)); }
+.room { display: none; height: var(--strip); border-bottom: 1px solid var(--line); }
 .player.keys + .room { display: block; }
 .chat { padding: 12px; }
 </style></head><body><div class="player" id="player"><iframe src="${bot}/frame?stage=${encodeURIComponent(JSON.stringify(stage))}"></iframe></div><div class="room"></div><div class="chat">Chat</div>
 <script>
 const BOT = ${JSON.stringify(bot)}, player = document.getElementById('player'), frame = document.querySelector('iframe');
-window.got = []; window.measured = null;
+window.got = []; window.heights = []; window.measured = null;
 function shape() {
     if (${old ? 'true' : 'false'}) return;
     const p = player.getBoundingClientRect(), f = frame.getBoundingClientRect();
@@ -75,7 +82,12 @@ addEventListener('message', (e) => {
     if (e.source !== frame.contentWindow || !e.data) return;
     if (e.data.test === 'measured') { measured = e.data; return; }
     if (e.origin !== BOT || e.data.robot_id !== 'rbt_x') return;
-    if (e.data.type === 'ov-bot-keys') { got.push(e.data.keys); if (${strip ? 'true' : 'false'}) player.classList.toggle('keys', e.data.keys === true); }
+    if (e.data.type === 'ov-bot-keys') {
+        got.push(e.data.keys); heights.push(e.data.height);
+        const h = Number(e.data.height);
+        document.documentElement.style.setProperty('--strip', (Number.isFinite(h) && h > 0 ? Math.max(120, Math.min(320, Math.round(h))) : ${STRIP}) + 'px');
+        if (${strip ? 'true' : 'false'}) player.classList.toggle('keys', e.data.keys === true);
+    }
 });
 window.toFrame = (m) => frame.contentWindow.postMessage(m, BOT);
 </script></body></html>`;
@@ -112,6 +124,7 @@ const at = (s) => `http://127.0.0.1:${s.address().port}`;
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
         await p.goto(`${origin}/?strip=${strip ? 1 : 0}&old=${old ? 1 : 0}&stage=${encodeURIComponent(JSON.stringify(stage))}`, { maxMs: 8000 });
         const got = async () => JSON.parse(await p.evaluate('JSON.stringify(got)'));
+        const stripH = async () => parseFloat(await p.evaluate('getComputedStyle(document.documentElement).getPropertyValue("--strip")')) || 0;
         const stageTo = (s) => p.evaluate(`toFrame(${JSON.stringify({ test: 'stage', stage: s })})`);
         const measure = async () => {
             await p.evaluate('measured = null; toFrame({ test: "measure" })');
@@ -127,32 +140,48 @@ const at = (s) => `http://127.0.0.1:${s.address().port}`;
             fs.mkdirSync(process.env.OV_SHOTS, { recursive: true });
             fs.writeFileSync(path.join(process.env.OV_SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
         };
-        return { p, got, stageTo, measure, shot };
+        return { p, got, stripH, stageTo, measure, shot };
     };
     // #962's place over a stream: max(14% + 6px, safe + 6px) above the frame's foot (no ov-bot-safe here: 14% + 6px).
     const place962 = (m) => Math.abs((m.h - (m.pad.y + m.pad.h)) - (0.14 * m.h + 6)) <= 1;
+    // Every key inside the strip under the picture, none over it, each a thumb's size.
+    const inStrip = (m, room) => {
+        assert.ok(m.room, `the pad takes the strip: ${JSON.stringify(m)}`);
+        assert.ok(m.keys.length >= 6, `the keys are drawn: ${JSON.stringify(m.keys)}`);
+        for (const k of m.keys) {
+            assert.ok(m.frame.y + k.y >= m.pic.bottom, `${k.name} is in the strip, not over the picture (it ends at ${m.pic.bottom}): ${JSON.stringify(k)}`);
+            assert.ok(m.frame.y + k.y + k.h <= m.pic.bottom + room && k.x >= 0 && k.x + k.w <= m.frame.width, `${k.name} is inside the strip: ${JSON.stringify(k)}`);
+            assert.ok(k.w >= 44 && k.h >= 44, `${k.name} takes a thumb: ${JSON.stringify(k)}`);
+        }
+        assert.ok(Math.abs(m.h - (m.pad.y + m.pad.h) - 8) <= 1, `8 px from the strip's foot: ${JSON.stringify(m.pad)} in ${m.h}`);
+        assert.ok(!m.sideways, 'no sideways scroll');
+    };
     try {
         // ── A phone, a page that gives the strip ──
         const phone = await open(at(live));
         await h.eventually(async () => assert.deepStrictEqual(await phone.got(), [true]), { timeout: 5000 });
         let m;
         await h.eventually(async () => { m = await phone.measure(); assert.ok(m.room, `the pad takes the strip: ${JSON.stringify(m)}`); }, { timeout: 3000 });
-        const picBottom = m.pic.bottom; const top = m.frame.y;
-        assert.ok(Math.abs(m.frame.height - (m.pic.height + STRIP)) <= 1, `the frame runs on into the strip: ${JSON.stringify(m.frame)}`);
-        assert.ok(m.keys.length >= 6, `the keys are drawn: ${JSON.stringify(m.keys)}`);
-        for (const k of m.keys) {
-            assert.ok(top + k.y >= picBottom, `${k.name} is in the strip, not over the picture (it ends at ${picBottom}): ${JSON.stringify(k)}`);
-            assert.ok(top + k.y + k.h <= picBottom + STRIP && k.x >= 0 && k.x + k.w <= 390, `${k.name} is inside the strip: ${JSON.stringify(k)}`);
-            assert.ok(k.w >= 44 && k.h >= 44, `${k.name} takes a thumb: ${JSON.stringify(k)}`);
-        }
-        assert.ok(Math.abs(m.h - (m.pad.y + m.pad.h) - 8) <= 1, `8 px from the strip's foot: ${JSON.stringify(m.pad)} in ${m.h}`);
-        assert.ok(!m.sideways, 'no sideways scroll');
+        const room = await phone.stripH();
+        const heights = JSON.parse(await phone.p.evaluate('JSON.stringify(heights)'));
+        assert.ok(heights[0] >= 120 && heights[0] <= 320, `the page is told how high the keys stand: ${heights}`);
+        assert.ok(Math.abs(m.frame.height - (m.pic.height + room)) <= 1, `the frame runs on into the strip: ${JSON.stringify(m.frame)}`);
+        inStrip(m, room);
         await phone.shot('frame-390-dark-strip');
-        // The same state again (a new frame of the same game, the picture's rect again): nothing more is said.
+        // The same state again (a new frame of the same game, the picture's rect again): nothing more is said, and the
+        // keys, drawn again for the strip's height (the directions as a cross, no longer a row), still stand in it.
         await phone.stageTo(stageOf(SHOW_KEYS));
         await phone.p.evaluate('shape()');
         await sleep(300);
         assert.deepStrictEqual(await phone.got(), [true], 'said once');
+        inStrip(await phone.measure(), room);
+        // A press the game refuses: its line shows above the keys, and no key moves from under the thumb.
+        const before = await phone.measure();
+        await phone.p.evaluate('toFrame({ test: "refuse" })');
+        let lined;
+        await h.eventually(async () => { lined = await phone.measure(); assert.ok(lined.line, 'the line shows'); }, { timeout: 3000 });
+        inStrip(lined, room);
+        for (const [i, k] of lined.keys.entries()) assert.ok(Math.abs(k.y - before.keys[i].y) <= 1 && Math.abs(k.x - before.keys[i].x) <= 1, `${k.name} stays put: ${JSON.stringify(before.keys[i])} → ${JSON.stringify(k)}`);
         // The viewer leaves: said once that the keys went, and the page folds the strip.
         await phone.stageTo(stageOf(SHOW_KEYS, { playing: false }));
         await h.eventually(async () => assert.deepStrictEqual(await phone.got(), [true, false]), { timeout: 3000 });
@@ -168,6 +197,14 @@ const at = (s) => `http://127.0.0.1:${s.address().port}`;
         await h.eventually(async () => assert.deepStrictEqual(await phone.got(), [true, false, true, false, true, false]), { timeout: 3000 });
         await sleep(200);
         assert.strictEqual((await phone.got()).length, 6, 'nothing more after it stopped');
+
+        // A narrow phone (320 px): A and B wrap onto a row of their own, taller than Live's 190 px; told so, the strip fits them.
+        const narrow = await open(at(live), { width: 320, height: 568 });
+        await h.eventually(async () => assert.deepStrictEqual(await narrow.got(), [true]), { timeout: 5000 });
+        await h.eventually(async () => inStrip(await narrow.measure(), await narrow.stripH()), { timeout: 3000 });
+        await narrow.stageTo(stageOf(SHOW_KEYS));   // the measure after it is answered after this frame is drawn (messages keep their order)
+        inStrip(await narrow.measure(), await narrow.stripH());
+        await narrow.shot('frame-320-dark-strip');
 
         const light = await open(at(live), { scheme: 'light' });
         await h.eventually(async () => assert.ok((await light.measure()).room), { timeout: 5000 });

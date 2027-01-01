@@ -252,16 +252,22 @@
     }
     let told = false;
     let frameKeys = false;
+    let frameKeysH = 0;
     /**
      * The page around the frame hears whether this viewer's keys are up (ov-bot-keys, OpenVibe.Live #2216): on a phone
-     * held upright it then gives them a strip of their own under the picture. Said once when they come and once when they
-     * go (the game changed or stopped, the viewer left it), only to the pages allowed to frame this panel.
+     * held upright it then gives them a strip of their own under the picture, as high as `height` says (what the keys need
+     * and 8 px on each side: a narrow phone wraps A and B onto a row of their own, taller than Live's 190 px). Said once
+     * when they come, again only when that height changes (the phone turned), and once when they go (the game changed or
+     * stopped, the viewer left it), only to the pages allowed to frame this panel.
      */
     function tellKeys() {
-        const on = !!(overlayMode && frame && frame.game && playing && chrome && chrome.querySelector('.stage-pad [data-k]'));
-        if (on === frameKeys || win.parent === win) return;
-        frameKeys = on;
-        toParent({ type: 'ov-bot-keys', keys: on });
+        const pad = chrome && chrome.querySelector('.stage-pad');
+        const on = !!(overlayMode && frame && frame.game && playing && pad && pad.querySelector('[data-k]'));
+        const need = on ? keysNeed(pad) : 0;
+        const height = need > 0 ? need + 16 : 0;
+        if (win.parent === win || (on === frameKeys && (!on || height === frameKeysH))) return;
+        frameKeys = on; frameKeysH = height;
+        toParent(on ? { type: 'ov-bot-keys', keys: true, ...(height ? { height } : {}) } : { type: 'ov-bot-keys', keys: false });
     }
     /** Once a page: a panel framed under a stream tells the page that its stage has a game (it plays over the video). */
     function tellParent() {
@@ -1114,10 +1120,34 @@
         const pad = chrome && chrome.querySelector('.stage-pad');
         if (!pad || !layer) return;
         let L = layer.getBoundingClientRect(); let P = pad.getBoundingClientRect();
+        // The keys' own height, not the pad's: a refused press's line (padLine, a row above the keys) made the pad taller
+        // than the strip for 3.2 s, and the keys leapt up over the picture from under the thumb.
+        const need = keysNeed(pad);
         const room = overlayMode && pageRect ? L.height - (pageRect.y + pageRect.h) : 0;
-        const inRoom = P.height > 0 && room >= P.height + 8;
+        const inRoom = need > 0 && room >= need + 8;
         if (inRoom !== layer.classList.contains('has-keys-room')) { layer.classList.toggle('has-keys-room', inRoom); L = layer.getBoundingClientRect(); P = pad.getBoundingClientRect(); }
         if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
+        tellKeys();   // the phone turned: the keys may need another height
+    }
+    /**
+     * How high the keys stand, in px: the pad's groups without its line, the taller of its two layouts. A short frame
+     * (is-short) lays the directions in a row, and the strip Live gives makes the frame tall enough for the cross: the
+     * same keys then stand higher (the cross) or, on a narrow phone where the row no longer fits beside A and B, wrap
+     * lower than it.
+     */
+    function keysNeed(pad) {
+        if (!layer) return 0;
+        const short = layer.classList.contains('is-short');
+        const measure = () => {
+            const P = pad.getBoundingClientRect();
+            let top = P.bottom;
+            for (const g of pad.children) if (!g.classList.contains('stage-pad-line')) top = Math.min(top, g.getBoundingClientRect().top);
+            return P.height > 0 ? Math.ceil(P.bottom - top) : 0;
+        };
+        layer.classList.toggle('is-short', !short);
+        const other = measure();
+        layer.classList.toggle('is-short', short);
+        return Math.max(measure(), other);
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
     const OLD_FX = {
