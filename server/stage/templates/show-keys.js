@@ -10,10 +10,8 @@ const KEYS = ['up', 'down', 'left', 'right', 'a', 'b'];
 const SLOTS = 12; // the last presses, for a reader that missed a moment
 // A new mark for each run of numbers: after a reset the numbers start again at 1, and a reader that was away sees
 // the new mark and plays every press kept under it, even when its last look held only higher numbers.
-const mark = (ctx) => {
-  const r = ctx && typeof ctx.random === 'function' ? ctx.random : Math.random;
-  return `${Math.floor((ctx && ctx.now) || 0).toString(36)}.${Math.floor(r() * 2 ** 32).toString(36)}`;
-};
+const token = (ctx) => Math.floor((ctx && typeof ctx.random === 'function' ? ctx.random : Math.random)() * 2 ** 32).toString(36);
+const mark = (ctx) => `${Math.floor((ctx && ctx.now) || 0).toString(36)}.${token(ctx)}`;
 
 module.exports = {
   meta: {
@@ -38,7 +36,11 @@ module.exports = {
     world.n += 1;
     // One line: no bar (it splits the fields) and no control character or line break (a name with one was lost).
     const name = String(player.name || 'anon').replace(/[|\u0000-\u001f\u007f\u2028\u2029]/g, ' ').slice(0, 24);
-    world.log.push(`${world.n}|${input.key}|${name}`);
+    // Each press its own id, kept in the world (so in Bot's copies of it): after Bot starts again from an older copy, a
+    // new press under a number it had already used, by the same viewer with the same key, still reads as new. The
+    // name gives way so the line fits a hud text (60 characters) whole.
+    const head = `${world.n}.${token(ctx)}|${input.key}|`;
+    world.log.push(head + name.slice(0, Math.max(0, 60 - head.length)));
     if (world.log.length > SLOTS) world.log.shift();
   },
   owner(world, action, args, ctx) {
@@ -47,7 +49,7 @@ module.exports = {
   },
   tick() {},
   view(world) {
-    // g: this run of numbers (new after a reset). n: presses so far. p1 to p12: "number|key|name".
+    // g: this run of numbers (new after a reset). n: presses so far. p1 to p12: "number.id|key|name".
     // h_up …: how many people hold that key now.
     const hud = { n: world.n };
     if (typeof world.g === 'string') hud.g = world.g;

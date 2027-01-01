@@ -16,7 +16,7 @@ const SLOTS = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
 const KEEP = 1024; // lines remembered per run: more than fit in the 30 s between Bot's copies of the game
 
 function reader({ press = () => {}, held = () => {} } = {}) {
-    // Each run of numbers (hud.g, new after a reset) keeps the highest number seen and the line it saw under each of its
+    // Each run of numbers (hud.g, new after a reset) keeps the highest number seen and the press id it saw under each of its
     // last KEEP numbers, not only those of its last look: after Bot starts again from an older copy, an old press is known.
     let last = '', at = null, first = true;
     const runs = new Map();
@@ -33,15 +33,18 @@ function reader({ press = () => {}, held = () => {} } = {}) {
         const back = hud.n < run.seen;
         SLOTS.forEach((slot) => {
             // [\s\S], not a dot: a name may hold a line break, and its press still counts.
-            const m = /^(\d+)\|([a-z0-9_-]{1,24})\|([\s\S]*)$/.exec(hud[slot] || '');
+            // "number.id|key|name": the id is the press's own, so the same viewer's same key under a number used before
+            // is still told apart. A game without ids (code copied before this) is told apart by the whole line.
+            const m = /^(\d+)(?:\.([a-z0-9]{1,16}))?\|([a-z0-9_-]{1,24})\|([\s\S]*)$/.exec(hud[slot] || '');
             if (!m) return;
             const n = Number(m[1]);
+            const id = m[2] !== undefined ? `.${m[2]}` : hud[slot];
             const had = run.lines.get(n);
-            // Above the highest seen in this run: new. At or below it with another line under that number, or none when
+            // Above the highest seen in this run: new. At or below it with another id under that number, or none when
             // the count went back: numbers came round again, new too.
-            if (n > run.seen || (had !== undefined ? had !== hud[slot] : back)) press({ n, key: m[2], name: m[3] });
+            if (n > run.seen || (had !== undefined ? had !== id : back)) press({ n, key: m[3], name: m[4] });
             run.lines.delete(n);
-            run.lines.set(n, hud[slot]);
+            run.lines.set(n, id);
         });
         while (run.lines.size > KEEP) run.lines.delete(run.lines.keys().next().value);
         run.seen = hud.n;

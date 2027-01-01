@@ -225,7 +225,7 @@ const { boot, check, done } = require('./helpers/app');
             tap(w, 'p0', 'up'); take(hudOf(w));
             const copy = JSON.parse(JSON.stringify(w));   // Bot's world snapshot, after press 1
             for (let i = 1; i < 14; i++) { tap(w, `p${i}`, 'up'); take(hudOf(w)); }
-            assert.strictEqual(hudOf(w).p1.split('|')[0], '3', 'the slots hold 3 to 14');
+            assert.strictEqual(hudOf(w).p1.split(/[.|]/)[0], '3', 'the slots hold 3 to 14');
             got.length = 0;
             tap(copy, 'q0', 'b');   // a viewer presses B before the reader's first frame after the restart
             assert.strictEqual(hudOf(copy).g, hudOf(w).g, 'the same run');
@@ -233,6 +233,51 @@ const { boot, check, done } = require('./helpers/app');
             take(hudOf(copy));      // the same frame again plays nothing
             tap(copy, 'q1', 'a'); take(hudOf(copy));
             assert.deepStrictEqual(got, ['2:b:q0', '3:a:q1'], 'press 1 stays played, B and the press after it play once');
+        });
+        await check('same-press-after-restore: a restart from a copy after press 1, then the same viewer presses the same key as press 2: it plays once', async () => {
+            // Bot kept the world of the same revision (the same g) from after press 1; the reader had read through 14.
+            const w = {};
+            game.init(w, { now: 8000, random: Math.random });
+            const got = [], quiet = [];
+            const take = reader({ press: (p) => got.push(`${p.n}:${p.key}:${p.name}`) });
+            const other = reader({ press: (p) => quiet.push(`${p.n}:${p.key}:${p.name}`) });   // reads the same, for the unchanged copy
+            const both = (hud) => { take(hud); other(hud); };
+            both(hudOf(w));
+            tap(w, 'p0', 'up'); both(hudOf(w));
+            const copy = JSON.parse(JSON.stringify(w));   // Bot's world snapshot, after press 1
+            let old2 = '';
+            for (let i = 1; i < 14; i++) { tap(w, `p${i}`, 'up'); both(hudOf(w)); if (i === 1) old2 = hudOf(w).p2; }
+            got.length = 0; quiet.length = 0;
+            // The snapshot as it was, twice: nothing in it plays again.
+            other(hudOf(copy)); other(hudOf(copy));
+            assert.deepStrictEqual(quiet, [], 'the unchanged snapshot replays nothing');
+            // A fresh press, the same viewer and key as the old press 2, before the reader's first frame after the restart.
+            tap(copy, 'p1', 'up');
+            const fresh = hudOf(copy).p2;
+            take(hudOf(copy));
+            take(hudOf(copy));      // the same frame again plays nothing
+            tap(copy, 'q1', 'a'); take(hudOf(copy));
+            assert.deepStrictEqual(got, ['2:up:p1', '3:a:q1'], 'the fresh Up and the press after it, once each');
+            assert.strictEqual(fresh.replace(/\.[a-z0-9]+\|/, '|'), old2.replace(/\.[a-z0-9]+\|/, '|'), 'the same words as the old press 2');
+            assert.notStrictEqual(fresh, old2, 'its own id, not the old press 2\'s');
+            // The id is kept in the world, so in Bot's copies of it: a copy taken now and restored replays nothing.
+            take(hudOf(JSON.parse(JSON.stringify(copy))));
+            assert.deepStrictEqual(got, ['2:up:p1', '3:a:q1']);
+        });
+        await check('a long key and name still keep the press id whole in the 60-character hud text', async () => {
+            const w = {};
+            game.init(w, { now: 9000, random: Math.random });
+            const p = { id: 'usr_long', name: 'x'.repeat(40) };
+            game.join(w, p);
+            game.input(w, p, { type: 'button', key: 'k'.repeat(24), down: true });
+            const line = hudOf(w).p1;
+            assert.match(line, /^1\.[a-z0-9]+\|k{24}\|x+$/);
+            assert.ok(line.length <= 60, line);
+            const got = [];
+            const take = reader({ press: (q) => got.push(q) });
+            take({ n: 0, g: hudOf(w).g });
+            take(hudOf(w));
+            assert.deepStrictEqual(got.map((q) => [q.n, q.key]), [[1, 'k'.repeat(24)]]);
         });
         await check('a game without g (code copied before this) that takes one on: its old presses stay played', async () => {
             const got = [];
