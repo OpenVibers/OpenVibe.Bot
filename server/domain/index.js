@@ -1137,9 +1137,14 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     async function setSharedJobs(deviceId, value) {
         return db.maybe('UPDATE devices SET shared_jobs = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, !!value, iso(now())]);
     }
-    /** Whose jobs may use this machine's internet connection: 'owner' or 'everyone' (the owner check is the caller's). */
+    /**
+     * Whose jobs may use this machine's internet connection: 'owner' or 'everyone' (the owner check is the caller's).
+     * Its offers say it (jobs/offers.js network_for), so a change reports them again at once.
+     */
     async function setNetworkFor(deviceId, value) {
-        return db.maybe('UPDATE devices SET network_for = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, value, iso(now())]);
+        const row = await db.maybe('UPDATE devices SET network_for = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, value, iso(now())]);
+        if (row) changed();
+        return row;
     }
     /** Every live machine whose owner lends its browser desks or desktops to other people (Run's placement; the live checks are the caller's). */
     async function listSharedDesks() {

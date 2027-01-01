@@ -221,6 +221,7 @@ A person acts on their own robots with a Network user token; a service acts with
 - A person acts only as themself; naming anyone else is refused, never ignored, and a node token is refused on the person and service routes.
 - A person's machine runs only that person's jobs: the job dispatcher compares the job's requester (`user:usr_…`, as Run names it) with the machine's owner (a worker machine's own owner, else its robot's owner) and refuses anyone else's, a service's or nobody's job with `bot.not_owner`, whatever the placer chose. Its offer to Network names the owner and Network keeps it off the public offers list.
 - Whose jobs may use a machine's internet connection is its owner's choice (`devices.network_for`, migration 0061, `POST /machines/:id/network-for`, `server/machine-network.js`): `owner`, only their own jobs (unset reads so), or `everyone`, for a machine in a data centre (a rented machine is so from its first minute). On `owner`, another person's job whose `net` is `public` or `openvibe-only` is refused `bot.network_owner_only` when Run sends it and again when the machine reconnects, a job that asks for no network still runs there with none, and another person's desk is never leased there (a desk browses), a live lease included.
+- Every node offer Bot reports to Network (`node:`, `jobs:` and `desk:`) says the machine's `network_for` (platform.resource-offer@1 1.2.0), so Run places other people's jobs that need the connection, and other people's desks, only where the owner chose `everyone`. Turning the switch reports the offers again within seconds.
 - A skill job (the artifact `openvibe-skill-runner`) runs code in the job's own directory, and the skill can read every file there. It needs the Link's isolated job sandbox, which OpenVibe.Link v0.56.0 brought: a machine whose Link is older, or whose version was never read, is refused with `bot.link_too_old` and the words "Update Link to run skills". The job is never stored and never sent. Link has no auto-update, so the refusal is here, where the machine's Link version is known (`devices.agent_version`).
 - Pairing codes are one-time and short-lived; Stop is one optional part of a layout, `halt` always passes the gate, and the tray's own stop stays local.
 - Every command, allowed or refused, is audited; the outbox carries ids, kinds and results — never a credential, a pairing code, a publish key or a WHIP URL.
@@ -261,7 +262,7 @@ Set `BOT_ONVIF_CAMERAS` (JSON, unset by default) to the server-side cameras Bot 
 OpenVibe.Sites no longer generates `deploy/nginx/openvibe.bot.conf` (sites.json marks the vhost as owned by OpenVibe.Bot), and Bot serves nothing from a Sites checkout: the legal pages, `robots.txt`, `sitemap.xml`, `manifest.webmanifest` and the 404 page all come from the app. A Sites deploy leaves an installed vhost it no longer generates in place, so the current Sites vhost keeps serving openvibe.bot until Bot's first deploy installs this file over it; later Sites deploys never overwrite Bot's `/device` and `/control` routes.
 
 <!-- versions:start -->
-- openvibe-contracts: v0.521.0
+- openvibe-contracts: v0.523.0
 - openvibe-sdk: v0.267.0
 - openvibe-shared: v4.588.0
 <!-- versions:end -->
