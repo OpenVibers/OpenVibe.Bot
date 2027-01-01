@@ -339,7 +339,7 @@
         pending.delete(m.id);
         // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
         if (leaving && m.id === leaving.id) leaving = null;
-        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); pressAt.clear(); paintKeys(); }
+        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); holders.clear(); pressAt.clear(); paintKeys(); }
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
             if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
@@ -378,7 +378,7 @@
     function settleLeave() {
         pending.delete(leaving.id);
         leaving = null;
-        if (!playing) { leftHere = true; down.clear(); btnDown.clear(); }
+        if (!playing) { leftHere = true; down.clear(); btnDown.clear(); holders.clear(); }
     }
     /** The socket closed: every answer still awaited is lost; the next stage frame (a new socket's) settles a Leave. */
     function closed() {
@@ -916,6 +916,17 @@
     // 1 to 6 on the keyboard). A toggle lights while it is on: as the game says in the player's own line (players[id].on)
     // when it says, else as this player last set it.
     const btnLocal = new Map(); const btnDown = new Set();
+    // Who holds a key or a button now: the keyboard (by its key's code) and each finger or the mouse. The game hears the
+    // first press and the last release, so letting go of a drawn key never stops the one still held on the keyboard.
+    const holders = new Map();
+    function held(id, who, isDown) {
+        const by = holders.get(id) || new Set();
+        if (isDown) by.add(who); else by.delete(who);
+        if (by.size) holders.set(id, by); else holders.delete(id);
+        return by.size > 0;
+    }
+    const keyBy = (name, who, isDown) => key(name, held(`k:${name}`, who, isDown));
+    const buttonBy = (bt, who, isDown) => pressButton(bt, bt.toggle ? isDown : held(`b:${bt.key}`, who, isDown));   // a toggle turns at every press
     const buttonsOf = () => { const b = inputOf().buttons; return Array.isArray(b) ? b : []; };
     function btnOn(key) { return you && Array.isArray(you.on) ? you.on.includes(key) : !!btnLocal.get(key); }
     function pressButton(bt, isDown) {
@@ -991,13 +1002,13 @@
         if (padHeld.has(e.pointerId)) return;
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* fine */ }
         padHeld.set(e.pointerId, what);
-        if (what.k) key(what.k, true); else pressButton(what.bt, true);
+        if (what.k) keyBy(what.k, e.pointerId, true); else buttonBy(what.bt, e.pointerId, true);
     }
     function padLet(e) {
         const what = padHeld.get(e.pointerId);
         if (!what) return;
         padHeld.delete(e.pointerId);
-        if (what.k) key(what.k, false); else if (!what.bt.toggle) pressButton(what.bt, false);
+        if (what.k) keyBy(what.k, e.pointerId, false); else buttonBy(what.bt, e.pointerId, false);
     }
     // A finger lifted anywhere lets its key go, even when the pad was drawn again under it.
     win.addEventListener('pointerup', padLet, true);
@@ -1029,12 +1040,13 @@
             if (at !== id) continue;
             pressAt.delete(k);
             (k[0] === 'k' ? down : btnDown).delete(k.slice(2));
+            holders.delete(k);
             paintKeys();
         }
         padLine(error || 'That press did not count.');
     }
     function letAllGo() {
-        padHeld.clear();
+        padHeld.clear(); holders.clear();
         for (const k of [...down]) key(k, false);
         for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
     }
@@ -1220,7 +1232,7 @@
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
             e.preventDefault();
             if (e.repeat) return;
-            pressButton(bt, e.type === 'keydown');
+            buttonBy(bt, e.code, e.type === 'keydown');
             return;
         }
         const name = KEYMAP[e.code];
@@ -1228,7 +1240,7 @@
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
         if (e.repeat) { if (playing && (inputOf().keys || []).includes(name)) e.preventDefault(); return; }
-        if (key(name, e.type === 'keydown')) e.preventDefault();
+        if (keyBy(name, e.code, e.type === 'keydown')) e.preventDefault();
     }
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('keyup', onKey);

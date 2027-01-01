@@ -146,6 +146,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         await h.eventually(async () => assert.strictEqual((await desk.key('Left')).pressed, 'false'), { timeout: 3000 });
         assert.deepStrictEqual(await desk.sent(), ['a:down', 'a:up', 'left:down', 'left:up'], 'one press, one release, nothing twice');
 
+        // Two hold the same key: the game hears the first press and the last release, whichever lets go first.
+        const drawn = mid(dk.find((k) => k.k === 'left')), lit = async () => (await desk.key('Left')).pressed;
+        const mouse = (type) => desk.p.send('Input.dispatchMouseEvent', { type, ...drawn, button: 'left', clickCount: 1 });
+        const since = (await desk.sent()).length, heard = async () => (await desk.sent()).slice(since);
+        await kb('rawKeyDown'); await mouse('mousePressed'); await mouse('mouseReleased');
+        await sleep(100);
+        assert.deepStrictEqual([await heard(), await lit()], [['left:down'], 'true'], 'the mouse let go, the arrow is still held');
+        await kb('keyUp');
+        await h.eventually(async () => assert.deepStrictEqual([await heard(), await lit()], [['left:down', 'left:up'], 'false']), { timeout: 3000 });
+        await mouse('mousePressed'); await kb('rawKeyDown'); await kb('keyUp');
+        await sleep(100);
+        assert.deepStrictEqual([(await heard()).slice(2), await lit()], [['left:down'], 'true'], 'the arrow let go, the mouse still holds it');
+        await mouse('mouseReleased');
+        await h.eventually(async () => assert.deepStrictEqual([(await heard()).slice(2), await lit()], [['left:down', 'left:up'], 'false']), { timeout: 3000 });
+
         // A refused press: not lit as if it worked, and said once in the pad's own line.
         await desk.p.evaluate(`refuse = 'Too fast: wait a moment.'`);
         const db = mid(dk.find((k) => k.k === 'b'));
