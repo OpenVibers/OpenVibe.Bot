@@ -187,7 +187,7 @@
         frame = m;
         polls = m.polls || {};
         if (typeof m.now === 'number') skew = m.now - Date.now();
-        if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; return; }
+        if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; tellKeys(); return; }   // the game stopped: its keys went
         build();
         if (!layer) return;
         layer.hidden = false;
@@ -251,6 +251,24 @@
         idleTimer = win.setTimeout(idleCheck, IDLE_MS);
     }
     let told = false;
+    let frameKeys = false;
+    let frameKeysH = 0;
+    /**
+     * The page around the frame hears whether this viewer's keys are up (ov-bot-keys, OpenVibe.Live #2216): on a phone
+     * held upright it then gives them a strip of their own under the picture, as high as `height` says (what the keys need
+     * and 8 px on each side: a narrow phone wraps A and B onto a row of their own, taller than Live's 190 px). Said once
+     * when they come, again only when that height changes (the phone turned), and once when they go (the game changed or
+     * stopped, the viewer left it), only to the pages allowed to frame this panel.
+     */
+    function tellKeys(measured) {
+        const pad = chrome && chrome.querySelector('.stage-pad');
+        const on = !!(overlayMode && frame && frame.game && playing && pad && pad.querySelector('[data-k]'));
+        const need = on ? (typeof measured === 'number' ? measured : keysNeed(pad)) : 0;
+        const height = need > 0 ? need + 16 : 0;
+        if (win.parent === win || (on === frameKeys && (!on || height === frameKeysH))) return;
+        frameKeys = on; frameKeysH = height;
+        toParent(on ? { type: 'ov-bot-keys', keys: true, ...(height ? { height } : {}) } : { type: 'ov-bot-keys', keys: false });
+    }
     /** Once a page: a panel framed under a stream tells the page that its stage has a game (it plays over the video). */
     function tellParent() {
         if (told) return;
@@ -1046,8 +1064,8 @@
         // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
         const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
         const buttons = buttonsOf();
-        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad'); btnLocal.clear(); btnDown.clear(); return; }
-        if (pad) { syncButtons(); paintKeys(); placePad(); return; }
+        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnDown.clear(); tellKeys(); return; }
+        if (pad) { syncButtons(); paintKeys(); placePad(); return; }   // placePad tells the page
         pad = el('div', `stage-pad${touch ? '' : ' is-desk'}`, { 'data-bot-hit': '' });
         const line = el('p', 'stage-pad-line', { role: 'status' });
         line.append(el('span'));
@@ -1090,14 +1108,59 @@
         if (layer) layer.classList.add('has-pad');
         syncButtons();
         paintKeys();
-        placePad();
+        placePad();   // and tells the page
     }
-    /** The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. */
+    /**
+     * The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. When the frame runs
+     * on below the picture (ov-bot-video's rect) by the pad's height at least, the page gave the keys a strip of their own:
+     * the pad stands in it, 8 px from its foot (panel.css .has-keys-room), and never over the picture.
+     */
     function placePad() {
         const pad = chrome && chrome.querySelector('.stage-pad');
-        if (!pad || !layer) return;
-        const L = layer.getBoundingClientRect(); const P = pad.getBoundingClientRect();
+        if (!pad) return;   // the chrome is being drawn again: renderPad says whether the keys stay
+        if (!layer) { tellKeys(); return; }
+        // The keys' own height, not the pad's: a refused press's line (padLine, a row above the keys) made the pad taller
+        // than the strip for 3.2 s, and the keys leapt up over the picture from under the thumb. Measured first: it may
+        // choose the pad's compact layout.
+        const need = keysNeed(pad);
+        let L = layer.getBoundingClientRect(); let P = pad.getBoundingClientRect();
+        const room = overlayMode && pageRect ? L.height - (pageRect.y + pageRect.h) : 0;
+        const inRoom = need > 0 && room >= need + 8;
+        if (inRoom !== layer.classList.contains('has-keys-room')) { layer.classList.toggle('has-keys-room', inRoom); L = layer.getBoundingClientRect(); P = pad.getBoundingClientRect(); }
         if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
+        tellKeys(need);   // the phone turned: the keys may need another height
+    }
+    // The highest strip Live gives the keys (OpenVibe.Live bot-embed.js KEYS_MAX): a taller ask is cut to it.
+    const KEYS_STRIP_MAX = 320;
+    /**
+     * How high the keys stand, in px: the pad's groups without its line, the taller of its two layouts. A short frame
+     * (is-short) lays the directions in a row, and the strip Live gives makes the frame tall enough for the cross: the
+     * same keys then stand higher (the cross) or, on a narrow phone where the row no longer fits beside A and B, wrap
+     * lower than it. Keys that, with 8 px on each side, would not fit the highest strip Live gives (six buttons with long
+     * labels on a 320 px phone: three rows of them over the cross) take the pad's compact layout (is-tight, panel.css):
+     * the buttons in at most two rows, the directions a thumb's least. Keys that fit keep the pad as it is.
+     */
+    function keysNeed(pad) {
+        if (!layer) return 0;
+        const short = layer.classList.contains('is-short');
+        const measure = () => {
+            const P = pad.getBoundingClientRect();
+            let top = P.bottom;
+            for (const g of pad.children) if (!g.classList.contains('stage-pad-line')) top = Math.min(top, g.getBoundingClientRect().top);
+            return P.height > 0 ? Math.ceil(P.bottom - top) : 0;
+        };
+        const both = () => {
+            layer.classList.toggle('is-short', !short);
+            const other = measure();
+            layer.classList.toggle('is-short', short);
+            return Math.max(measure(), other);
+        };
+        if (!overlayMode || pad.classList.contains('is-desk')) return both();
+        pad.classList.remove('is-tight');
+        const need = both();
+        if (need + 16 <= KEYS_STRIP_MAX) return need;
+        pad.classList.add('is-tight');
+        return both();
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
     const OLD_FX = {
@@ -1319,7 +1382,7 @@
         if (!playing) setIdle(false);
         chrome.textContent = '';
         const game = frame && frame.game;
-        if (!game) return;
+        if (!game) { if (layer) layer.classList.remove('has-pad', 'has-keys-room'); tellKeys(); return; }
         if (game.error && frame.tools) chrome.append(el('p', 'stage-error', { text: game.error, role: 'status' }));
         const bar = el('div', 'stage-bar', { 'data-bot-hit': '' });
         if (!playing && game.can_play && game.running) {
