@@ -526,12 +526,14 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const t = now();
         for (const waits of g.joining.values()) for (const w of waits) if (w.giveUp && t - w.at >= SAVE_WAIT_MS) { w.giveUp(); w.giveUp = null; }
     }
-    /** A player taken out (or everyone, no id): their joins still waiting are dropped (holdOf). */
+    /** A player taken out (or everyone, no id): their joins still waiting are dropped (holdOf) and let go at once: once
+     *  out of g.joining neither a tick (lateWaits) nor a stop or a last failed turn can give them up, so a lookup that
+     *  never answered left the join and the moves behind it unanswered for good. */
     function dropWaits(g, playerId) {
         if (!g.joining) return;
         for (const [id, waits] of [...g.joining]) {
             if (playerId !== undefined && id !== playerId) continue;
-            for (const w of waits) w.dropped = true;
+            for (const w of waits) { w.dropped = true; if (w.giveUp) { w.giveUp(); w.giveUp = null; } }
             g.joining.delete(id);
         }
     }
