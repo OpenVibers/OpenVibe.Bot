@@ -263,6 +263,6 @@ OpenVibe.Sites no longer generates `deploy/nginx/openvibe.bot.conf` (sites.json 
 
 <!-- versions:start -->
 - openvibe-contracts: v0.523.0
-- openvibe-sdk: v0.267.0
+- openvibe-sdk: v0.270.0
 - openvibe-shared: v4.588.0
 <!-- versions:end -->
