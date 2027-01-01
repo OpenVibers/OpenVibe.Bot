@@ -210,6 +210,9 @@ function loadConfig(env = process.env) {
             // BOT_DESKS_THROUGH_EXIT (off): a machine kept for its owner's jobs lends desks to other people only where
             // Network's plan for the desk goes out through an OpenVibe exit (server/machine-network.js throughExit).
             throughExit: bool(env.BOT_DESKS_THROUGH_EXIT, false),
+            // BOT_EXIT_DESK_SESSION_MS (0, off): how long one lease may last on an official machine that lends through an
+            // exit; past it the desk is stopped and the lease ends as DELETE ends it (server/api/desk-leases.js).
+            exitSessionMs: Math.max(0, int(env.BOT_EXIT_DESK_SESSION_MS, 0)),
         },
 
         // Per-actor limits on /api/v1 reads (server/api/actor-limits.js).

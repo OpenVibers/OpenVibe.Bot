@@ -1236,15 +1236,44 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             return Number((await db.one("SELECT COALESCE(sum(CASE WHEN kind = 'desktop' THEN 2 ELSE 1 END), 0)::int AS n FROM desk_leases WHERE device_id = $1", [deviceId])).n);
         },
         async list(deviceId) { return (await db.many('SELECT * FROM desk_leases WHERE device_id = $1 ORDER BY created_at', [deviceId])).map(leaseOut); },
-        /** The lease, or null when the desk is someone else's already (the caller answers 409). */
-        async create({ deviceId, desk, session, owner, width, height, shared, origins = null, kind = 'browser' }) {
-            const r = await db.maybe(
-                `INSERT INTO desk_leases (device_id, desk, session_id, owner_subject, kind, width, height, shared, task_origins, created_at)
-                 VALUES ($1, $2, $3, $4, $10, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING *`,
-                [deviceId, desk, session, owner, width, height, !!shared, origins === null ? null : JSON.stringify(origins), iso(now()), kind === 'desktop' ? 'desktop' : 'browser']);
-            return leaseOut(r);
+        /**
+         * The lease, or null when the desk is someone else's already (the caller answers 409). With room { max, running,
+         * reserve } (half desks) the machine's row is locked and the leases counted again in the same transaction, so two
+         * sessions never both take its last room: → { noRoom: true } when the lease would not fit.
+         */
+        async create({ deviceId, desk, session, owner, width, height, shared, origins = null, kind = 'browser', room = null }) {
+            return db.tx(async (t) => {
+                if (room) {
+                    await t.maybe('SELECT id FROM devices WHERE id = $1 FOR UPDATE', [deviceId]);
+                    const leased = Number((await t.one("SELECT COALESCE(sum(CASE WHEN kind = 'desktop' THEN 2 ELSE 1 END), 0)::int AS n FROM desk_leases WHERE device_id = $1", [deviceId])).n);
+                    if (Math.max(room.running, leased) + room.reserve + (kind === 'desktop' ? 2 : 1) > room.max) return { noRoom: true };
+                }
+                const r = await t.maybe(
+                    `INSERT INTO desk_leases (device_id, desk, session_id, owner_subject, kind, width, height, shared, task_origins, created_at)
+                     VALUES ($1, $2, $3, $4, $10, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING *`,
+                    [deviceId, desk, session, owner, width, height, !!shared, origins === null ? null : JSON.stringify(origins), iso(now()), kind === 'desktop' ? 'desktop' : 'browser']);
+                return leaseOut(r);
+            });
         },
         async remove(deviceId, desk) { return leaseOut(await db.maybe('DELETE FROM desk_leases WHERE device_id = $1 AND desk = $2 RETURNING *', [deviceId, desk])); },
+        /** The jobs Bot holds on the machine now (queued there, placed or running; a lost one holds none, as jobs/offers.js). */
+        async jobsOn(deviceId) {
+            const { LOST } = require('../jobs/store');
+            return Number((await db.one(`SELECT count(*)::int AS n FROM run_jobs r WHERE node_id = $1 AND state IN ('queued', 'placed', 'running') AND NOT COALESCE(${LOST('r', '$2')}, false)`,
+                [deviceId, now()])).n);
+        },
+        /** The people waiting for a desk on the machine, first first: those who asked again within holdMs. */
+        async queue(deviceId, holdMs) {
+            return (await db.many('SELECT owner_subject FROM desk_queue WHERE device_id = $1 AND seen_at > $2 ORDER BY joined_at, owner_subject',
+                [deviceId, iso(now() - holdMs)])).map((r) => r.owner_subject);
+        },
+        /** The person takes (or keeps) their one place on the machine; a place not asked for within holdMs is given up. */
+        async wait(deviceId, owner, session, holdMs) {
+            await db.query('DELETE FROM desk_queue WHERE device_id = $1 AND seen_at <= $2', [deviceId, iso(now() - holdMs)]);
+            await db.query(`INSERT INTO desk_queue (device_id, owner_subject, session_id, joined_at, seen_at) VALUES ($1, $2, $3, $4, $4)
+                ON CONFLICT (device_id, owner_subject) DO UPDATE SET session_id = EXCLUDED.session_id, seen_at = EXCLUDED.seen_at`, [deviceId, owner, session, iso(now())]);
+        },
+        async leaveQueue(deviceId, owner) { await db.query('DELETE FROM desk_queue WHERE device_id = $1 AND owner_subject = $2', [deviceId, owner]); },
     };
     /** Let the owner's agent use this machine's computer plugin, or stop it (the owner check is the caller's). */
     async function setAgentComputer(deviceId, value) {
