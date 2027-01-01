@@ -8,7 +8,8 @@
  *   - only the origins allowed to frame the panel hear it; a game without keys says nothing at all;
  *   - with the strip (390 px), the keys stand in it, 8 px from its foot, never over the picture; the page is told how
  *     high they stand (height), so a narrow phone (320 px, A and B on a row of their own) gets a strip they fit, and
- *     the cross the directions take after the next frame still fits; a refused press's line does not lift them;
+ *     the cross the directions take after the next frame still fits; a refused press's line does not lift them; six
+ *     buttons with long labels (the most a game may have) fit the 320 px Live allows at most;
  *   - an old page that answers nothing, or a page that gives no strip (a computer), keeps the keys where #962 puts them.
  * OV_SHOTS=<dir> keeps a picture of each, dark and light.
  */
@@ -27,6 +28,9 @@ if (process.env.OV_SKIP_BROWSER === '1' || !h.findChrome()) {
 // Live's strip (bot-embed.js keysRoom): the height the frame says, kept within 120–320 px; 190 when it says none.
 const STRIP = 190;
 const SHOW_KEYS = { tap: false, aim: false, keys: ['up', 'down', 'left', 'right', 'a', 'b'], a: 'Harvest', b: 'Water', buttons: [{ key: 'map', label: 'Map' }] };
+// A game with every button it may have (server/stage/catalog.js MAX_BUTTONS, six), long labels: at 320 px they wrapped
+// into three rows over the cross, taller than Live's cap (KEYS_MAX, 320 px), and the keys fell back over the picture.
+const SIX_BUTTONS = { ...SHOW_KEYS, buttons: [1, 2, 3, 4, 5, 6].map((i) => ({ key: `boost${i}`, label: `Power boost ${i}` })) };
 const TAPS = { tap: true, aim: false, keys: [] };
 const stageOf = (input, { playing = true } = {}) => ({ type: 'stage', you: 'usr_x', elements: [], game: { element: 'g1', name: 'Show keys', join: 'Play', picker: 'none', can_play: true, running: true, playing,
     tick_hz: 10, n: 0, input, view: { sprites: [] } } });
@@ -49,8 +53,8 @@ addEventListener('message', (e) => {
         const r = (n) => { const b = n.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
         const pad = document.querySelector('.stage-pad');
         const line = document.querySelector('.stage-pad-line:not([hidden])');
-        parent.postMessage({ test: 'measured', h: innerHeight, pad: pad ? r(pad) : null, line: line ? r(line) : null, room: !!document.querySelector('.stage-layer.has-keys-room'),
-            keys: [...document.querySelectorAll('.stage-pad-key')].map((n) => ({ name: n.getAttribute('aria-label'), ...r(n) })) }, '*');
+        parent.postMessage({ test: 'measured', h: innerHeight, pad: pad ? r(pad) : null, tight: !!(pad && pad.classList.contains('is-tight')), line: line ? r(line) : null, room: !!document.querySelector('.stage-layer.has-keys-room'),
+            keys: [...document.querySelectorAll('.stage-pad-key')].map((n) => ({ name: n.getAttribute('aria-label'), cut: n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1, ...r(n) })) }, '*');
     }
 });
 </script></body></html>`;
@@ -205,6 +209,26 @@ const at = (s) => `http://127.0.0.1:${s.address().port}`;
         await narrow.stageTo(stageOf(SHOW_KEYS));   // the measure after it is answered after this frame is drawn (messages keep their order)
         inStrip(await narrow.measure(), await narrow.stripH());
         await narrow.shot('frame-320-dark-strip');
+        // One button (Map) fits as it always did: its pad keeps its own layout, not the compact one.
+        assert.ok(!(await narrow.measure()).tight, 'one button keeps the pad as it was');
+
+        // six-buttons-at-cap: a narrow phone, six allowed buttons with long labels. The keys fit the strip Live can give
+        // (at most 320 px): the page is told a height within it, every key stands in it, a thumb's size, the labels whole.
+        const six = await open(at(live), { width: 320, height: 568, stage: stageOf(SIX_BUTTONS) });
+        await h.eventually(async () => assert.deepStrictEqual(await six.got(), [true]), { timeout: 5000 });
+        const sixHeights = JSON.parse(await six.p.evaluate('JSON.stringify(heights)'));
+        assert.ok(sixHeights[0] > 0 && sixHeights[0] <= 320, `the keys ask for a strip Live can give (≤ 320 px): ${sixHeights}`);
+        let sm;
+        await h.eventually(async () => { sm = await six.measure(); inStrip(sm, await six.stripH()); }, { timeout: 3000 });
+        assert.strictEqual(sm.keys.length, 12, `four directions, A, B and six buttons: ${JSON.stringify(sm.keys.map((k) => k.name))}`);
+        for (let i = 1; i <= 6; i++) assert.ok(sm.keys.some((k) => k.name === `Power boost ${i}`), `Power boost ${i} is drawn`);
+        for (const k of sm.keys) assert.ok(!k.cut, `${k.name} shows its label whole: ${JSON.stringify(k)}`);
+        // Drawn again (a new frame of the same game, the picture's rect again): still in the strip, nothing more said.
+        await six.stageTo(stageOf(SIX_BUTTONS));
+        await six.p.evaluate('shape()');
+        inStrip(await six.measure(), await six.stripH());
+        assert.deepStrictEqual(await six.got(), [true], 'said once');
+        await six.shot('frame-320-dark-strip-six-buttons');
 
         const light = await open(at(live), { scheme: 'light' });
         await h.eventually(async () => assert.ok((await light.measure()).room), { timeout: 5000 });

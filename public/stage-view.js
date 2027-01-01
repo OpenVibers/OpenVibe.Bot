@@ -260,10 +260,10 @@
      * when they come, again only when that height changes (the phone turned), and once when they go (the game changed or
      * stopped, the viewer left it), only to the pages allowed to frame this panel.
      */
-    function tellKeys() {
+    function tellKeys(measured) {
         const pad = chrome && chrome.querySelector('.stage-pad');
         const on = !!(overlayMode && frame && frame.game && playing && pad && pad.querySelector('[data-k]'));
-        const need = on ? keysNeed(pad) : 0;
+        const need = on ? (typeof measured === 'number' ? measured : keysNeed(pad)) : 0;
         const height = need > 0 ? need + 16 : 0;
         if (win.parent === win || (on === frameKeys && (!on || height === frameKeysH))) return;
         frameKeys = on; frameKeysH = height;
@@ -1065,7 +1065,7 @@
         const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
         const buttons = buttonsOf();
         if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnDown.clear(); tellKeys(); return; }
-        if (pad) { syncButtons(); paintKeys(); placePad(); tellKeys(); return; }
+        if (pad) { syncButtons(); paintKeys(); placePad(); return; }   // placePad tells the page
         pad = el('div', `stage-pad${touch ? '' : ' is-desk'}`, { 'data-bot-hit': '' });
         const line = el('p', 'stage-pad-line', { role: 'status' });
         line.append(el('span'));
@@ -1108,8 +1108,7 @@
         if (layer) layer.classList.add('has-pad');
         syncButtons();
         paintKeys();
-        placePad();
-        tellKeys();
+        placePad();   // and tells the page
     }
     /**
      * The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. When the frame runs
@@ -1118,22 +1117,28 @@
      */
     function placePad() {
         const pad = chrome && chrome.querySelector('.stage-pad');
-        if (!pad || !layer) return;
-        let L = layer.getBoundingClientRect(); let P = pad.getBoundingClientRect();
+        if (!pad) return;   // the chrome is being drawn again: renderPad says whether the keys stay
+        if (!layer) { tellKeys(); return; }
         // The keys' own height, not the pad's: a refused press's line (padLine, a row above the keys) made the pad taller
-        // than the strip for 3.2 s, and the keys leapt up over the picture from under the thumb.
+        // than the strip for 3.2 s, and the keys leapt up over the picture from under the thumb. Measured first: it may
+        // choose the pad's compact layout.
         const need = keysNeed(pad);
+        let L = layer.getBoundingClientRect(); let P = pad.getBoundingClientRect();
         const room = overlayMode && pageRect ? L.height - (pageRect.y + pageRect.h) : 0;
         const inRoom = need > 0 && room >= need + 8;
         if (inRoom !== layer.classList.contains('has-keys-room')) { layer.classList.toggle('has-keys-room', inRoom); L = layer.getBoundingClientRect(); P = pad.getBoundingClientRect(); }
         if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
-        tellKeys();   // the phone turned: the keys may need another height
+        tellKeys(need);   // the phone turned: the keys may need another height
     }
+    // The highest strip Live gives the keys (OpenVibe.Live bot-embed.js KEYS_MAX): a taller ask is cut to it.
+    const KEYS_STRIP_MAX = 320;
     /**
      * How high the keys stand, in px: the pad's groups without its line, the taller of its two layouts. A short frame
      * (is-short) lays the directions in a row, and the strip Live gives makes the frame tall enough for the cross: the
      * same keys then stand higher (the cross) or, on a narrow phone where the row no longer fits beside A and B, wrap
-     * lower than it.
+     * lower than it. Keys that, with 8 px on each side, would not fit the highest strip Live gives (six buttons with long
+     * labels on a 320 px phone: three rows of them over the cross) take the pad's compact layout (is-tight, panel.css):
+     * the buttons in at most two rows, the directions a thumb's least. Keys that fit keep the pad as it is.
      */
     function keysNeed(pad) {
         if (!layer) return 0;
@@ -1144,10 +1149,18 @@
             for (const g of pad.children) if (!g.classList.contains('stage-pad-line')) top = Math.min(top, g.getBoundingClientRect().top);
             return P.height > 0 ? Math.ceil(P.bottom - top) : 0;
         };
-        layer.classList.toggle('is-short', !short);
-        const other = measure();
-        layer.classList.toggle('is-short', short);
-        return Math.max(measure(), other);
+        const both = () => {
+            layer.classList.toggle('is-short', !short);
+            const other = measure();
+            layer.classList.toggle('is-short', short);
+            return Math.max(measure(), other);
+        };
+        if (!overlayMode || pad.classList.contains('is-desk')) return both();
+        pad.classList.remove('is-tight');
+        const need = both();
+        if (need + 16 <= KEYS_STRIP_MAX) return need;
+        pad.classList.add('is-tight');
+        return both();
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
     const OLD_FX = {
