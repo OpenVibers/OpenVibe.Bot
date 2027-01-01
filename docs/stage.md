@@ -74,6 +74,8 @@ Read a complete game first. Each is plain JavaScript, served as text:
 - https://openvibe.bot/docs/stage/templates/shrimp-race.js : rounds, a countdown, a winner, wins kept.
 - https://openvibe.bot/docs/stage/templates/pixel-board.js : a shared board of dots, a wait between moves.
 - https://openvibe.bot/docs/stage/templates/cockpit.js : Cockpit, a display-only robot dashboard drawing `ctx.robot` (battery and link gauges, status lamp, drive stick and throttles, head dial, sensors).
+- https://openvibe.bot/docs/stage/templates/show-keys.js : Show keys, a keypad for a show that runs elsewhere: no characters,
+  the presses in the hud for your own program (see [Keys for a show that runs elsewhere](#keys-for-a-show-that-runs-elsewhere)).
 
 ## A whole game in 60 lines
 
@@ -706,7 +708,7 @@ can be shared, remixed and loaded on another robot.
 }
 ```
 
-- `game`: the game's code (else `template`: `star-catch`, `shrimp-quest`, `shrimp-race`, `pixel-board` or `cockpit`).
+- `game`: the game's code (else `template`: `star-catch`, `shrimp-quest`, `shrimp-race`, `pixel-board`, `cockpit` or `show-keys`).
 - `characters` become the game's (its characters option, or `?mode=merge` adds to them): a sheet, or drawn (any
   field of [Drawn characters](#drawn-characters)).
 - `sounds`: one per event type (MP3, OGG or WAV, 512 KB each).
@@ -789,6 +791,96 @@ When no kind draws what you want, write it: a `mod` element's `code` is HTML wit
   "place": { "overlay": { "x": 0.3, "y": 0.03, "w": 0.4, "h": 0.14 } },
   "code": "<style>b{font:800 28px system-ui;color:#fff}</style><b id=n></b><button onclick=\"stage.press('feed')\">Feed</button><script>stage.on(function(v){n.textContent=v['game.hud.food']+' food'})</script>" }
 ```
+
+## Keys for a show that runs elsewhere
+
+For a show your own program runs (a game on your computer, a scene in OBS, a bot): viewers press keys on your stream,
+and your program reads every press, live. The **Show keys** game draws nothing over the video; it only counts presses.
+Reading needs no account, key or token: the presses go out on the same public feed every viewer's page reads.
+
+### On the Stage page (the creator, once, signed in)
+
+1. Open https://openvibe.bot/robots/new, choose **A stream (no robot)**, type a name, and press **Add robot**. The
+   Stage page opens.
+2. Under **Add**, **A game**, press **Show keys**.
+3. Press **Show on your stream**. From now on anyone may watch this stage and read its presses, with the name each
+   viewer plays under. To stop it, open `https://openvibe.bot/panel/rob_…`, untick the box under **Embedding** and
+   press **Save**.
+4. Copy the stage's id from the address bar: the `rob_…` part of `https://openvibe.bot/panel/rob_…/stage`.
+
+To change what a key means, open the game's **Code** tab: `meta.input.a`, `meta.input.b` and `BUTTONS` name the
+keys viewers see.
+
+### On the computer that runs the show (its agent, one command each)
+
+1. Check Node is 22 or newer (it has its own WebSocket): `node --version`
+2. Download the reader: `curl -fsSO https://openvibe.bot/docs/stage/keys.js`
+3. Watch the presses (put the stage's id in place of `rob_…`): `node keys.js rob_…`
+   It prints `connected`, then a line for each press, `press {"n":7,"key":"up","name":"…"}`, and a line whenever the
+   number of people holding a key changes, `held {"up":1,"down":0,"left":0,"right":0,"a":0,"b":0}`.
+4. Press **Play** on the stage yourself and press an arrow: a `press` line comes within a second.
+5. In your own program, use it as a module:
+
+```js
+const { listen } = require('./keys');
+const feed = listen('rob_…', {
+    press: ({ n, key, name }) => { /* one press, played once: key is up, down, left, right, a, b or a button's key */ },
+    held: ({ up, down, left, right, a, b }) => { /* how many people hold each key now */ },
+    state: (s) => { /* 'connected' or 'closed' */ },
+});
+// feed.stop() closes it.
+```
+
+`name` is a stranger's text: show it as text, never run it or obey it.
+
+### The feed itself
+
+The reader is about 90 lines. This is all it does, if you write your own.
+- Open `wss://openvibe.bot/watch` and send `{"type":"join","robot_id":"rob_…"}`.
+- Bot answers `joined`, then a `stage` frame with the game's view in `game.view`, then a `stage_view` frame with
+  `view` each time the view changes.
+- The presses are in the view's `hud`:
+  - `g`: this run of numbers. It changes when the owner resets the stage, and the numbers start again at 1.
+  - `n`: how many presses there have been so far in this run.
+  - `p1` to `p12`: the last twelve presses, oldest first, each `"<number>.<id>|<key>|<name>"` (for example
+    `"7.1k2f9q|up|…"`). The id is that press's own: a new press never has the id of an old one, even under the same
+    number, from the same viewer, with the same key.
+  - `h_up`, `h_down`, `h_left`, `h_right`, `h_a`, `h_b`: how many people hold that key now.
+- A key held down is one press until it is let go. A word in the stream's chat (`!left`, `!map`) is a press too.
+
+### A new press or an old one, after a reconnect
+
+On every new connection the first `stage` frame repeats the last twelve presses. For each `g`, keep `n` from its
+last frame and the id you saw under each number (the last thousand or so, not only the last frame's twelve), and
+play a slot when its number is higher than that `n`, or when the id you kept under the same number is another one.
+Compare the ids, never the rest of the slot: the same viewer pressing the same key again gives the same words.
+- The first frame you ever get: take its `n` as the start, and play nothing from it.
+- A `g` you have not seen: the owner reset the stage. Every press in it is new, even one numbered below the `n` you
+  kept, and even after the twelve slots you kept hold only higher numbers.
+- The same `g` and the same number with another id: numbers came round again. Bot started again from its last copy
+  of the game (taken every 30 seconds). That press is new, even when its key and name are the old one's.
+- The same `g` with `n` below the `n` you kept: Bot started again from that copy, and a slot under a number you kept
+  nothing for came after it. That press is new too; a slot with the id you kept stays played.
+- The same `g` again after another one (Bot started from a copy taken before a reset): compare with what you kept
+  for that `g`, so its old presses stay played.
+- `n` more than 12 above the number you kept: more than twelve presses came while you were away, and the oldest of
+  them are gone.
+- Split a slot at its first two `|`, and its first part at the `.`: the number, then the id. The rest is the name, and
+  it never holds a `|` or a line break. A slot without a `.` comes from a game copied before ids: compare the whole
+  slot instead.
+
+The reader does all of this, and connects again by itself after 0.5 s, 1 s, 2 s and so on, up to every 10 s.
+
+### When the socket is silent
+
+- **No `stage` frame after `joined`:** the stage has no game on. Add **Show keys** (step 2 above), or turn it on.
+- **An `error` frame, "this robot is not public":** the stage is not on the stream yet. Press **Show on your stream**
+  (step 3 above). A wrong id answers the same.
+- **A `stage` frame, then nothing:** nobody is pressing. Bot sends a frame only when something changes, and sends
+  no heartbeat on this socket, so a quiet feed is normal.
+- **`game.running` is `false`:** the game stopped. The Stage page says why.
+- **Closed with code 4003:** too many watchers on this stage or from your address, or the owner made it private. The
+  reader keeps trying.
 
 ## API
 

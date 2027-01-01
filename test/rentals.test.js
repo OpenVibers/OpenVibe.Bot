@@ -42,6 +42,7 @@ const { boot, check, done } = require('./helpers/app');
         const d = await t.db.maybe('SELECT * FROM devices WHERE id = $1', [deviceId]);
         assert.deepStrictEqual([d.name, d.kind, d.owner_subject], [RID, 'server', OWNER], 'named by the ref, the owner\'s');
         assert.deepStrictEqual([d.agent_computer, d.shared_desks, d.official], [true, true, true], 'agents, lent desks, official');
+        assert.strictEqual(d.network_for, 'everyone', 'a data-centre machine: everybody\'s jobs may use its connection');
         assert.deepStrictEqual(typeof d.roles === 'string' ? JSON.parse(d.roles) : d.roles, ['desks.host']);
         c.close();
     });

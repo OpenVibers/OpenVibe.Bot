@@ -39,6 +39,7 @@
  * | POST   /machines/:id/watch-links               | bot.machine.watch_link | the owner, or their agent for them |
  * | POST   /machines/:id/relay                     | bot.machine.relay      | Network: an agent.task for the machine|
  * | POST   /machines/:id/agent-computer, watch-probe| — (the owner or the network's hub) | as the person |
+ * | POST   /machines/:id/network-for               | — (the owner or the network's hub) | the owner only: owner or everyone |
  * | POST   /machines/:id/screen                    | — (the owner or the network's hub) | the owner only |
  * | GET    /machines/:id/desks, /shares            | — (the owner or the network's hub) | the owner only |
  * | POST   /machines/:id/desks/:desk/stop, /live   | — (the owner or the network's hub) | the owner only |
@@ -753,6 +754,8 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
             // 2026-11-14 (Link v0.65.0): whole desktops lent to other people's agents, and other people's jobs.
             shared_desktops: !!device.shared_desktops,
             shared_jobs: !!device.shared_jobs,
+            // Whose jobs may use its internet connection (../machine-network.js): 'owner' unless its owner chose 'everyone'.
+            network_for: require('../machine-network').networkFor(device),
             // The job worker as the Link last reported it: its classes, whether it serves other people and its egress.
             worker: workerOut(device.capabilities),
             // What the machine is (Link v0.66): its OS, CPU, memory, GPUs, disk and virtualization, and one line of it.
@@ -1031,6 +1034,15 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
             }
         }
         const updated = await domain.machines.setSharedJobs(device.id, req.body.on);
+        res.json({ machine: machineOut(updated) });
+    }));
+    // Whose jobs may use the machine's internet connection (server/machine-network.js): its owner's choice, 'owner' (only
+    // their own jobs) or 'everyone'. The dispatcher and the desk leases read it again for every hand-out.
+    r.post('/machines/:id/network-for', manage, wrap(async (req, res) => {
+        const { device } = req.principal.kind === 'user' ? await computerMachine(req, { agentNeedsOptIn: false }) : await hubMachine(req);
+        const choice = req.body && req.body.network_for;
+        if (!require('../machine-network').CHOICES.includes(choice)) fail(422, 'bot.invalid_input', 'network_for is owner or everyone');
+        const updated = await domain.machines.setNetworkFor(device.id, choice);
         res.json({ machine: machineOut(updated) });
     }));
     // The owner turns their agent's use of the machine on or off (never the agent itself). The network's hub does
