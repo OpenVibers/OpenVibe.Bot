@@ -334,7 +334,8 @@ bars too, for a game that is a frame around everything. `bleed` lets art drawn a
 at `x: -0.03`) show past the edges instead of being cut there. In OBS, the overlay link takes `?fill=1` (the whole
 source) or `?aspect=16:9`; with no stream under it (the play page) the game sits on its `backdrop`.
 
-**The hint.** `tap` is shown for a few seconds when a viewer joins, clear of every button. On a touch screen
+**The hint.** `tap` is shown for a few seconds when a viewer joins, clear of every button, including a viewer's card
+that comes while it is up (their first move in a later view). On a touch screen
 `tap_touch` is shown instead; a game that draws keys there and says no `tap_touch` gets "Use the keys below.", so a
 phone is never told about arrow keys it does not have.
 

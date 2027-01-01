@@ -1850,6 +1850,15 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 .stage-pad.is-desk .stage-pad-acts { flex-direction: row; margin-left: auto; }
 .stage-pad-btns { flex: 1 0 100%; order: -1; flex-wrap: wrap; justify-content: flex-end; }
 .stage-pad.is-desk .stage-pad-btns { flex: 0 1 auto; order: 0; }
+/* Keys too tall for the highest strip Live gives under the picture (320 px; stage-view.js keysNeed), as six buttons with long
+   labels on a 320 px phone: the buttons take at most two rows of three, a label wrapping inside its key, the directions a
+   thumb's least (44 px), and A and B never push the cross off its row (a long name is cut, its aria-label stays whole). */
+.stage-pad.is-tight { --k: 44px; }
+.stage-pad.is-tight .stage-pad-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc((100% - 13px) / 3), 1fr)); gap: 6px; }
+.stage-pad.is-tight .stage-pad-key.is-btn { width: auto; min-width: 0; padding: 2px 6px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; text-align: center; font-size: 13px; line-height: 1.1; overflow: hidden; }
+.stage-pad.is-tight.has-dirs .stage-pad-acts { max-width: calc(100% - 3 * var(--k) - 20px); }
+.stage-pad.is-tight .stage-pad-acts .stage-pad-key.is-act { max-width: 100%; min-width: 0; }
+.stage-pad.is-tight .stage-pad-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stage-pad-line { flex: 1 0 100%; order: -2; margin: 0; text-align: center; pointer-events: none; }
 .stage-pad-line > span { display: inline-block; max-width: 100%; padding: 6px 12px; border-radius: var(--radius); background: var(--surface); color: var(--text); border: 1px solid var(--line);
   font: 600 13px/1.3 system-ui, sans-serif; }
@@ -2006,6 +2015,9 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 .stage-layer.is-overlay .stage-you { bottom: max(16%, calc(var(--stage-safe-b, 0px) + 8px)); }
 .stage-layer.is-overlay .stage-me, .stage-layer.is-overlay .stage-pad { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay[data-backdrop] .stage-pad { bottom: calc(var(--stage-safe-b, 0px) + 8px); }   /* no stream under it: no player bar to keep clear */
+/* The page gave the keys a strip of their own under the picture (OpenVibe.Live #2216, a phone held upright): the frame runs
+   on below the picture by the pad's height at least (stage-view.js placePad), so the pad stands in it, off the picture. */
+.stage-layer.is-overlay.has-keys-room .stage-pad.stage-pad { bottom: 8px; }
 .stage-layer.is-overlay.bar-bottom .stage-bar { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay.bar-bottom .stage-you, .stage-layer.is-overlay.bar-bottom .stage-me { bottom: max(calc(14% + 58px), calc(var(--stage-safe-b, 0px) + 58px)); }
 

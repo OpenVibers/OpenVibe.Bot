@@ -6,7 +6,9 @@
  *   - in Chrome, at 390 px (touch) and 1280 px (mouse), dark and light, the bar at the top or the bottom: the toast's box
  *     meets no button's box (the bar's chips, your card, the keys, the page's Drive and panel buttons), stays inside the
  *     screen and wraps there; a phone gets the touch words (or "Use the keys below." when the game says none), a
- *     computer the keyboard ones.
+ *     computer the keyboard ones;
+ *   - late-moves-card: your card placed by the owner at the top (controls.you) that comes in while the hint is up (a
+ *     stage_view with your first move) pushes the hint below it, and so does one already there when the hint shows.
  * OV_SHOTS=<dir> keeps a picture of each.
  */
 const assert = require('assert');
@@ -36,8 +38,8 @@ const page = () => `<!doctype html><html class="embed-page" data-ov-motion="off"
 <script src="/panel/stage-art.js"></script><script src="/panel/stage-view.js"></script></body></html>`;
 const KEYBOARD = 'Arrow keys or WASD steer. A harvests, B waters.';
 const SHOW_KEYS = { tap: false, aim: false, keys: ['up', 'down', 'left', 'right', 'a', 'b'], a: 'Harvest', b: 'Water', buttons: [{ key: 'map', label: 'Map' }, { key: 'inventory', label: 'Inventory' }, { key: 'exit', label: 'Leave room' }] };
-const frameOf = ({ bar, touchWords }) => ({ type: 'stage', you: 'usr_x', elements: [], game: { element: 'g1', name: 'Show keys', join: 'Play', picker: 'none', can_play: true, running: true, playing: false,
-    tap: KEYBOARD, ...(touchWords ? { tap_touch: touchWords } : {}), tick_hz: 10, n: 0, input: SHOW_KEYS, controls: { bar }, view: { sprites: [] } } });
+const frameOf = ({ bar, touchWords, you }) => ({ type: 'stage', you: 'usr_x', elements: [], game: { element: 'g1', name: 'Show keys', join: 'Play', picker: 'none', can_play: true, running: true, playing: false,
+    tap: KEYBOARD, ...(touchWords ? { tap_touch: touchWords } : {}), tick_hz: 10, n: 0, input: SHOW_KEYS, controls: { bar, ...(you ? { you } : {}) }, view: { sprites: [] } } });
 const CONNECT = `window.sent = [];
 OVStage.connect((m) => { sent.push(m); setTimeout(() => OVStage.onFrame({ type: 'stage_result', id: m.id, ok: true }), 20); return true; });`;
 // Every box a viewer presses, drawn now: the page's controls and the stage's own.
@@ -62,19 +64,27 @@ const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-stage-hint-'));
     const browser = await h.launch({ tmpDir: tmp });
     /** Open the play page, press Play, and read the hint as it shows. */
-    const join = async (width, height, { scheme = 'dark', bar = 'bottom', touchWords = '' } = {}) => {
+    const join = async (width, height, { scheme = 'dark', bar = 'bottom', touchWords = '', you = null, before = null, late = null, tag = '' } = {}) => {
         const p = await h.openPage(browser, await browser.newContext(), { width, height });
         await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
         await p.goto(`http://127.0.0.1:${server.address().port}/?backdrop=1&aspect=16:9`, { maxMs: 8000 });
         await h.eventually(async () => assert.ok(await p.evaluate('!!window.OVStage')), { timeout: 8000, every: 50 });
-        await p.evaluate(`${CONNECT} OVStage.onFrame(${JSON.stringify(frameOf({ bar, touchWords }))})`);
+        await p.evaluate(`${CONNECT} OVStage.onFrame(${JSON.stringify(frameOf({ bar, touchWords, you }))})`);
+        // Your numbers and moves sent before you joined: the card is drawn with the chrome, before the hint shows.
+        if (before) await p.evaluate(`OVStage.onFrame(${JSON.stringify({ type: 'stage_view', view: { sprites: [] }, you: before })})`);
         await h.eventually(async () => assert.ok(await p.evaluate('!!document.querySelector(".stage-bar .stage-chip.is-primary")')), { timeout: 3000 });
         await p.evaluate('document.querySelector(".stage-bar .stage-chip.is-primary").click()');
         await h.eventually(async () => assert.notStrictEqual(await p.evaluate(TOAST), 'null'), { timeout: 3000 });
+        // Your card comes in while the hint is up: the game's next view offers you a move.
+        if (late) {
+            await p.evaluate(`OVStage.onFrame(${JSON.stringify({ type: 'stage_view', view: { sprites: [] }, you: late })})`);
+            await h.eventually(async () => assert.ok(await p.evaluate('!!document.querySelector(".stage-you-moves")')), { timeout: 3000 });
+            assert.notStrictEqual(await p.evaluate(TOAST), 'null', 'the hint is still up when the card comes');
+        }
         await sleep(100);
         const toast = JSON.parse(await p.evaluate(TOAST));
         const boxes = JSON.parse(await p.evaluate(BOXES));
-        const name = `hint-${width}-${scheme}-bar-${bar}${touchWords ? '-own-words' : ''}`;
+        const name = `hint-${width}-${scheme}-bar-${bar}${touchWords ? '-own-words' : ''}${tag ? `-${tag}` : ''}`;
         if (process.env.OV_SHOTS) {
             const r = await p.send('Page.captureScreenshot', { format: 'png' });
             fs.mkdirSync(process.env.OV_SHOTS, { recursive: true });
@@ -115,6 +125,16 @@ const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h 
         assert.ok(phone.toast.h > 30, `long words wrap onto more lines: ${JSON.stringify(phone.toast)}`);
         const desk = await join(1280, 720, { touchWords: own });
         assert.strictEqual(desk.toast.text, KEYBOARD, 'a computer keeps the keyboard words');
+
+        // late-moves-card: the owner put your card at the top middle, where the hint starts.
+        const MOVES = { hud: {}, actions: [{ name: 'wave', label: 'Wave' }] };
+        for (const [tag, opts] of [['late-moves-card', { late: MOVES }], ['moves-card-first', { before: MOVES }]]) {
+            const at = await join(1280, 720, { bar: 'bottom', you: { x: 0.5, y: 0.04 }, tag, ...opts });
+            const card = at.boxes.find((b) => b.name === 'Your moves');
+            assert.ok(card, `${at.name}: your moves are drawn: ${at.boxes.map((b) => b.name)}`);
+            clear(at, 1280);
+            assert.ok(at.toast.y >= card.y + card.h, `${at.name}: the hint ${JSON.stringify(at.toast)} stands below your card ${JSON.stringify(card)}`);
+        }
         console.log('stage-hint-chrome: the join hint keeps clear of every button at 390 and 1280, dark and light, and says touch words on a phone');
     } finally { await browser.close(); server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); process.exit(1); });
