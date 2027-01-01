@@ -125,6 +125,32 @@ function createOfferReporter(config, { fetchImpl = globalThis.fetch, path = '/in
 }
 
 /**
+ * Network's plan for one desk session (BOT_DESKS_THROUGH_EXIT, ../machine-network.js throughExit): GET
+ * /internal/egress/desk-plans/:session?machine=&desk= with Bot's svc:bot token (audience openvibe.network,
+ * network.link.manage). Network answers the plan as the desk host would read it (exit-only when the host keeps its line
+ * for its owner), without its credentials: { session_id, machine, desk, exit_only, mode, exit, routes }.
+ *   plan({ session, machine, desk }) → that answer, or null for any failure, a timeout or a shape not JSON (no exit then).
+ */
+function createDeskPlans(config, { fetchImpl = globalThis.fetch, timeoutMs = 2500 } = {}) {
+    const tokens = serviceAuth.createTokenClient({
+        tokenUrl: `${config.network.internalUrl}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        audience: 'openvibe.network', scope: 'network.link.manage', fetchImpl,
+    });
+    async function plan({ session, machine, desk }) {
+        const q = new URLSearchParams({ machine, desk });
+        try {
+            const res = await fetchImpl(`${config.network.internalUrl}/internal/egress/desk-plans/${encodeURIComponent(session)}?${q}`, {
+                headers: { ...(await tokens.authHeaders()), Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (res.status === 401) tokens.invalidate();
+            if (!res.ok) return null;
+            return await res.json().catch(() => null);
+        } catch { return null; }
+    }
+    return { plan };
+}
+
+/**
  * The fast lane's two reads (11-23): does a person follow the owner's channel (Network, network.follows.read: the
  * channel's followers, a page of 200 at a time, kept two minutes per owner), and do they subscribe to it (Billing,
  * billing.entitlement.check as the person, kept five minutes per pair). Either may be absent (no Billing URL): then that
@@ -325,4 +351,4 @@ function createAiOfferReporter(config, { fetchImpl = globalThis.fetch } = {}) {
     return createOfferReporter(config, { fetchImpl, path: '/internal/ai/offers/report' });
 }
 
-module.exports = { createKeyProvider, createUserAuth, createNodePrincipals, createIdentity, createOfferReporter, createAiOfferReporter, createNotifier, createLanes, createAiActivityConsent };
+module.exports = { createKeyProvider, createUserAuth, createNodePrincipals, createIdentity, createOfferReporter, createDeskPlans, createAiOfferReporter, createNotifier, createLanes, createAiActivityConsent };

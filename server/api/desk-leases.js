@@ -19,10 +19,16 @@ const { parseOrigins } = require('../browser-origins');
  * desk.isolation "sandbox", Link v0.32.0), and it lets everybody's jobs use its internet connection. Anything else is
  * 404, never confirmed to exist. A leased desk is the session's alone: the machine's own routes refuse it (api/v1.js),
  * and on a shared host nothing but browser desks runs.
+ *
+ * With BOT_DESKS_THROUGH_EXIT on, a lending machine whose owner keeps its connection for their own jobs is listed
+ * exit_only: Bot asks Network for the session's desk plan at the lease, at its repeat and at every use, and the desk is the
+ * person's only while that plan goes out through an OpenVibe exit (../machine-network.js throughExit); otherwise 403
+ * bot.network_owner_only with the machine's sentence. A whole desktop there only where the Link confines it to that plan.
  */
 const express = require('express');
 const { validate } = require('openvibe-contracts');
 const { fail, userSubject } = require('../util');
+const machineNetwork = require('../machine-network');
 
 const CAPABILITY = 'bot.desk.session';
 const RUN = 'svc:run';
@@ -40,8 +46,12 @@ function refusalStatus(code) {
     return 422;
 }
 
-function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) => next() }) {
+function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) => next(), deskPlans: givenPlans }) {
     const r = express.Router();
+    // Desks through an OpenVibe exit (off by default): Network's plan for each such desk, asked for every use.
+    const throughExit = !!(config.deskHosts && config.deskHosts.throughExit);
+    const deskPlans = givenPlans !== undefined ? givenPlans
+        : (throughExit && config.oauth && config.oauth.clientSecret ? require('../network').createDeskPlans(config) : null);
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
     // A shared desk host is first-party where the owner rank marked it official (12-13), community otherwise.
     void config;
@@ -82,10 +92,19 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         if (!sandboxed(offered)) return null;
         // A desk browses through the machine's internet connection: another person's only where its owner chose
         // "for everybody's jobs" (../machine-network.js). Turned back to "only yours", a live lease is gone on its next use.
-        if (!require('../machine-network').othersMayUse(device)) return null;
-        const lent = kinds.filter((k) => (k === 'desktop' ? device.shared_desktops : device.shared_desks));
+        // With BOT_DESKS_THROUGH_EXIT, such a machine still lends, exit-only: each lease then needs Network's plan (exitPlan).
+        const exitOnly = !machineNetwork.othersMayUse(device);
+        if (exitOnly && !throughExit) return null;
+        const lent = kinds.filter((k) => (k === 'desktop' ? device.shared_desktops : device.shared_desks))
+            .filter((k) => !exitOnly || machineNetwork.viaExitKinds(offered.desk).includes(k));
         if (!lent.length) return null;
-        return { device, shared: true, trust: device.official ? 'first-party' : 'community', offered, kinds: lent };
+        return { device, shared: true, trust: device.official ? 'first-party' : 'community', offered, kinds: lent, ...(exitOnly ? { exitOnly: true } : {}) };
+    }
+    /** An exit-only machine's desk is the session's while Network's plan for it goes out through an OpenVibe exit. */
+    async function exitPlan(u, session, desk) {
+        if (!u.exitOnly) return;
+        const plan = deskPlans ? await deskPlans.plan({ session, machine: u.device.id, desk }) : null;
+        if (!machineNetwork.throughExit(plan, { session, machine: u.device.id, desk })) fail(403, 'bot.network_owner_only', machineNetwork.REFUSED);
     }
     /** The room on a machine in half desks (the plugin's own count: a browser desk 1, a whole desktop 2, max_desks × 2). */
     async function room(device, offered) {
@@ -124,7 +143,8 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
             const specs = require('../machine-specs').summary(typeof d.specs === 'string' ? JSON.parse(d.specs) : d.specs);
             hosts.push({ machine_id: d.id, trust: u.trust, shared: u.shared, online, region: null, kinds: u.kinds, max_browser_desks: rm.max, used: rm.used, ...(specs ? { specs } : {}),
                 free: online ? Math.floor(rm.free / COST[want]) : 0,
-                ...(u.shared ? { limits: u.offered.desk.limits || null } : { name: d.name || null }), ...(u.sandboxed ? { sandboxed: true } : {}) });
+                ...(u.shared ? { limits: u.offered.desk.limits || null } : { name: d.name || null }), ...(u.sandboxed ? { sandboxed: true } : {}),
+                ...(u.exitOnly ? { exit_only: true } : {}) });
         }
         res.set('Cache-Control', 'no-store').json({ hosts });
     }));
@@ -138,12 +158,14 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         if (kind && !u.kinds.includes(kind)) fail(409, 'bot.kind_unavailable', `this machine does not lend ${kind === 'desktop' ? 'whole desktops' : 'browser desks'} to you`);
         return u;
     }
-    async function leaseFor(req, subject) {
+    /** The person's lease on the machine; unless `stop`, an exit-only machine's lease is checked with Network again. */
+    async function leaseFor(req, subject, { stop = false } = {}) {
         const u = await machineFor(req, subject);
         const desk = String(req.params.desk || '');
         const lease = DESK_RE.test(desk) ? await domain.deskLeases.get(u.device.id, desk) : null;
         if (!lease || lease.owner !== `user:${subject}`) fail(404, 'bot.lease_not_found', 'no such desk lease for you');
         if (!u.kinds.includes(lease.kind)) fail(404, 'bot.lease_not_found', 'no such desk lease for you');   // its owner stopped lending that kind
+        if (!stop) await exitPlan(u, lease.session, lease.desk);
         return { ...u, lease };
     }
     const principalFor = (req, subject) => ({ ...req.principal, subject });
@@ -158,6 +180,8 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         if (!check.valid) fail(422, 'bot.invalid_input', `invalid lease: ${(check.errors && check.errors[0] && check.errors[0].message) || 'bad value'}`.slice(0, 300));
         const kind = KINDS.has(body.kind) ? body.kind : 'browser';
         const u = await machineFor(req, subject, kind);
+        // Asked here every time, the repeat of a lease too: a plan bound to this session, machine and desk.
+        await exitPlan(u, body.session, body.desk);
         const owner = `user:${subject}`;
         const mine = await domain.deskLeases.forSession(body.session);
         if (mine) {
@@ -213,7 +237,8 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
 
     r.delete('/machines/:id/desk-leases/:desk', limit, wrap(async (req, res) => {
         const subject = runFor(req);
-        const { device, lease } = await leaseFor(req, subject);
+        // Stopping a desk is always allowed: it ends what runs there, whatever Network says.
+        const { device, lease } = await leaseFor(req, subject, { stop: true });
         let stopped = false;
         try {
             const result = await hub.machineCommand(device.id, principalFor(req, subject), subject, { kind: 'desk', value: { action: 'stop', desk: lease.desk }, ms: 20000 });

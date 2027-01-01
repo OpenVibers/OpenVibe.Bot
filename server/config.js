@@ -207,6 +207,9 @@ function loadConfig(env = process.env) {
         // OpenVibe's own, so Run places on them as first-party; every other shared host is community.
         deskHosts: {
             firstPartyOwners: list(env.BOT_FIRST_PARTY_DESK_OWNERS).map((s) => s.replace(/^user:/, '')),
+            // BOT_DESKS_THROUGH_EXIT (off): a machine kept for its owner's jobs lends desks to other people only where
+            // Network's plan for the desk goes out through an OpenVibe exit (server/machine-network.js throughExit).
+            throughExit: bool(env.BOT_DESKS_THROUGH_EXIT, false),
         },
 
         // Per-actor limits on /api/v1 reads (server/api/actor-limits.js).

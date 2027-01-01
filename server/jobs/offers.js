@@ -26,7 +26,7 @@
 const { validate } = require('openvibe-contracts');
 const { json } = require('../util');
 const { LOST } = require('./store');
-const { networkFor } = require('../machine-network');
+const { networkFor, othersMayUse, viaExitKinds } = require('../machine-network');
 
 const CONTRACT = 'platform.resource-offer@1';
 const CLASSES = new Set(['function', 'code', 'browser', 'linux', 'desktop', 'gpu']);
@@ -58,7 +58,7 @@ function aiOfferOf(capabilities) {
     return offer;
 }
 
-function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log = console, now = () => Date.now(), intervalMs = 60_000, settleMs = 2_000, firstPartyOwners = [] }) {
+function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log = console, now = () => Date.now(), intervalMs = 60_000, settleMs = 2_000, firstPartyOwners = [], desksThroughExit = false }) {
     void firstPartyOwners;   // 12-13: trust is the machine's own mark now (devices.official)
     let timer = null;
     let soon = null;
@@ -115,12 +115,17 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
             if (desk.isolation !== 'sandbox' || !Array.isArray(desk.kinds)) continue;
             const lent = [...(row.shared_desks && desk.kinds.includes('browser') ? ['worker:browser'] : []),
                 ...(row.shared_desktops && desk.kinds.includes('desktop') ? ['worker:desktop'] : [])];
-            if (!lent.length) continue;
+            // Kept for its owner's jobs, it lends only through an OpenVibe exit (BOT_DESKS_THROUGH_EXIT, api/desk-leases.js):
+            // the offer says `desk:exit-only`, and a whole desktop only where the Link confines it to the desk's plan.
+            // Switch off: reported as before, with network_for owner, which a placer skips for another person's desk.
+            const exitOnly = desksThroughExit && !othersMayUse(row);
+            const kinds = exitOnly ? [...lent.filter((c) => viaExitKinds(desk).includes(c.slice('worker:'.length))), 'desk:exit-only'] : lent;
+            if (!kinds.some((c) => c.startsWith('worker:'))) continue;
             const owner = row.owner_subject || row.robot_owner;
             const offer = {
                 offer_id: `desk:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
                 trust: row.official ? 'first-party' : 'community',
-                capabilities: lent,
+                capabilities: kinds,
                 network_for: networkFor(row),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'per-second', marginal_usd_per_unit: 0, unit: 'desk-second' },
