@@ -92,8 +92,14 @@ const { loadConfig } = require('../server/config');
         assert.strictEqual((await lease(dave)).status, 201);
         assert.deepStrictEqual((await host(dave)).queue, { place: null, waiting: 0 });
         await age('dave');
+        // Its machine lends no desks to others by now: the lease past its time can still be stopped, by its own person only.
+        await t.domain.machines.setSharedDesks(machine, false);
+        assert.strictEqual((await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-q-dave`, asRun(carol))).status, 404, 'only by its own person');
         const stop = await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-q-dave`, asRun(dave));
-        assert.deepStrictEqual([stop.status, stop.json.ended], [200, true], 'stopping always works');
+        assert.deepStrictEqual([stop.status, stop.json.ended, stop.json.stopped], [200, true, true], stop.text);
+        assert.ok(stopped.includes('desk-q-dave'), 'the machine is told to stop it');
+        assert.strictEqual(await t.domain.deskLeases.get(machine, 'desk-q-dave'), null);
+        await t.domain.machines.setSharedDesks(machine, true);
     });
 
     await check('two people asking for the last desk at once: one gets it, the other a place in line', async () => {

@@ -204,18 +204,25 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         if (kind && !u.kinds.includes(kind)) fail(409, 'bot.kind_unavailable', `this machine does not lend ${kind === 'desktop' ? 'whole desktops' : 'browser desks'} to you`);
         return u;
     }
-    /** The person's lease on the machine; unless `stop`, an exit-only machine's lease is checked with Network again. */
-    async function leaseFor(req, subject, { stop = false } = {}) {
+    /** The person's lease, to stop it: only that it is theirs counts, not what the machine lends now or whether it is online. */
+    async function leaseToStop(req, subject) {
+        const id = String(req.params.id || ''), desk = String(req.params.desk || '');
+        const lease = MACHINE_RE.test(id) && DESK_RE.test(desk) ? await domain.deskLeases.get(id, desk) : null;
+        if (!lease || lease.owner !== `user:${subject}`) fail(404, 'bot.lease_not_found', 'no such desk lease for you');
+        return { id, lease };
+    }
+    /** The person's lease on the machine; an exit-only machine's lease is checked with Network again, and one past its time ends. */
+    async function leaseFor(req, subject) {
         const u = await machineFor(req, subject);
         const desk = String(req.params.desk || '');
         const lease = DESK_RE.test(desk) ? await domain.deskLeases.get(u.device.id, desk) : null;
         if (!lease || lease.owner !== `user:${subject}`) fail(404, 'bot.lease_not_found', 'no such desk lease for you');
         if (!u.kinds.includes(lease.kind)) fail(404, 'bot.lease_not_found', 'no such desk lease for you');   // its owner stopped lending that kind
-        if (!stop && overdue(u, lease)) {
+        if (overdue(u, lease)) {
             await end(req, u.device, lease);
             fail(404, 'bot.lease_time_up', TIME_UP);
         }
-        if (!stop) await exitPlan(u, lease.session, lease.desk);
+        await exitPlan(u, lease.session, lease.desk);
         return { ...u, lease };
     }
     const principalFor = (req, subject) => ({ ...req.principal, subject });
@@ -308,10 +315,10 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
 
     r.delete('/machines/:id/desk-leases/:desk', limit, wrap(async (req, res) => {
         const subject = runFor(req);
-        // Stopping a desk is always allowed: it ends what runs there, whatever Network says.
-        const { device, lease } = await leaseFor(req, subject, { stop: true });
-        const stopped = await end(req, device, lease);
-        res.json({ machine_id: device.id, desk: lease.desk, ended: true, stopped });
+        // Stopping a desk is always allowed: it ends what runs there, whatever Network says or the machine lends by now.
+        const { id, lease } = await leaseToStop(req, subject);
+        const stopped = await end(req, { id }, lease);
+        res.json({ machine_id: id, desk: lease.desk, ended: true, stopped });
     }));
 
     return r;

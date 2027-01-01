@@ -110,7 +110,13 @@ const { REFUSED, throughExit } = require('../server/machine-network');
         t.network.setDeskPlan(s, exitPlan(s, 'desk-x13'));
         const r = await lease(s, 'desk-x13', 'desktop');
         assert.deepStrictEqual([r.status, r.json.kind], [201, 'desktop'], r.text);
-        await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-x13`, asRun(bob.subject));
+        // The machine lends no desktops any more: nobody gets a new one, and the one that runs can still be stopped.
+        await describe({ ...DESK });
+        const other = t.network.newUser('not-hers');
+        assert.strictEqual((await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-x13`, asRun(other.subject))).status, 404, 'only by its own person');
+        const ended = await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-x13`, asRun(bob.subject));
+        assert.deepStrictEqual([ended.status, ended.json.ended], [200, true], ended.text);
+        assert.strictEqual((await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-x13`, asRun(bob.subject))).status, 404, 'its lease is gone');
     });
 
     await check('a machine for everybody\'s jobs asks Network nothing, as before', async () => {
