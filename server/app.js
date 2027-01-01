@@ -145,7 +145,7 @@ function createApp(opts = {}) {
     const aiOfferReporter = opts.aiOfferReporter !== undefined ? opts.aiOfferReporter
         : (opts.offerReporter !== undefined ? null : (config.oauth.clientSecret ? require('./network').createAiOfferReporter(config, { fetchImpl }) : null));
     const offers = createOfferPublisher({ db, hub, reporter: offerReporter, aiReporter: aiOfferReporter, log, now,
-        firstPartyOwners: (config.deskHosts && config.deskHosts.firstPartyOwners) || [] });
+        firstPartyOwners: (config.deskHosts && config.deskHosts.firstPartyOwners) || [], desksThroughExit: !!(config.deskHosts && config.deskHosts.throughExit) });
     domain.devices.onChange(() => offers.poke());
     const sim = opts.sim || createSimulator({ config, domain, hub, now, log });
     // Server-side ONVIF cameras (server/onvif): the same in-process attach as the simulator, but with a real
