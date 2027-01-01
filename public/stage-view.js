@@ -1038,8 +1038,13 @@
         for (const k of [...down]) key(k, false);
         for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
     }
-    /** A phone draws the directions only for a game played without taps on the picture; a computer every key it takes. */
-    const padKeys = (touch) => (inputOf().keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
+    /** The keys the pad draws, for renderPad and the join hint alike. */
+    function padKeys(touch) {
+        const input = inputOf();
+        // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
+        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
+        return keys;
+    }
     /**
      * The hint on joining (12-31: "Arrow keys or WASD steer" on a phone): a touch screen gets the game's words for touch
      * (meta.tap_touch), else "Use the keys below." when it draws keys there, else its one hint (meta.tap).
