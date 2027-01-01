@@ -1223,6 +1223,12 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         machine_id: r.device_id, desk: r.desk, session: r.session_id, owner: r.owner_subject, kind: r.kind,
         width: Number(r.width), height: Number(r.height), shared: !!r.shared, created_at: new Date(r.created_at).toISOString(),
     } : null);
+    /** The jobs Bot holds on a machine now (queued there, placed or running; a lost one holds none, as jobs/offers.js), read through q. */
+    async function jobsOn(q, deviceId) {
+        const { LOST } = require('../jobs/store');
+        return Number((await q.one(`SELECT count(*)::int AS n FROM run_jobs r WHERE node_id = $1 AND state IN ('queued', 'placed', 'running') AND NOT COALESCE(${LOST('r', '$2')}, false)`,
+            [deviceId, now()])).n);
+    }
     const deskLeases = {
         async get(deviceId, desk) { return leaseOut(await db.maybe('SELECT * FROM desk_leases WHERE device_id = $1 AND desk = $2', [deviceId, desk])); },
         async forSession(sessionId) { return leaseOut(await db.maybe('SELECT * FROM desk_leases WHERE session_id = $1', [sessionId])); },
@@ -1238,15 +1244,18 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         async list(deviceId) { return (await db.many('SELECT * FROM desk_leases WHERE device_id = $1 ORDER BY created_at', [deviceId])).map(leaseOut); },
         /**
          * The lease, or null when the desk is someone else's already (the caller answers 409). With room { max, running,
-         * reserve } (half desks) the machine's row is locked and the leases counted again in the same transaction, so two
-         * sessions never both take its last room: → { noRoom: true } when the lease would not fit.
+         * ahead, jobCost } (half desks) the machine's row is locked, and its leases and the jobs Bot holds there (jobCost
+         * each) are counted under that lock, the one every job written to the machine takes (jobs/store.js put, requeue):
+         * two sessions never both take its last room, and a job written before the lock is never missed. ahead is the room
+         * held for the people ahead in line. → { noRoom: true } when the lease would not fit.
          */
         async create({ deviceId, desk, session, owner, width, height, shared, origins = null, kind = 'browser', room = null }) {
             return db.tx(async (t) => {
                 if (room) {
                     await t.maybe('SELECT id FROM devices WHERE id = $1 FOR UPDATE', [deviceId]);
                     const leased = Number((await t.one("SELECT COALESCE(sum(CASE WHEN kind = 'desktop' THEN 2 ELSE 1 END), 0)::int AS n FROM desk_leases WHERE device_id = $1", [deviceId])).n);
-                    if (Math.max(room.running, leased) + room.reserve + (kind === 'desktop' ? 2 : 1) > room.max) return { noRoom: true };
+                    const jobs = room.jobCost ? room.jobCost * await jobsOn(t, deviceId) : 0;
+                    if (Math.max(room.running, leased) + jobs + room.ahead + (kind === 'desktop' ? 2 : 1) > room.max) return { noRoom: true };
                 }
                 const r = await t.maybe(
                     `INSERT INTO desk_leases (device_id, desk, session_id, owner_subject, kind, width, height, shared, task_origins, created_at)
@@ -1257,11 +1266,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         },
         async remove(deviceId, desk) { return leaseOut(await db.maybe('DELETE FROM desk_leases WHERE device_id = $1 AND desk = $2 RETURNING *', [deviceId, desk])); },
         /** The jobs Bot holds on the machine now (queued there, placed or running; a lost one holds none, as jobs/offers.js). */
-        async jobsOn(deviceId) {
-            const { LOST } = require('../jobs/store');
-            return Number((await db.one(`SELECT count(*)::int AS n FROM run_jobs r WHERE node_id = $1 AND state IN ('queued', 'placed', 'running') AND NOT COALESCE(${LOST('r', '$2')}, false)`,
-                [deviceId, now()])).n);
-        },
+        async jobsOn(deviceId) { return jobsOn(db, deviceId); },
         /** The people waiting for a desk on the machine, first first: those who asked again within holdMs. */
         async queue(deviceId, holdMs) {
             return (await db.many('SELECT owner_subject FROM desk_queue WHERE device_id = $1 AND seen_at > $2 ORDER BY joined_at, owner_subject',

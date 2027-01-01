@@ -253,13 +253,14 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         if (u.shared && origins !== null) fail(409, 'bot.origin_boundary_unavailable', 'this shared desk cannot enforce a task origin list');
         if (kind === 'desktop' && origins !== null) fail(409, 'bot.origin_boundary_unavailable', 'a whole desktop cannot enforce a task origin list');
         if (!(hub.isOnline && hub.isOnline(u.device.id))) fail(409, 'bot.device_offline', 'the machine is offline');
-        // On a queued machine the room is counted again where the lease is written: after its jobs and one browser desk
-        // for each person ahead in line. No room there is a place in line, or the one the person holds.
+        // On a queued machine the room is counted where the lease is written, under the lock every job written to the
+        // machine takes: its leases and its jobs, then one browser desk for each person ahead in line. No room there is a
+        // place in line, or the one the person holds.
         let fit = null;
         if (queued(u)) {
             await endOverdue(req, u);
             const rm = await room(u);
-            fit = { max: rm.max, running: rm.running, reserve: rm.jobs + (await line(u, owner)).ahead };
+            fit = { max: rm.max, running: rm.running, jobCost: JOB_COST, ahead: (await line(u, owner)).ahead };
         } else if ((await room(u)).free < COST[kind]) fail(409, 'bot.machine_busy', 'the machine has no room for another desk right now');
         const width = Number.isInteger(body.width) ? body.width : 1280;
         const height = Number.isInteger(body.height) ? body.height : 800;

@@ -22,10 +22,12 @@ const { loadConfig } = require('../server/config');
     const machine = (await c.waitFor((x) => x.type === 'hello')).device_id;
     const config = await c.waitFor((x) => x.type === 'config');
     const stopped = [];
+    const started = [];
     c.ws.on('message', (raw) => {
         let x; try { x = JSON.parse(raw.toString()); } catch { return; }
         if (x.type !== 'command') return;
         if (x.kind === 'desk' && x.value.action === 'stop') stopped.push(x.value.desk);
+        else if (x.kind === 'desk') started.push(x.value.desk);
         c.send(frame('ack', { id: x.id, data: x.kind === 'desk' ? { running: x.value.action !== 'stop', kind: 'browser', width: 1280, height: 800 } : { format: 'jpeg', width: 1280, height: 800, content_b64: '/9j/' } }));
     });
     const beat = setInterval(() => { try { c.send(frame('heartbeat', { t: Date.now() })); } catch { /* closed */ } }, Math.max(100, Math.floor(config.heartbeat_ms / 2)));
@@ -108,6 +110,26 @@ const { loadConfig } = require('../server/config');
         assert.deepStrictEqual(both.map((r) => r.status).sort(), [201, 409], both.map((r) => r.text).join('\n'));
         busy(both.find((r) => r.status === 409), 1, 1);
         for (const [who, name] of [[bob, 'bob'], [carol, 'carol'], [dave, 'dave']]) await t.call('DELETE', `/api/v1/machines/${machine}/desk-leases/desk-q-${name}`, asRun(who));
+        await t.db.query('DELETE FROM desk_queue');
+    });
+
+    await check('job-starts-before-lock: a job written after the room was read, before the lease locks the machine, still holds a whole desk', async () => {
+        assert.deepStrictEqual([(await host(bob)).free, await t.domain.deskLeases.cost(machine)], [2, 0]);
+        // The job is written and committed between the route's look at the room and the lease's lock (one desk: max_desks 1).
+        const create = t.domain.deskLeases.create;
+        t.domain.deskLeases.create = async (args) => {
+            t.domain.deskLeases.create = create;
+            await t.db.query(`INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at)
+                VALUES ($1, $2, 'prj_x', $3, 'self', 'linux', '{}'::jsonb, 'running', $4, $4)`, ['job_01J8Z3V9Q6N1X2Y3Z4A5B6CQ03', machine, `user:${alex.subject}`, Date.now()]);
+            return create(args);
+        };
+        const before = started.length;
+        try {
+            busy(await lease(bob), 1, 1);
+        } finally { t.domain.deskLeases.create = create; }
+        assert.strictEqual(started.length, before, 'no desk is started');
+        assert.strictEqual(await t.domain.deskLeases.get(machine, 'desk-q-bob'), null);
+        await t.db.query("UPDATE run_jobs SET state = 'succeeded', exit_reason = 'exited', exit_code = 0 WHERE id = $1", ['job_01J8Z3V9Q6N1X2Y3Z4A5B6CQ03']);
         await t.db.query('DELETE FROM desk_queue');
     });
 
