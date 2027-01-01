@@ -16,8 +16,9 @@ const { parseOrigins } = require('../browser-origins');
  *
  * A machine takes a lease when it is the person's own and its owner turned on "Let my agent use this computer", or when
  * its owner offers its desks to other people (shared_desks) and its Link runs every desk in its own sandbox (describe
- * desk.isolation "sandbox", Link v0.32.0). Anything else is 404, never confirmed to exist. A leased desk is the
- * session's alone: the machine's own routes refuse it (api/v1.js), and on a shared host nothing but browser desks runs.
+ * desk.isolation "sandbox", Link v0.32.0), and it lets everybody's jobs use its internet connection. Anything else is
+ * 404, never confirmed to exist. A leased desk is the session's alone: the machine's own routes refuse it (api/v1.js),
+ * and on a shared host nothing but browser desks runs.
  */
 const express = require('express');
 const { validate } = require('openvibe-contracts');
@@ -79,6 +80,9 @@ function router({ domain, apiAuth, hub, config = {}, limit = (req, res, next) =>
         // (the owner's computers on ov-node-01 never drew a frame: Network answered 404 for the desk's plan).
         if (owner === subject && device.agent_computer) return { device, shared: false, trust: 'user-owned', offered, kinds, sandboxed: sandboxed(offered) };
         if (!sandboxed(offered)) return null;
+        // A desk browses through the machine's internet connection: another person's only where its owner chose
+        // "for everybody's jobs" (../machine-network.js). Turned back to "only yours", a live lease is gone on its next use.
+        if (!require('../machine-network').othersMayUse(device)) return null;
         const lent = kinds.filter((k) => (k === 'desktop' ? device.shared_desktops : device.shared_desks));
         if (!lent.length) return null;
         return { device, shared: true, trust: device.official ? 'first-party' : 'community', offered, kinds: lent };

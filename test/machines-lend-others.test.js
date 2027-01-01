@@ -56,6 +56,8 @@ process.env.BOT_SANDBOX_KEY = process.env.BOT_SANDBOX_KEY || 'a-test-sandbox-key
     const worker = await machine(alex, { worker: WORKER(false) });
     const desks = await machine(alex, { computer: { desk: DESK(['browser', 'desktop']) } });
     const browsersOnly = await machine(alex, { computer: { desk: DESK(['browser']) } });
+    // A lent desk browses through the machine's connection: alex lets everybody's jobs use it (server/machine-network.js).
+    for (const m of [desks, browsersOnly]) await t.domain.machines.setNetworkFor(m.deviceId, 'everyone');
 
     await check('"Run other people\'s jobs" turns on only where the Link serves other people', async () => {
         const off = await t.call('POST', `/api/v1/machines/${worker.deviceId}/shared-jobs`, { user: alex, body: { on: true } });

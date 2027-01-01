@@ -64,7 +64,9 @@ function sameRequest(row, job) {
     const ended = inputRefs.endedOf(row);
     return canonical({ ...row.job, args: identity(row.job.args, ended) }) === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, ended)) });
 }
-const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
+const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs, network_for, official_by FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
+// Whose jobs may use the machine's internet connection, its owner's choice (../machine-network.js).
+const machineNetwork = require('../machine-network');
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
 /** The person a job is for (`user:usr_…` → usr_…), or null for a service's or nobody's. */
@@ -149,6 +151,9 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     const owner = await ownerOfDevice(db, device);
     const person = personOf(subject);
     if (!owner || !person || (person !== owner && !servesOthers(device))) fail(403, 'bot.not_owner', "a person's machine runs only that person's own jobs, unless its owner lends it");
+    // Another person's job that asks for a network goes out through the machine's connection only where its owner chose
+    // "for everybody's jobs" (network_for): checked here at every hand-out, and again on a reconnect (onConnect).
+    if (person !== owner && machineNetwork.needsNetwork(job) && !machineNetwork.othersMayUse(device)) fail(403, 'bot.network_owner_only', machineNetwork.REFUSED);
     // A skill job needs the Link's isolated job sandbox (v0.56.0 and later). An older Link, or one whose version
     // was never read, cannot have it: the job is refused here, with the words the person needs.
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
@@ -250,6 +255,11 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Another person's job goes out marked, and only while the machine still lends itself.
             const other = personOf(row.subject) !== owner;
             if (other && !servesOthers(device)) { await store.markRefused(db, row.id, 'bot.not_owner', now()); continue; }
+            // The owner may have kept the connection to their own jobs while this one waited: it is not sent, and says why.
+            if (other && machineNetwork.needsNetwork(row.job) && !machineNetwork.othersMayUse(device)) {
+                await store.markRefused(db, row.id, 'bot.network_owner_only', now(), null, machineNetwork.REFUSED);
+                continue;
+            }
             // A job whose inline input copy is gone (its ttl ran out, or it went with the account) is never sent without it:
             // a Link that reads only that copy would run it, metered, on no input.
             if (inputRefs.inlineGone(row)) { await store.markRefused(db, row.id, 'bot.input_gone', now()); continue; }

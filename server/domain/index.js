@@ -956,8 +956,9 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         // A rental is OpenVibe's own desk host for other people from its first minute: agents may use it, it lends browser
         // desks, it is official (first-party trust) and it hosts desks (Run places pool sessions there).
         if (inserted && rental) {
+            // It stands in a data centre: everyone's jobs may use its internet connection (server/machine-network.js).
             await db.maybe(`UPDATE devices SET agent_computer = true, shared_desks = true, official = true, official_at = $2, official_by = 'svc:run',
-                roles = '["desks.host"]'::jsonb, updated_at = $2 WHERE id = $1`, [inserted.id, at]);
+                roles = '["desks.host"]'::jsonb, network_for = 'everyone', updated_at = $2 WHERE id = $1`, [inserted.id, at]);
         }
         changed();
         return (rental && inserted ? await db.maybe('SELECT * FROM devices WHERE id = $1', [inserted.id]) : inserted)
@@ -1135,6 +1136,10 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     /** Run other people's jobs on this machine, or stop (Link v0.65.0 worker.serve_others; the checks are the caller's). */
     async function setSharedJobs(deviceId, value) {
         return db.maybe('UPDATE devices SET shared_jobs = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, !!value, iso(now())]);
+    }
+    /** Whose jobs may use this machine's internet connection: 'owner' or 'everyone' (the owner check is the caller's). */
+    async function setNetworkFor(deviceId, value) {
+        return db.maybe('UPDATE devices SET network_for = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, value, iso(now())]);
     }
     /** Every live machine whose owner lends its browser desks or desktops to other people (Run's placement; the live checks are the caller's). */
     async function listSharedDesks() {
@@ -2068,7 +2073,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         pairing: { create: createPairingCode, redeem, prune: prunePairingCodes, installerCommand, driverForProfile, whipUrl, onPaired },
         devices: { byCredential, bindNode, issuePublishKey, revokeVideo, updateDeclared, setSpecs, setFleet, revokeNode, ensureServerDevice, get: getDevice, listForRobot: listDevicesForRobot, rotate: rotateDevice, revoke: revokeDevice, revokeByNode, touchSeen, setOnline, ownerOf, onChange,
             recordFirstRun, firstRunOf, firstRunFunnel },
-        machines: { setOfficial, listSharedNodes, mint: mintMachine, mintRental, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
+        machines: { setOfficial, listSharedNodes, mint: mintMachine, mintRental, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, setNetworkFor, listSharedDesks,
             setRoles: setMachineRoles, rename: renameMachine, runningJobs, recentJobs, reportStatus: reportMachineStatus,
             screen: { key: screenKey, liveKey: liveScreenKey, live: screenLive, end: screenEnd, archive: screenArchive } },
         phone: { mint: mintPhone, ref: phoneRef },
