@@ -104,6 +104,27 @@ const { boot, check, done } = require('./helpers/app');
             assert.deepStrictEqual(presses.at(-1), { n: 6, key: 'a', name: 'Two lines here' });
         });
 
+        await check('reset-after-window: the owner resets while the reader is away, after more presses than it keeps: the press after it plays once', async () => {
+            // Eight different words: chat lets go of a key a moment later, and the same key again before that is still held.
+            for (const [i, word] of ['up', 'down', 'left', 'right', 'a', 'map', 'inventory', 'exit'].entries()) {
+                const before = presses.length;
+                const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word, relay: { platform: 'rs', name: 'viewer-two' } } });
+                assert.strictEqual(r.json.ok, true, r.text);
+                await until(() => presses.length > before, `press ${7 + i} played`);
+            }
+            assert.strictEqual(presses.at(-1).n, 14, 'the slots it keeps now hold 3 to 14');
+            const count = presses.length, before = states.length;
+            t.hub.closeWatchers(robot.id, 'test: the line dropped');
+            await until(() => states.slice(before).includes('closed'), 'closed');
+            const reset = await t.call('POST', `/api/v1/robots/${robot.id}/stage/actions`, { user: creator, body: { action: 'reset' } });
+            assert.strictEqual(reset.status, 200, reset.text);
+            const r = await t.call('POST', `/api/v1/robots/${robot.id}/stage/chat`, { token: live, body: { word: 'b', relay: { platform: 'rs', name: 'viewer-two' } } });
+            assert.strictEqual(r.json.ok, true, r.text);
+            await until(() => states.slice(before).includes('connected'), 'connected again');
+            await until(() => presses.length > count, 'the press after the reset played');
+            assert.deepStrictEqual(presses.slice(count).map((p) => [p.n, p.key]), [[1, 'b']]);
+        });
+
         await check('the guide gives every step in order, one command each, with no key or token in it', async () => {
             const md = await (await fetch(`${t.base}/docs/stage.md`)).text();
             const part = md.slice(md.indexOf('## Keys for a show that runs elsewhere'), md.indexOf('## API'));
@@ -161,6 +182,46 @@ const { boot, check, done } = require('./helpers/app');
             take(hudOf(copy));
             assert.deepStrictEqual(got, ['1:up:p0', '2:up:p1', '3:up:p2', '4:up:p3', '5:up:p4', '4:left:q0', '5:left:q1',
                 '1:b:r0', '2:b:r1', '3:b:r2', '1:a:s0', '2:a:s1', '3:a:s2', '4:a:s3']);
+        });
+        await check('reset-after-window: 11, 12 or 13 presses, a reset while away, one B: that B plays once, its frame again plays nothing', async () => {
+            for (const before of [11, 12, 13]) {
+                const w = {};
+                game.init(w);
+                const got = [];
+                const take = reader({ press: (p) => got.push(`${p.n}:${p.key}`) });
+                take(hudOf(w));
+                for (let i = 0; i < before; i++) { tap(w, `p${i}`, 'up'); take(hudOf(w)); }
+                got.length = 0;
+                game.owner(w, 'reset', {}, { now: 5000, random: Math.random });
+                tap(w, 'r0', 'b');
+                take(hudOf(w));
+                take(hudOf(w));
+                assert.deepStrictEqual(got, ['1:b'], `after ${before} presses`);
+            }
+        });
+        await check('a restart from a copy taken before the reset: the copy\'s old presses stay played, a new one plays', async () => {
+            const w = {};
+            game.init(w);
+            const got = [];
+            const take = reader({ press: (p) => got.push(`${p.n}:${p.key}`) });
+            take(hudOf(w));
+            for (let i = 0; i < 13; i++) { tap(w, `p${i}`, 'up'); take(hudOf(w)); }
+            const copy = JSON.parse(JSON.stringify(w));
+            game.owner(w, 'reset', {}, { now: 6000, random: Math.random });
+            tap(w, 'r0', 'b');
+            take(hudOf(w));
+            tap(copy, 'q0', 'left');   // Bot came back from the copy, and a viewer pressed before the reader looked
+            take(hudOf(copy));
+            take(hudOf(copy));
+            assert.deepStrictEqual(got.slice(13), ['1:b', '14:left']);
+        });
+        await check('a game without g (code copied before this) that takes one on: its old presses stay played', async () => {
+            const got = [];
+            const take = reader({ press: (p) => got.push(`${p.n}:${p.key}`) });
+            const slots = (from, to) => Object.fromEntries(Array.from({ length: to - from + 1 }, (_, i) => [`p${i + 1}`, `${from + i}|up|x`]));
+            take({ n: 13, ...slots(2, 13) });
+            take({ n: 14, g: 'new', ...slots(3, 14) });
+            assert.deepStrictEqual(got, ['14:up']);
         });
     } finally {
         if (feed) feed.stop();

@@ -829,24 +829,29 @@ const feed = listen('rob_…', {
 
 ### The feed itself
 
-The reader is about 60 lines. This is all it does, if you write your own.
+The reader is about 80 lines. This is all it does, if you write your own.
 - Open `wss://openvibe.bot/watch` and send `{"type":"join","robot_id":"rob_…"}`.
 - Bot answers `joined`, then a `stage` frame with the game's view in `game.view`, then a `stage_view` frame with
   `view` each time the view changes.
 - The presses are in the view's `hud`:
-  - `n`: how many presses there have been so far.
+  - `g`: this run of numbers. It changes when the owner resets the stage, and the numbers start again at 1.
+  - `n`: how many presses there have been so far in this run.
   - `p1` to `p12`: the last twelve presses, oldest first, each `"<number>|<key>|<name>"` (for example `"7|up|…"`).
   - `h_up`, `h_down`, `h_left`, `h_right`, `h_a`, `h_b`: how many people hold that key now.
 - A key held down is one press until it is let go. A word in the stream's chat (`!left`, `!map`) is a press too.
 
 ### A new press or an old one, after a reconnect
 
-On every new connection the first `stage` frame repeats the last twelve presses. Keep `n` from the last frame and the
-slots it had, and play a slot when its number is higher than that `n`, or when the slot you kept under the same
-number says something else.
+On every new connection the first `stage` frame repeats the last twelve presses. For each `g`, keep `n` from its
+last frame and the slots it had, and play a slot when its number is higher than that `n`, or when the slot you kept
+under the same number says something else.
 - The first frame you ever get: take its `n` as the start, and play nothing from it.
-- The same number with another slot: numbers came round again. The owner reset the stage, or Bot started again from
-  its last copy of the game (taken every 30 seconds). That press is new.
+- A `g` you have not seen: the owner reset the stage. Every press in it is new, even one numbered below the `n` you
+  kept, and even after the twelve slots you kept hold only higher numbers.
+- The same `g` and the same number with another slot: numbers came round again. Bot started again from its last copy
+  of the game (taken every 30 seconds). That press is new.
+- The same `g` again after another one (Bot started from a copy taken before a reset): compare with what you kept
+  for that `g`, so its old presses stay played.
 - `n` more than 12 above the number you kept: more than twelve presses came while you were away, and the oldest of
   them are gone.
 - Split a slot at its first two `|`. The rest is the name, and it never holds a `|` or a line break.

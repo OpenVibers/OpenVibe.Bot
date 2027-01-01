@@ -15,10 +15,17 @@ const KEYS = ['up', 'down', 'left', 'right', 'a', 'b'];
 const SLOTS = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
 
 function reader({ press = () => {}, held = () => {} } = {}) {
-    let seen = null, last = '', lines = new Map(); // the highest number seen; each number's line in the last look
+    // Each run of numbers (hud.g, new after a reset) keeps the highest number seen and each number's line in its last look.
+    let last = '', at = null, first = true;
+    const runs = new Map();
     return (hud) => {
         if (!hud || typeof hud.n !== 'number') return;
-        if (seen === null) seen = hud.n; // the first look: nothing old is played
+        const g = typeof hud.g === 'string' ? hud.g : null;
+        let run = runs.get(g);
+        if (!run && first) run = { seen: hud.n, lines: new Map() };       // the first look: nothing old is played
+        else if (!run && at === null && runs.has(null)) { run = runs.get(null); runs.delete(null); } // took on a g: same numbers
+        else if (!run) run = { seen: 0, lines: new Map() };               // a new run: every press kept under it is new
+        first = false;
         const here = new Map();
         SLOTS.forEach((slot) => {
             // [\s\S], not a dot: a name may hold a line break, and its press still counts.
@@ -26,12 +33,16 @@ function reader({ press = () => {}, held = () => {} } = {}) {
             if (!m) return;
             const n = Number(m[1]);
             here.set(n, hud[slot]);
-            // Above the highest seen: new. At or below it with another line under that number: the stage was reset, or
-            // Bot started again from an older copy, and numbers came round again: new too.
-            if (n > seen || (lines.has(n) && lines.get(n) !== hud[slot])) press({ n, key: m[2], name: m[3] });
+            // Above the highest seen in this run: new. At or below it with another line under that number: Bot started
+            // again from an older copy (or a game without g was reset) and numbers came round again: new too.
+            if (n > run.seen || (run.lines.has(n) && run.lines.get(n) !== hud[slot])) press({ n, key: m[2], name: m[3] });
         });
-        lines = here;
-        seen = hud.n;
+        run.lines = here;
+        run.seen = hud.n;
+        runs.delete(g);
+        runs.set(g, run);
+        if (runs.size > 8) runs.delete(runs.keys().next().value); // the oldest runs are forgotten
+        at = g;
         const now = Object.fromEntries(KEYS.map((k) => [k, Number(hud[`h_${k}`]) || 0]));
         const text = JSON.stringify(now);
         if (text !== last) { last = text; held(now); }
