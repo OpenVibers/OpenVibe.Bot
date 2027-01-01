@@ -74,10 +74,11 @@ const markPlaced = (db, id, at) => db.exec(dropping(`UPDATE run_jobs SET state =
  * The Link refused it (nack), or Bot stopped sending it: failed, ended, nothing to meter. `nackedBy` is the device whose
  * Link refused it: that Link remembers the answer and gives it again to the same id, so it is never asked again.
  */
-const markRefused = (db, id, faultCode, at, nackedBy = null) => db.exec(dropping(
+const markRefused = (db, id, faultCode, at, nackedBy = null, detail = null) => db.exec(dropping(
     `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3,
+            fault_detail = COALESCE($5::text, fault_detail),
             nacked_by = CASE WHEN $4::text IS NULL OR $4::text = ANY(nacked_by) THEN nacked_by ELSE array_append(nacked_by, $4::text) END
-     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL RETURNING id`), [id, faultCode, at, nackedBy]);
+     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL RETURNING id`), [id, faultCode, at, nackedBy, detail]);
 /**
  * The Link faults that refuse a job before it is admitted and say "not now": `not_ready` (its worker.caps.max_jobs
  * are running, "worker busy", or its config has not arrived) and `shutting_down`. Nothing of such a job ever ran.
@@ -85,9 +86,10 @@ const markRefused = (db, id, faultCode, at, nackedBy = null) => db.exec(dropping
 const BUSY_FAULTS = ['not_ready', 'shutting_down'];
 /**
  * Bot's own refusals of a queued job on a reconnect (dispatch.js onConnect): the device no longer advertises the class,
- * or no longer lends itself. Bot never had an answer from the Link: it may hold the job if it was sent.
+ * no longer lends itself, or its owner keeps its internet connection to their own jobs. Bot never had an answer from
+ * the Link: it may hold the job if it was sent.
  */
-const BOT_FAULTS = ['bot.class_unadvertised', 'bot.not_owner'];
+const BOT_FAULTS = ['bot.class_unadvertised', 'bot.not_owner', 'bot.network_owner_only'];
 const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
 /**
  * A job refused before it started, taken back to `queued` for `nodeId` with the request's own body (an ended row may

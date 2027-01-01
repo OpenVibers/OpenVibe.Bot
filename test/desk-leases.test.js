@@ -63,6 +63,9 @@ const { boot, check, done } = require('./helpers/app');
         await t.domain.machines.setAgentComputer(own.deviceId, true);
         await t.domain.machines.setSharedDesks(host.deviceId, true);
         await t.domain.machines.setSharedDesks(plain.deviceId, true);   // set behind the web check: still never offered
+        // A desk browses through the host's connection: the owner lets everybody's jobs use it (server/machine-network.js).
+        await t.domain.machines.setNetworkFor(host.deviceId, 'everyone');
+        await t.domain.machines.setNetworkFor(plain.deviceId, 'everyone');
         hosts = (await t.call('GET', '/api/v1/desk-hosts', asRun(bob.subject))).json.hosts;
         const by = Object.fromEntries(hosts.map((h) => [h.machine_id, h]));
         assert.deepStrictEqual(Object.keys(by).sort(), [host.deviceId, own.deviceId].sort(), 'never a host that does not sandbox its desks');
