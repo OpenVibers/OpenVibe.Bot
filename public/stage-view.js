@@ -352,7 +352,7 @@
             if (was === 'key' || was === 'button') { refused(m.id, m.error); return; }
             if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return;
         }
-        if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
+        if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); const words = hintOf(frame.game); if (words) toast(words); }
         if (was === 'leave') { playing = false; leftHere = true; renderChrome(); }
         if (was === 'move') toast('Done');
         if (was === 'vote') toast('Voted');
@@ -1056,13 +1056,31 @@
         for (const k of [...down]) key(k, false);
         for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
     }
+    /** The keys the pad draws, for renderPad and the join hint alike. */
+    function padKeys(touch) {
+        const input = inputOf();
+        // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
+        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
+        return keys;
+    }
+    /**
+     * The hint on joining (12-31: "Arrow keys or WASD steer" on a phone): a touch screen gets the game's words for touch
+     * (meta.tap_touch), else "Use the keys below." when it draws keys there, else its one hint (meta.tap).
+     */
+    function hintOf(game) {
+        if (!game) return '';
+        if (coarse()) {
+            if (game.tap_touch) return game.tap_touch;
+            if (padKeys(true).length || buttonsOf().length) return 'Use the keys below.';
+        }
+        return game.tap || '';
+    }
     function renderPad() {
         if (!chrome) return;
         let pad = chrome.querySelector('.stage-pad');
         const input = inputOf();
         const touch = coarse();
-        // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
-        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
+        const keys = padKeys(touch);
         const buttons = buttonsOf();
         if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnDown.clear(); tellKeys(); return; }
         if (pad) { syncButtons(); paintKeys(); placePad(); return; }   // placePad tells the page
@@ -1128,6 +1146,7 @@
         const inRoom = need > 0 && room >= need + 8;
         if (inRoom !== layer.classList.contains('has-keys-room')) { layer.classList.toggle('has-keys-room', inRoom); L = layer.getBoundingClientRect(); P = pad.getBoundingClientRect(); }
         if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
+        placeToast();
         tellKeys(need);   // the phone turned: the keys may need another height
     }
     // The highest strip Live gives the keys (OpenVibe.Live bot-embed.js KEYS_MAX): a taller ask is cut to it.
@@ -1320,6 +1339,7 @@
             else { mine.classList.remove('is-placed'); Object.assign(mine.style, { left: '', top: '', right: '', bottom: '', transform: '' }); }
         }
         placePad();
+        placeToast();
     }
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
     let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px
@@ -1628,7 +1648,15 @@
         });
     }
     // ── This viewer's own line: their numbers, and the moves the game offers them (Shrimp Quest's upgrades) ──────────
+    /**
+     * Your card or chip, then the hint once more: a card that comes, grows or goes while the hint is up (a stage_view that
+     * offers your first move, 12-31) moves it, and the hint keeps clear of it as it does of the rest (placeToast).
+     */
     function renderYou() {
+        drawYou();
+        placeToast();
+    }
+    function drawYou() {
         if (!chrome) return;
         let card = chrome.querySelector('.stage-you');
         const game = frame && frame.game;
@@ -1779,8 +1807,48 @@
         let t = chrome.querySelector('.stage-toast');
         if (!t) { t = el('p', 'stage-toast', { role: 'status' }); chrome.append(t); }
         t.textContent = text;
+        placeToast();
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => { if (t) t.remove(); }, 3200);
+    }
+
+    /**
+     * The toast keeps clear of everything a viewer presses (12-31: the join hint lay over the page's Drive button): the
+     * bar's chips, your card, the keys and their line, and the page's own controls, measured as fitBar measures them.
+     * It starts at the top and steps down under whatever it meets; with no free place it takes the one it covers least.
+     */
+    const CLEAR = 'button, a[href], [role="button"], .stage-chip, .stage-pad-line:not([hidden]) > span';
+    function placeToast() {
+        const t = chrome && chrome.querySelector('.stage-toast');
+        const box = t && t.offsetParent;
+        if (!box) return;
+        t.style.top = '';
+        const L = box.getBoundingClientRect();
+        if (!L.height) return;
+        const blocks = [];
+        for (const x of doc.querySelectorAll('[data-bot-hit], .stage-error')) {
+            if (x === hit || x.hidden || x.classList.contains('stage-sheet') || x.getClientRects().length === 0) continue;
+            // The game's strips (the bar, the pad, a deck) count by what is in them, not their empty width.
+            const parts = layer && layer.contains(x) && !x.matches('.stage-you, .stage-me, .stage-error') && x.querySelector(CLEAR) ? x.querySelectorAll(CLEAR) : [x];
+            for (const n of parts) {
+                const r = n.getBoundingClientRect();
+                if (r.width && r.height && !(r.width >= L.width * 0.9 && r.height >= L.height * 0.5)) blocks.push(r);
+            }
+        }
+        const meets = (r) => blocks.filter((b) => b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom);
+        const covered = (r) => meets(r).reduce((a, b) => a + (Math.min(b.right, r.right) - Math.max(b.left, r.left)) * (Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top)), 0);
+        let top = 10; let best = null;
+        for (let i = 0; i < 12; i++) {
+            t.style.top = `${top}px`;
+            const r = t.getBoundingClientRect();
+            if (r.bottom > L.bottom - 4 && i) break;
+            const hits = meets(r);
+            if (!hits.length) return;
+            const c = covered(r);
+            if (!best || c < best.c) best = { top, c };
+            top = Math.round(Math.max(...hits.map((b) => b.bottom)) - L.top + 8);
+        }
+        t.style.top = `${best ? best.top : 10}px`;
     }
 
     // ── The other elements: text, stats, meters, pictures, buttons ───────────────────────────────────────────────

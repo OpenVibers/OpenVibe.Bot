@@ -310,6 +310,7 @@ meta: {
   tick_hz: 12,                        // 2 to 20
   join: 'Pick your critter',          // the picker's title
   tap: 'Tap to move',                 // the hint shown when a viewer joins
+  tap_touch: 'Tap the arrows below',  // optional: the same hint for a phone or tablet (up to 120 characters)
   picker: 'sprite',                   // or 'swatch': plain colours (a paint game); or 'none': no picker, Play joins at once
   styles: ['blob', 'fish'],           // the characters to pick from, when no option lists them (below)
   art: { blob: { … } },               // the characters' drawn looks: see Characters
@@ -332,6 +333,11 @@ filling), so `x` and `y` from 0 to 1 are its edges on every screen. `area: 'fill
 bars too, for a game that is a frame around everything. `bleed` lets art drawn a little outside 0 to 1 (a cockpit's frame
 at `x: -0.03`) show past the edges instead of being cut there. In OBS, the overlay link takes `?fill=1` (the whole
 source) or `?aspect=16:9`; with no stream under it (the play page) the game sits on its `backdrop`.
+
+**The hint.** `tap` is shown for a few seconds when a viewer joins, clear of every button, including a viewer's card
+that comes while it is up (their first move in a later view). On a touch screen
+`tap_touch` is shown instead; a game that draws keys there and says no `tap_touch` gets "Use the keys below.", so a
+phone is never told about arrow keys it does not have.
 
 `input` defaults to `{ tap: true, aim: false, keys: [] }`. `a` and `b` name the A and B buttons on a phone's pad (the
 direction keys show on a phone only when the game takes no taps).
