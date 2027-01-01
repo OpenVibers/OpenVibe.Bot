@@ -843,13 +843,16 @@ The reader is about 80 lines. This is all it does, if you write your own.
 ### A new press or an old one, after a reconnect
 
 On every new connection the first `stage` frame repeats the last twelve presses. For each `g`, keep `n` from its
-last frame and the slots it had, and play a slot when its number is higher than that `n`, or when the slot you kept
-under the same number says something else.
+last frame and the slot you saw under each number (the last thousand or so, not only the last frame's twelve), and
+play a slot when its number is higher than that `n`, or when the slot you kept under the same number says something
+else.
 - The first frame you ever get: take its `n` as the start, and play nothing from it.
 - A `g` you have not seen: the owner reset the stage. Every press in it is new, even one numbered below the `n` you
   kept, and even after the twelve slots you kept hold only higher numbers.
 - The same `g` and the same number with another slot: numbers came round again. Bot started again from its last copy
   of the game (taken every 30 seconds). That press is new.
+- The same `g` with `n` below the `n` you kept: Bot started again from that copy, and a slot under a number you kept
+  nothing for came after it. That press is new too; a slot the same as the one you kept stays played.
 - The same `g` again after another one (Bot started from a copy taken before a reset): compare with what you kept
   for that `g`, so its old presses stay played.
 - `n` more than 12 above the number you kept: more than twelve presses came while you were away, and the oldest of

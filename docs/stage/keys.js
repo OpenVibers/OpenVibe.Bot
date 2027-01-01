@@ -13,9 +13,11 @@
  */
 const KEYS = ['up', 'down', 'left', 'right', 'a', 'b'];
 const SLOTS = Array.from({ length: 12 }, (_, i) => `p${i + 1}`);
+const KEEP = 1024; // lines remembered per run: more than fit in the 30 s between Bot's copies of the game
 
 function reader({ press = () => {}, held = () => {} } = {}) {
-    // Each run of numbers (hud.g, new after a reset) keeps the highest number seen and each number's line in its last look.
+    // Each run of numbers (hud.g, new after a reset) keeps the highest number seen and the line it saw under each of its
+    // last KEEP numbers, not only those of its last look: after Bot starts again from an older copy, an old press is known.
     let last = '', at = null, first = true;
     const runs = new Map();
     return (hud) => {
@@ -26,18 +28,22 @@ function reader({ press = () => {}, held = () => {} } = {}) {
         else if (!run && at === null && runs.has(null)) { run = runs.get(null); runs.delete(null); } // took on a g: same numbers
         else if (!run) run = { seen: 0, lines: new Map() };               // a new run: every press kept under it is new
         first = false;
-        const here = new Map();
+        // n below the highest seen in this run: Bot started again from an older copy (or a game without g was reset),
+        // and a press under a number not remembered came after that copy.
+        const back = hud.n < run.seen;
         SLOTS.forEach((slot) => {
             // [\s\S], not a dot: a name may hold a line break, and its press still counts.
             const m = /^(\d+)\|([a-z0-9_-]{1,24})\|([\s\S]*)$/.exec(hud[slot] || '');
             if (!m) return;
             const n = Number(m[1]);
-            here.set(n, hud[slot]);
-            // Above the highest seen in this run: new. At or below it with another line under that number: Bot started
-            // again from an older copy (or a game without g was reset) and numbers came round again: new too.
-            if (n > run.seen || (run.lines.has(n) && run.lines.get(n) !== hud[slot])) press({ n, key: m[2], name: m[3] });
+            const had = run.lines.get(n);
+            // Above the highest seen in this run: new. At or below it with another line under that number, or none when
+            // the count went back: numbers came round again, new too.
+            if (n > run.seen || (had !== undefined ? had !== hud[slot] : back)) press({ n, key: m[2], name: m[3] });
+            run.lines.delete(n);
+            run.lines.set(n, hud[slot]);
         });
-        run.lines = here;
+        while (run.lines.size > KEEP) run.lines.delete(run.lines.keys().next().value);
         run.seen = hud.n;
         runs.delete(g);
         runs.set(g, run);

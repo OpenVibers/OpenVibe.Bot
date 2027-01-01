@@ -215,6 +215,25 @@ const { boot, check, done } = require('./helpers/app');
             take(hudOf(copy));
             assert.deepStrictEqual(got.slice(13), ['1:b', '14:left']);
         });
+        await check('a restart from a copy of the same run, taken after press 1: a press before the reader looks again plays once', async () => {
+            // Bot crashed (a graceful stop keeps its last world) and kept the world of the same revision: the same g.
+            const w = {};
+            game.init(w, { now: 7000, random: Math.random });
+            const got = [];
+            const take = reader({ press: (p) => got.push(`${p.n}:${p.key}:${p.name}`) });
+            take(hudOf(w));
+            tap(w, 'p0', 'up'); take(hudOf(w));
+            const copy = JSON.parse(JSON.stringify(w));   // Bot's world snapshot, after press 1
+            for (let i = 1; i < 14; i++) { tap(w, `p${i}`, 'up'); take(hudOf(w)); }
+            assert.strictEqual(hudOf(w).p1.split('|')[0], '3', 'the slots hold 3 to 14');
+            got.length = 0;
+            tap(copy, 'q0', 'b');   // a viewer presses B before the reader's first frame after the restart
+            assert.strictEqual(hudOf(copy).g, hudOf(w).g, 'the same run');
+            take(hudOf(copy));
+            take(hudOf(copy));      // the same frame again plays nothing
+            tap(copy, 'q1', 'a'); take(hudOf(copy));
+            assert.deepStrictEqual(got, ['2:b:q0', '3:a:q1'], 'press 1 stays played, B and the press after it play once');
+        });
         await check('a game without g (code copied before this) that takes one on: its old presses stay played', async () => {
             const got = [];
             const take = reader({ press: (p) => got.push(`${p.n}:${p.key}`) });
