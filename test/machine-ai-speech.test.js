@@ -96,6 +96,39 @@ async function startAi() {
             assert.deepStrictEqual(seen.at(-1).value, speech);
         });
 
+        await check('a read-aloud with an id of "" is refused like any command, every time, and never replays an ack', async () => {
+            for (const attempt of [1, 2]) {
+                const sentBefore = seen.length;
+                const r = await asOwner('', speech);
+                assert.deepStrictEqual([r.status, r.json.code], [422, 'bot.invalid_input'], `attempt ${attempt}: ${r.text}`);
+                assert.match(r.json.detail || '', /\/id/, 'the reason names the id');
+                assert.strictEqual(seen.length, sentBefore, 'nothing reached the Link');
+            }
+            // An exec with the same id of "" is refused too, never answered from a saved read-aloud ack.
+            const sentBefore = seen.length;
+            const r = await t.call('POST', `/api/v1/machines/${gpu.deviceId}/commands`, { user: alex, body: { id: '', kind: 'exec', value: { argv: ['true'] } } });
+            assert.deepStrictEqual([r.status, r.json.code, r.json.cached], [422, 'bot.invalid_input', undefined], r.text);
+            assert.strictEqual(seen.length, sentBefore, 'nothing reached the Link');
+        });
+
+        await check('a read-aloud with no id gets one made up, and a one-character id is kept; both are acked with their clip', async () => {
+            const sentBefore = seen.length;
+            const none = await t.call('POST', `/api/v1/machines/${gpu.deviceId}/commands`, { user: alex, body: { kind: 'ai', value: speech } });
+            assert.strictEqual(none.status, 200, none.text);
+            assert.deepStrictEqual([none.json.result, none.json.data && none.json.data.audio], ['ack', 'SUQzAA=='], none.text);
+            assert.ok(typeof none.json.id === 'string' && none.json.id.length > 0, 'a made-up id');
+            const one = await asOwner('s', speech);
+            assert.strictEqual(one.status, 200, one.text);
+            assert.deepStrictEqual([one.json.id, one.json.result, one.json.data && one.json.data.audio], ['s', 'ack', 'SUQzAA=='], one.text);
+            assert.strictEqual(seen.length, sentBefore + 2, 'each reached the Link once');
+        });
+
+        await check('a voice with a dot is one the contract takes', async () => {
+            const r = await asOwner('speech_dot_1', { ...speech, voice: 'af.bella' });
+            assert.deepStrictEqual([r.status, r.json.result], [200, 'ack'], r.text);
+            assert.strictEqual(seen.at(-1).value.voice, 'af.bella');
+        });
+
         await check('a speech value that breaks the shape is refused before it reaches the machine', async () => {
             const bad = [
                 { model: 'kokoro-82m', input: words },                                                        // no voice

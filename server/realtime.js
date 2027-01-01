@@ -165,6 +165,12 @@ function speechShapeError(value) {
     return null;
 }
 
+/** Whether a bot.command@1 validate() error is about the command's value: at /value, or the kind's if/then wrapper at the root. */
+function onValue(error) {
+    const path = String((error && error.path) || '/');
+    return path === '/value' || path.startsWith('/value/') || (path === '/' && /"then"/.test(String(error.message || '')));
+}
+
 function parseCookies(header) {
     const out = {};
     for (const part of String(header || '').split(';')) {
@@ -1642,11 +1648,15 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
                 }
                 const check = validate('bot.command@1', { v: 1, seq: 0, ts: 0, type: 'command', id, kind, value: checkedValue });
                 if (!check.valid) {
-                    // Read-aloud (above): the pinned contract refuses it, so its own $defs.ai_speech decides.
+                    // Read-aloud (above): the pinned contract refuses its value, so its own $defs.ai_speech decides the
+                    // value, and only the value: an error anywhere else (an id of "") still refuses it, as for any command.
+                    const errors = check.errors || [];
                     const isSpeech = kind === 'ai' && typeof checkedValue.input === 'string';
-                    const speechError = isSpeech ? speechShapeError(checkedValue) : null;
-                    if (!isSpeech || speechError) {
-                        const why = speechError || (check.errors && check.errors[0] && (check.errors[0].message || JSON.stringify(check.errors[0]))) || 'bad value';
+                    const envelopeError = isSpeech ? errors.find((e) => !onValue(e)) : null;
+                    const speechError = isSpeech && !envelopeError ? speechShapeError(checkedValue) : null;
+                    if (!isSpeech || envelopeError || speechError) {
+                        const why = speechError || (envelopeError && `${envelopeError.path} ${envelopeError.message}`)
+                            || (errors[0] && (errors[0].message || JSON.stringify(errors[0]))) || 'bad value';
                         return refuse('bot.invalid_input', `invalid ${kind}: ${why}`.slice(0, 300));
                     }
                 }
