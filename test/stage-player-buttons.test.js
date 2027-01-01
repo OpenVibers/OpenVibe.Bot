@@ -110,7 +110,7 @@ const GAME = `module.exports = {
 
         await check('the viewer: the pad on every screen, 1 to 6 on a keyboard, a lit toggle', async () => {
             const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-view.js'), 'utf8');
-            assert.match(js, /const keys = \(input\.keys \|\| \[\]\)\.filter\(\(k\) => !touch \|\| k === 'a' \|\| k === 'b' \|\| \(input\.tap === false && !input\.aim\)\);/, 'a phone keeps its picture; a computer draws every key (12-31)');
+            assert.match(js, /const keys = \(input\.keys \|\| \[\]\)\.filter\(\(k\) => !touch \|\| k === 'a' \|\| k === 'b' \|\| keysOnly\(\)\);/, 'a phone keeps its picture; a computer draws every key (12-31)');
             assert.match(js, /if \(!\(frame && frame\.game && playing && \(keys\.length \|\| buttons\.length\)\)\)/, 'buttons on a computer too');
             assert.match(js, /const digit = \/\^Digit\(\[1-6\]\)\$\/\.exec\(e\.code \|\| ''\);/, '1 to 6');
             assert.match(js, /function btnOn\(key\) \{ return you && Array\.isArray\(you\.on\) \? you\.on\.includes\(key\) : !!btnLocal\.get\(key\); \}/, 'the game\'s word first');
