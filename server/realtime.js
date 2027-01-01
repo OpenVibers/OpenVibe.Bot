@@ -27,7 +27,7 @@ const jwt = require('jsonwebtoken');
 const { createControlTickets, ticketFromProtocols, PROTOCOL: TICKET_PROTOCOL } = require('./control-tickets');
 const { createCrowd } = require('./crowd/session');
 const { createCustomMixers } = require('./crowd/custom');
-const { capabilities, ids, validate } = require('openvibe-contracts');
+const { capabilities, ids, validate, schema } = require('openvibe-contracts');
 const { json, iso, prefixedId } = require('./util');
 const crypto = require('crypto');
 const { userPrincipal, verifyService, verifyLink, isLinkToken, PRINCIPAL_SUB, decodePayload } = require('./api/auth');
@@ -132,6 +132,37 @@ function aiMeterMeta(value) {
         operation: typeof value.input === 'string' ? 'speech' : Array.isArray(value.input) ? 'embedding' : 'chat',
         ...(typeof value.task === 'string' && value.task ? { task: value.task.slice(0, 200) } : {}),
     };
+}
+
+// The pinned bot.command@1 carries read-aloud as $defs.ai_speech, but its `ai` value takes only chat and
+// embeddings, so validate() refuses a string input for missing messages. The projections above are ready
+// for speech, so a string-input value is checked against that declared shape (model, input, voice, and an
+// optional speed) until a pin moves it into the ai value, where validate() accepts it on its own.
+/** Why a speech value breaks $defs.ai_speech, or null when it follows it. Every limit comes from the contract. */
+function speechShapeError(value) {
+    const commandSchema = schema('bot.command@1');
+    const def = commandSchema.$defs && commandSchema.$defs.ai_speech;
+    if (!def || !value || typeof value !== 'object' || Array.isArray(value)) return 'speech is not in the pinned contract';
+    for (const key of def.required || []) if (!Object.hasOwn(value, key)) return `must have required property '${key}'`;
+    if (def.additionalProperties === false) {
+        for (const key of Object.keys(value)) if (!Object.hasOwn(def.properties, key)) return `must NOT have additional property '${key}'`;
+    }
+    for (const [key, spec] of Object.entries(def.properties)) {
+        if (!Object.hasOwn(value, key)) continue;
+        const v = value[key];
+        if (spec.type === 'string') {
+            if (typeof v !== 'string') return `${key} must be a string`;
+            const chars = Array.from(v).length;
+            if (spec.minLength != null && chars < spec.minLength) return `${key} is too short`;
+            if (spec.maxLength != null && chars > spec.maxLength) return `${key} is too long`;
+            if (spec.pattern && !new RegExp(spec.pattern).test(v)) return `${key} must match ${spec.pattern}`;
+        } else if (spec.type === 'number') {
+            if (typeof v !== 'number' || !Number.isFinite(v)) return `${key} must be a number`;
+            if (spec.minimum != null && v < spec.minimum) return `${key} is too small`;
+            if (spec.maximum != null && v > spec.maximum) return `${key} is too big`;
+        } else return `${key} has a shape Bot cannot check`;
+    }
+    return null;
 }
 
 function parseCookies(header) {
@@ -1610,7 +1641,15 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
                     checkedValue = rest; // the released contract predates the additive task boundary
                 }
                 const check = validate('bot.command@1', { v: 1, seq: 0, ts: 0, type: 'command', id, kind, value: checkedValue });
-                if (!check.valid) return refuse('bot.invalid_input', `invalid ${kind}: ${(check.errors && check.errors[0] && (check.errors[0].message || JSON.stringify(check.errors[0]))) || 'bad value'}`.slice(0, 300));
+                if (!check.valid) {
+                    // Read-aloud (above): the pinned contract refuses it, so its own $defs.ai_speech decides.
+                    const isSpeech = kind === 'ai' && typeof checkedValue.input === 'string';
+                    const speechError = isSpeech ? speechShapeError(checkedValue) : null;
+                    if (!isSpeech || speechError) {
+                        const why = speechError || (check.errors && check.errors[0] && (check.errors[0].message || JSON.stringify(check.errors[0]))) || 'bad value';
+                        return refuse('bot.invalid_input', `invalid ${kind}: ${why}`.slice(0, 300));
+                    }
+                }
             }
             const summary = screen
                 ? { action: String(value.action), ...(Number.isInteger(value.seconds) ? { seconds: value.seconds } : {}), ...(Number.isInteger(value.fps) ? { fps: value.fps } : {}), ...(deskOf(value) !== 'main' ? { desk: deskOf(value) } : {}) }
