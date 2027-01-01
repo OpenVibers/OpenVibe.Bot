@@ -1108,7 +1108,8 @@
         }
         buttons.forEach((bt, i) => {
             const b = el('button', `stage-pad-key is-act is-btn${bt.toggle ? ' is-toggle' : ''}`, { type: 'button', tabindex: '-1', 'data-btn': bt.key, 'aria-label': bt.label, text: bt.label, 'aria-pressed': 'false' });
-            if (!touch) b.append(el('kbd', 'stage-pad-hint', { text: String(i + 1), 'aria-hidden': 'true' }));
+            // Only 1–6 have a keyboard shortcut (onKey), even if a frame carries extra buttons.
+            if (!touch && i < 6) b.append(el('kbd', 'stage-pad-hint', { text: String(i + 1), 'aria-hidden': 'true' }));
             hold(b, { bt });
             btns.append(b);
         });
