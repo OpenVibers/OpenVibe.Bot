@@ -4,12 +4,15 @@
 // open: the Link stops its plugins, sets its latch and reports `estop_state latched:true` on that same socket, and
 // `openvibe-link resume` reports `latched:false`. The machines view must then say the switch is on but the machine is
 // not listening, and listening again after the resume. A quit, crash or heartbeat timeout takes it offline, which
-// is not listening either.
+// is not listening either; a machine that timed out but kept its socket is back online on its next frame
+// (docs/protocol.md "Liveness"), and listening again only once it is not stopped.
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/app');
 
 (async () => {
-    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0' } });
+    // A 5 s grace (offline after 200 ms × 2 + 5000 ms): a slow step never times the machine out by itself; only the
+    // checks that move Bot's clock do.
+    const t = await boot({ env: { BOT_ROUTINE_TICK_MS: '0', BOT_WEBHOOK_TICK_MS: '0', BOT_OFFLINE_GRACE_MS: '5000' } });
     const alex = t.network.newUser('alex');
     let seq = 0;
     const frame = (type, fields) => ({ v: 1, seq: ++seq, ts: Date.now(), type, ...fields });
@@ -33,6 +36,24 @@ const { boot, check, done } = require('./helpers/app');
         return listed.json.machines.find((m) => m.id === deviceId);
     };
     const voiceOf = (m) => [m.voice.on, m.voice.listening];
+    // Bot marks the connection offline before it writes the offline row, so that write means the drop is in.
+    const offlineAfter = async (fn) => {
+        const setOnline = t.domain.devices.setOnline;
+        const offline = new Promise((resolve) => {
+            t.domain.devices.setOnline = async (device, online) => {
+                const r = await setOnline(device, online);
+                if (device.id === deviceId && online === false) resolve();
+                return r;
+            };
+        });
+        try {
+            fn();
+            if (t.hub.isOnline(deviceId)) await offline;
+        } finally { t.domain.devices.setOnline = setOnline; }
+    };
+    // The heartbeat check runs on its own timer; moving Bot's clock past heartbeat_ms × 2 + grace makes its next pass
+    // see the silence, with the socket still open.
+    const silence = () => offlineAfter(() => { t.clock.offset += 6000; });
 
     try {
         await check('voice on and the machine connected: it is listening', async () => {
@@ -65,20 +86,36 @@ const { boot, check, done } = require('./helpers/app');
             assert.deepStrictEqual(voiceOf(await machine()), [true, true]);
         });
 
+        await check('voice-stopped::resume-after-timeout: a stopped Link that times out and returns is online, then listening after Resume', async () => {
+            await sent('estop_state', { latched: true, by: 'device', at: new Date().toISOString(), local_stop: true, reason: 'openvibe-link stop' });
+            assert.deepStrictEqual(voiceOf(await machine()), [true, false]);
+
+            // No returning frame: offline, not listening.
+            await silence();
+            let m = await machine();
+            assert.strictEqual(m.online, false, 'silent past the limit: offline');
+            assert.deepStrictEqual(voiceOf(m), [true, false]);
+
+            // It returns while still stopped: online again on that same socket, told its config again, not listening.
+            const configs = c.messages.filter((x) => x.type === 'config').length;
+            await sent('heartbeat', { t: Date.now() });
+            m = await machine();
+            assert.strictEqual(m.online, true, 'a frame on the open socket brings it back');
+            assert.deepStrictEqual(voiceOf(m), [true, false]);
+            assert.strictEqual(c.messages.filter((x) => x.type === 'config').length, configs + 1, 'a returning machine is sent its config');
+
+            // Silent again, then Resume: online and listening.
+            await silence();
+            assert.strictEqual((await machine()).online, false);
+            await sent('estop_state', { latched: false, by: 'device', at: new Date().toISOString(), local_stop: false });
+            m = await machine();
+            assert.strictEqual(m.online, true);
+            assert.deepStrictEqual(voiceOf(m), [true, true]);
+            assert.ok(!c.messages.some((x) => x.type === 'error'), JSON.stringify(c.messages.filter((x) => x.type === 'error')));
+        });
+
         await check('the Link quits or drops (offline): the switch stays on, not listening', async () => {
-            // Bot marks the connection offline before it writes the offline row, so that write means the drop is in.
-            const setOnline = t.domain.devices.setOnline;
-            const offline = new Promise((resolve) => {
-                t.domain.devices.setOnline = async (device, online) => {
-                    const r = await setOnline(device, online);
-                    if (device.id === deviceId && online === false) resolve();
-                    return r;
-                };
-            });
-            try {
-                c.close();
-                await offline;
-            } finally { t.domain.devices.setOnline = setOnline; }
+            await offlineAfter(() => c.close());
             const m = await machine();
             assert.strictEqual(m.online, false);
             assert.deepStrictEqual(voiceOf(m), [true, false]);

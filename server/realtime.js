@@ -1019,6 +1019,23 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         domain.devices.setFleet(conn.device.id, fleet).catch((e) => log.warn(`[Bot] machine ${conn.device.id} fleet: ${e.message}`));
     }
 
+    /**
+     * A machine the heartbeat check marked offline whose socket stayed open is back on its next frame (docs/protocol.md
+     * "Liveness"), before that frame is handled, so the frame's answer (a heartbeat's ack) comes after it is online.
+     * Only the current connection, and never one whose node token lapsed: that one is closed at the next check.
+     * It is told its config again, since a change while it was offline (voice, limits) was not sent to it.
+     */
+    async function comeBack(conn) {
+        if (conn.online || !conn.device || deviceConns.get(conn.device.id) !== conn) return;
+        if (conn.node && now() > conn.node.reauthBy) return;
+        conn.online = true;
+        noteReadyAll(conn, true);
+        await sendConfig(conn).catch((e) => log.warn(`[Bot] device ${conn.device.id} config on return: ${e.message}`));
+        // Dropped or replaced while its config was read: that drop already wrote it offline; never write it back.
+        if (!conn.online || deviceConns.get(conn.device.id) !== conn) return;
+        await bringOnline(conn);
+    }
+
     async function handleDeviceMessage(conn, raw) {
         let msg; try { msg = JSON.parse(String(raw)); } catch { return sendError(conn, 'bot.bad_json', 'frames must be JSON'); }
         if (!msg || typeof msg !== 'object') return sendError(conn, 'bot.bad_frame', 'a frame must be an object');
@@ -1027,6 +1044,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             return sendError(conn, 'bot.not_paired', 'send pair first');
         }
         conn.lastHeartbeat = now();
+        if (!conn.online) await comeBack(conn);
         switch (msg.type) {
             case 'heartbeat': {
                 if (Number.isFinite(msg.rtt_ms)) {
