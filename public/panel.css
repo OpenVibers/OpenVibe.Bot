@@ -1482,8 +1482,11 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
 .stage-switch input:checked::before { transform: translateX(18px); }
 .stage-switch input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 html[data-ov-motion="off"] .stage-switch input, html[data-ov-motion="off"] .stage-switch input::before { transition: none; }
-.stage-toast { pointer-events: none; position: absolute; left: 50%; top: 10px; transform: translateX(-50%); margin: 0; max-width: calc(100% - 20px); padding: 8px 14px; border-radius: 999px;
-    background: rgba(12, 16, 22, 0.8); color: #fff; font: 600 13px/1.3 system-ui, sans-serif; }
+/* Centred across the whole width, so long words wrap inside the screen; stage-view.js placeToast moves it down under
+   any button it would cover. The theme's own surface, as the keys' line. */
+.stage-toast { pointer-events: none; position: absolute; left: 10px; right: 10px; top: 10px; z-index: 3; box-sizing: border-box; width: fit-content; max-width: calc(100% - 20px); margin: 0 auto;
+    padding: 8px 14px; border-radius: var(--radius, 14px); border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 600 14px/1.35 system-ui, sans-serif;
+    text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
 .stage-error { pointer-events: none; position: absolute; left: 10px; top: 10px; margin: 0; max-width: calc(100% - 20px); padding: 8px 12px; border-radius: 10px; background: rgba(120, 20, 20, 0.85); color: #fff; font: 600 13px/1.3 system-ui, sans-serif; }
 /* A robot with no camera (a stream stage) still gets a picture to play on in its panel: the tank. */
 .stage-box { position: relative; margin: 0; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius, 14px); overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #1d5f73 0%, #0d2e3d 60%, #071a24 100%); }

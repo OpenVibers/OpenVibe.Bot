@@ -332,8 +332,8 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             element: g.element.id, name: (g.meta && g.meta.name) || g.element.name, styles: stylesOf(g),
             actions_label: (g.meta && g.meta.actions) || 'Your moves', you_labels: (g.meta && g.meta.you) || {},
             ...(viewer.playerId && g.players0 && g.players0[viewer.playerId] ? { you: g.players0[viewer.playerId] } : {}),
-            join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', tick_hz: (g.meta && g.meta.tick_hz) || 10,
-            picker: (g.meta && g.meta.picker) || 'sprite',
+            join: (g.meta && g.meta.join) || 'Join', tap: (g.meta && g.meta.tap) || '', ...(g.meta && g.meta.tap_touch ? { tap_touch: g.meta.tap_touch } : {}),
+            tick_hz: (g.meta && g.meta.tick_hz) || 10, picker: (g.meta && g.meta.picker) || 'sprite',
             backdrop: backdropOf(g),
             ...(g.meta && g.meta.area ? { area: g.meta.area } : {}), ...(g.meta && g.meta.bleed ? { bleed: g.meta.bleed } : {}),
             controls: cleanControls((g.element.props && g.element.props.controls) || (g.meta && g.meta.controls) || {}),
@@ -881,7 +881,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
                 // What a viewer's stage frame says about the game, so the recording plays in the same renderer.
                 game: {
                     element: 'play', name: meta.name, styles: fromOptions && fromOptions.length ? fromOptions : meta.styles.map((k) => ({ key: k, label: k })),
-                    join: meta.join, tap: meta.tap, tick_hz: hz, picker: meta.picker, art: meta.art, effects: meta.effects, input: meta.input,
+                    join: meta.join, tap: meta.tap, ...(meta.tap_touch ? { tap_touch: meta.tap_touch } : {}), tick_hz: hz, picker: meta.picker, art: meta.art, effects: meta.effects, input: meta.input,
                     settings, can_play: false, playing: false, actions_label: meta.actions, you_labels: meta.you,
                 },
                 ...(styles && typeof styles === 'object' ? { styles } : {}),
@@ -933,6 +933,8 @@ function metaOf(meta, fallbackName) {
         styles: Array.isArray(m.styles) ? m.styles.filter((s) => typeof s === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(s)).slice(0, require('./catalog').MAX_LOOKS) : [],
         join: typeof m.join === 'string' ? m.join.slice(0, 60) : 'Join the game',
         tap: typeof m.tap === 'string' ? m.tap.slice(0, 60) : '',
+        // The same hint for a touch screen (a phone has no arrow keys): shown instead of tap on a coarse pointer. Optional.
+        ...(typeof m.tap_touch === 'string' && m.tap_touch.trim() ? { tap_touch: m.tap_touch.trim().slice(0, 120) } : {}),
         // How the join picker shows the styles: drawn as the game draws them, as plain colours (a paint game), or not at
         // all (a keypad with no characters): Play joins at once.
         picker: ['swatch', 'none'].includes(m.picker) ? m.picker : 'sprite',
