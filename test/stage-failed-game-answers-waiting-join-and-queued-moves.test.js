@@ -183,6 +183,31 @@ async function closeGames(games) {
         } finally { await closeGames(s.games); }
     });
 
+    await check('stage-failed-game::reset-after-stop: the owner\'s Reset or Remove after the game stopped is refused at once, and takes nobody out', async () => {
+        const s = setup();
+        try {
+            const { worker, last } = await upToLastTurn(s.games);
+            const { j, k, aj, ak } = queueUp(s);
+            worker.answer(last, { error: 'view blew up' });   // the FAIL_LIMIT-th failure in a row: the game stops
+            await within(Promise.all([j.first, k.first, aj.first, ak.first]), 'every waiting player');
+            assert.strictEqual(s.games.running('robot1').running, false);
+            const players = s.games.running('robot1').players;
+            assert.ok(players > 0, 'the stopped game still lists its players');
+
+            const r = rec();
+            assert.deepStrictEqual(s.games.owner(s.owner, { action: 'reset' }, r.reply), { ok: false, error: 'There is no game running here.' });
+            const m = rec();
+            assert.deepStrictEqual(s.games.owner(s.owner, { action: 'remove', args: { player: 'usr_join' } }, m.reply), { ok: false, error: 'There is no game running here.' });
+            await flush(); await flush();
+            assert.deepStrictEqual([r.a.length, m.a.length], [0, 0], 'refused in the return, never answered again later');
+            assert.strictEqual(s.games.running('robot1').players, players, 'nobody is taken out of a game that never heard');
+
+            s.releaseSave();
+            await flush(); await flush();
+            assert.deepStrictEqual([j.a.length, k.a.length, aj.a.length, ak.a.length, r.a.length, m.a.length], [1, 1, 1, 1, 0, 0]);
+        } finally { await closeGames(s.games); }
+    });
+
     await check('stage-failed-game::reset-while-running: the owner\'s Reset answers a join still waiting for its lookup at once, in a game that keeps running', async () => {
         const s = setup();
         try {

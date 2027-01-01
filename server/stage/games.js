@@ -567,6 +567,10 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return { ok: true, pending: true };
         }
         if (viewer.role !== 'owner' && !modMay(g, action, args)) return { ok: false, error: 'That is not one of this game\'s tools.' };
+        // Stopped (after failed turns in a row): no tick plays the queue and start() is not called for a game with an
+        // error, so a queued tool was never answered, and a Reset or Remove took players out of a game that never
+        // heard. Refused here, before it touches players, as input() refuses a move.
+        if (!g.timer && g.error) return { ok: false, error: 'There is no game running here.' };
         if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); dropWaits(g, args.player); }
         if (action === 'reset') { g.players.clear(); g.came.clear(); dropWaits(g); }
         g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
