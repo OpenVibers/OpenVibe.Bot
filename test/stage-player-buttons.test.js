@@ -89,9 +89,28 @@ const GAME = `module.exports = {
             assert.ok(!ws.messages.some((m) => m.type === 'stage_result' && m.id === 'x' && m.ok), 'never accepted');
         });
 
+        await check('a key or a button pressed again too soon is answered, so the pad can say so (12-31)', async () => {
+            const { robot: slow } = await t.robot(alex, { name: 'Slow tank', profile_id: 'stream.stage' });
+            // tap_ms 10000: a press waits 2 s (a fifth of it), so the second press is too soon without racing a clock.
+            const m = await t.call('POST', `/api/v1/robots/${slow.id}/stage/elements`, { user: alex, body: { kind: 'game', code: GAME, props: { settings: { tap_ms: 10000 } } } });
+            assert.strictEqual(m.status, 201, m.text);
+            const ws = await t.ws('/control', { headers: { Authorization: `Bearer ${t.network.signUser(alex)}` } });
+            socks.push(ws);
+            ws.send({ type: 'join', robot_id: slow.id });
+            await ws.waitFor((x) => x.type === 'stage' && x.game && x.game.running, 6000);
+            ws.send({ type: 'stage_input', id: 'j', input: { type: 'join' } });
+            assert.strictEqual((await ws.waitFor((x) => x.type === 'stage_result' && x.id === 'j')).ok, true);
+            ws.send({ type: 'stage_input', id: 'b1', input: { type: 'button', key: 'shoot', down: true } });
+            assert.strictEqual((await ws.waitFor((x) => x.type === 'stage_result' && x.id === 'b1')).ok, true);
+            ws.send({ type: 'stage_input', id: 'b2', input: { type: 'button', key: 'shoot', down: false } });
+            ws.send({ type: 'stage_input', id: 'b3', input: { type: 'button', key: 'shoot', down: true } });
+            const again = await ws.waitFor((x) => x.type === 'stage_result' && x.id === 'b3');
+            assert.deepStrictEqual([again.ok, again.error], [false, 'Too fast: wait a moment.']);
+        });
+
         await check('the viewer: the pad on every screen, 1 to 6 on a keyboard, a lit toggle', async () => {
             const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'stage-view.js'), 'utf8');
-            assert.match(js, /const keys = touch \? \(input\.keys \|\| \[\]\)/, 'a phone\'s keys stay a phone\'s');
+            assert.match(js, /const keys = \(input\.keys \|\| \[\]\)\.filter\(\(k\) => !touch \|\| k === 'a' \|\| k === 'b' \|\| keysOnly\(\)\);/, 'a phone keeps its picture; a computer draws every key (12-31)');
             assert.match(js, /if \(!\(frame && frame\.game && playing && \(keys\.length \|\| buttons\.length\)\)\)/, 'buttons on a computer too');
             assert.match(js, /const digit = \/\^Digit\(\[1-6\]\)\$\/\.exec\(e\.code \|\| ''\);/, '1 to 6');
             assert.match(js, /function btnOn\(key\) \{ return you && Array\.isArray\(you\.on\) \? you\.on\.includes\(key\) : !!btnLocal\.get\(key\); \}/, 'the game\'s word first');
