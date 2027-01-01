@@ -106,6 +106,7 @@ async function main() {
             () => keys.stop(),
             () => sim.stopAll(),
             () => onvif.stopAll(),
+            () => app.locals.robotstreamer.stopAll(),
             () => hub.close().catch(() => {}),
             () => outbox.stop(),
             () => usage.stop(),

@@ -68,9 +68,12 @@ async function extraExport(db, subject) {
     const ids = robots.map((r) => r.id);
     const routines = await db.many('SELECT robot_id, name, source, trigger, enabled, created_at FROM robot_routines WHERE robot_id = ANY($1::text[]) ORDER BY created_at', [ids]);
     const hooks = await db.many('SELECT robot_id, url, events, created_at FROM robot_webhooks WHERE robot_id = ANY($1::text[]) ORDER BY created_at', [ids]);
+    // Their RobotStreamer connections (server/robotstreamer): the account name and buttons, never the sealed token.
+    const rs = await db.many('SELECT robot_id, rs_user, rs_robot_id, rs_robot_name, buttons, created_at FROM robotstreamer_links WHERE robot_id = ANY($1::text[]) ORDER BY created_at', [ids]);
     return [{ name: 'robots.json', content: robots },
         ...(routines.length ? [{ name: 'robot-routines.json', content: routines }] : []),
-        ...(hooks.length ? [{ name: 'robot-webhooks.json', content: hooks }] : [])];
+        ...(hooks.length ? [{ name: 'robot-webhooks.json', content: hooks }] : []),
+        ...(rs.length ? [{ name: 'robot-robotstreamer.json', content: rs }] : [])];
 }
 
 /** The account-data handle over Bot's domain (server/domain: robots.remove, devices.revoke). */

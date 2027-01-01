@@ -105,10 +105,16 @@ function createApp(opts = {}) {
     // Webhooks are made first: the domain writes their deliveries in the transaction that emits each event.
     const webhooks = createWebhooks({ db, post: createWebhookPoster({ userAgent: 'OpenVibe.Bot' }), now, log, tickMs: config.automation.webhookTickMs });
     let routines = null;
+    let robotstreamer = null;
     // The fast lane's reads (Network's follows, Billing's subscriptions); a test passes its own.
     const lanes = opts.lanes !== undefined ? opts.lanes : (config.oauth.clientSecret ? createLanes(config, { fetchImpl, now }) : null);
     const domain = createDomain({ db, config, outbox, link: hub, nodes, openre, now, log, webhooks, lanes,
-        onEvent: (type, robotId) => { if (type === 'bot.robot.online' && routines) routines.onOnline(robotId).catch((e) => log.warn(`[Bot] online routines: ${e.message}`)); } });
+        onEvent: (type, robotId) => {
+            if (type === 'bot.robot.online' && routines) routines.onOnline(robotId).catch((e) => log.warn(`[Bot] online routines: ${e.message}`));
+            // RobotStreamer buttons listen while the robot is online (server/robotstreamer).
+            if (type === 'bot.robot.online' && robotstreamer) robotstreamer.onOnline(robotId).catch((e) => log.warn(`[Bot] RobotStreamer: ${e.message}`));
+            if (type === 'bot.robot.offline' && robotstreamer) robotstreamer.onOffline(robotId);
+        } });
     routines = createRoutines({ db, domain, hub, now, log, tickMs: config.automation.routineTickMs });
     // People's own crowd mixers (plan §H2 stage 3): their saved code; the hub runs it (server/crowd/custom.js).
     domain.crowdMixers = require('./crowd/store').createMixerStore({ db, now });
@@ -118,6 +124,8 @@ function createApp(opts = {}) {
     const stageTape = opts.stageTape || require('./stage/tape').createStageTape({ db, now, log });
     const stageGames = opts.stageGames || require('./stage/games').createStageGames({ store: domain.stage, hub: hub.stageHub(), log, now, tape: stageTape });
     hub.bindStage(stageGames);
+    // A robot's buttons on its RobotStreamer page (server/robotstreamer): off without BOT_ROBOTSTREAMER_KEY and in a drill.
+    robotstreamer = opts.robotstreamer || require('./robotstreamer').createRobotStreamer({ config, db, domain, hub, stageGames, fetchImpl, now, log });
     // Stage games on OpenVibe.Design's gallery (server/stage/gallery.js): shared as their owner, taken onto a robot.
     const stageGallery = opts.stageGallery || require('./stage/gallery').createStageGallery({ config, fetchImpl, log });
     const submissions = createSubmissions({ db, config, now, log });
@@ -327,7 +335,7 @@ function createApp(opts = {}) {
     app.use(viewerMiddleware(userAuth));
     // Crowd mixers shared on OpenVibe.Design's gallery and copied from it (plan §H2 stage 3).
     const mixerGallery = opts.mixerGallery || require('./crowd/gallery').createMixerGallery({ config, fetchImpl, log });
-    const webRoutes = createWebRoutes(config, { domain, sim, onvif, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, stageGallery, stageTape, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
+    const webRoutes = createWebRoutes(config, { domain, sim, onvif, robotstreamer, limits, identity, hub, log, submissions, routines, webhooks, claims, setupKeys, mixerGallery, stageGames, stageGallery, stageTape, releaseLastmod: release.full().released_at === release.full().booted_at ? undefined : release.full().released_at });
     // The stage guide for agents (docs/stage.md, server/web/stage-guide.js): hand-written Markdown, ahead of the agent
     // layer's twins. /docs/stage.md, and /docs/stage for a request that asks for Markdown; the page names it in a Link.
     {
@@ -388,7 +396,7 @@ function createApp(opts = {}) {
         return res.status(500).type('text/plain').send('Something went wrong\n');
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape, traffic });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, usage, meter, hub, jobs, offers, sim, onvif, userAuth, metrics, submissions, routines, webhooks, claims, setupKeys, stageGames, stageTape, traffic, robotstreamer });
     return app;
 }
 

@@ -213,7 +213,7 @@ const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_S
 
 const ownerSwitches = require('../owner-switches');
 
-function createWebRoutes(config, { domain = null, sim = null, onvif = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, stageGallery = null, stageTape = null, releaseLastmod } = {}) {
+function createWebRoutes(config, { domain = null, sim = null, onvif = null, robotstreamer = null, limits = null, identity = null, hub = null, log = console, submissions = null, routines = null, webhooks = null, claims = null, setupKeys = null, mixerGallery = null, stageGames = null, stageGallery = null, stageTape = null, releaseLastmod } = {}) {
     const r = express.Router();
     // The machines hub belongs to OpenVibe Link (owner, 11-09): every /machines path answers a 301 to Link's hub,
     // signed in or not, so nobody sees a sign-in bounce on the way. There is no page behind this path here any more.
@@ -1173,6 +1173,39 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         return res.redirect(303, `/panel/${robot.id}#webhooks`);
     }));
 
+    // ── RobotStreamer buttons (the owner's card; server/robotstreamer) ──
+    async function ownRs(req) {
+        const me = requireUser(req);
+        if (!sameOrigin(req)) throw new BotError(403, 'bot.forbidden', 'cross-site form posts are refused');
+        const robot = await domain.robots.get(req.params.id);
+        if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
+        if (robot.owner_subject !== me.subject) throw new BotError(403, 'bot.forbidden', 'only the owner manages this robot');
+        if (!robotstreamer || !robotstreamer.enabled) throw new BotError(503, 'bot.robotstreamer_off', 'RobotStreamer buttons are not set up here');
+        return robot;
+    }
+    /** Run one RobotStreamer step; a refusal the owner can fix is the panel again with its words, at its card. */
+    const rsForm = (limit, fn) => [...manage, express.urlencoded({ extended: false, limit }), page(async (req, res) => {
+        const robot = await ownRs(req);
+        let shown;
+        try { shown = await fn(robot, req.body || {}); } catch (e) {
+            if (![409, 422, 502, 503].includes(e.status)) throw e;
+            res.status(e.status);
+            return sendPanel(req, res, robot, await profileOf(robot), 'owner', 'page', true, { robotstreamer: { error: e.detail || e.message } });
+        }
+        if (shown) return sendPanel(req, res, robot, await profileOf(robot), 'owner', 'page', true, { robotstreamer: shown });
+        return res.redirect(303, `/panel/${robot.id}#robotstreamer`);
+    })];
+    // The token is read once and sealed; the answer is the picker of the account's robots, drawn on this page alone.
+    r.post('/robots/:id/robotstreamer', ...rsForm('8kb', async (robot, b) => ({ choices: await robotstreamer.connect(robot, { token: b.token, user: b.user }) })));
+    r.post('/robots/:id/robotstreamer/choices', ...rsForm('1kb', async (robot) => ({ choices: await robotstreamer.robots(robot) })));
+    r.post('/robots/:id/robotstreamer/robot', ...rsForm('1kb', async (robot, b) => { await robotstreamer.pick(robot, b.rs_robot); }));
+    r.post('/robots/:id/robotstreamer/buttons', ...rsForm('16kb', async (robot, b) => {
+        const commands = many(b.command), lines = many(b.line), out = {};
+        commands.forEach((c, i) => { const k = String(c || '').trim(); if (k) out[k] = lines[i]; });
+        await robotstreamer.map(robot, out);
+    }));
+    r.post('/robots/:id/robotstreamer/remove', ...rsForm('1kb', async (robot) => { await robotstreamer.remove(robot.id); }));
+
     r.post('/robots/:id/agent', ...manage, express.urlencoded({ extended: false, limit: '1kb' }), page(async (req, res) => {
         const me = requireUser(req);
         if (!sameOrigin(req)) throw new BotError(403, 'bot.forbidden', 'cross-site form posts are refused');
@@ -1510,6 +1543,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             for (const h of hooks) { const d = (await webhooks.recent(h.id))[0]; h.last = d ? `${d.state}${d.last_status ? ` (${d.last_status})` : ''}` : null; }
             automation = { routines: await routines.list(robot.id), hooks, events: webhooks.EVENTS, describe: (t) => routines.describeTrigger(typeof t === 'string' ? JSON.parse(t) : t), ...(profileForm.automation || {}) };
         }
+        // RobotStreamer buttons (server/robotstreamer): the owner's connection, never its token.
+        const rs = role === 'owner' && mode === 'page' && robotstreamer && robotstreamer.enabled
+            ? { ...await robotstreamer.status(robot.id), ...(profileForm.robotstreamer || {}) } : null;
         // How the crowd steers, with the owner's own mixers (plan §H2 stage 3): only on a crowd robot's owner page.
         let crowd = null;
         if (role === 'owner' && mode === 'page' && robot.access_policy === 'crowd' && domain.crowdMixers) {
@@ -1573,7 +1609,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             // ?video=0: the page around the frame already plays the robot's stream (a Live channel), so no second video.
             noVideo: mode === 'embed' && req.query && req.query.video === '0',
             operators: roster, viewer: req.viewer ? { subject: req.viewer.subject, username: req.viewer.username || null, name: req.viewer.name || null } : null,
-            profileForm, automation, limitsInfo, crowd,
+            profileForm, automation, limitsInfo, crowd, robotstreamer: rs,
             // The page that frames the embed may hand it a Drive ticket (public/panel.js); the owner's page offers to put
             // the panel under their Live stream.
             parentOrigins: mode === 'embed' ? ((config.embed && config.embed.origins) || []) : [],

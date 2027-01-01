@@ -35,13 +35,16 @@ const DEFAULT_ALLOW = {
     // 12-01 (the owner: "its still not letting me pan the camera around when not logged in"): and the head's look
     // (an actuator named pan, tilt or head; realtime.js crowdLook refuses any other), straight through, never mixed.
     crowd: ['drive', 'actuator'],
+    // A visitor's press on the robot's RobotStreamer page (server/robotstreamer): only what its owner mapped, with the
+    // robot's own limits and cooldowns; never a setting or the lights.
+    anon: ['drive', 'actuator', 'ptz', 'say', 'display', 'button', 'point'],
 };
 const POLICIES = ['private', 'invite', 'queue', 'crowd'];
 // custom: the owner's own mixer (plan §H2 stage 3, server/crowd/custom.js), named by limits.crowd.mixer.
 const CROWD_STYLES = ['tug', 'last', 'mixed', 'custom'];
 const KINDS = new Set(['drive', 'actuator', 'ptz', 'say', 'display', 'button', 'point', 'headlight', 'setting', 'halt']);
 const MOTION = new Set(['drive', 'actuator', 'ptz']);
-const CONTROL_ROLES = new Set(['owner', 'mod', 'operator', 'queue']);
+const CONTROL_ROLES = new Set(['owner', 'mod', 'operator', 'queue', 'anon']);
 const OPERATOR_ROLES = new Set(['owner', 'mod', 'operator', 'viewer']);
 /**
  * A profile's robot settings (its open `mapping.settings`, like LOOI's speed stage, mode and yaw limit): what the
@@ -1949,8 +1952,14 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
                 return { ok: false, code: 'bot.sign_in', reason: 'Sign in to take a turn driving this robot.', robot };
             }
         }
-        const member = crowdMix || (principal && principal.kind === 'guest') ? null : await operatorStateOf(robotId, subject);
-        let role = crowdMix ? 'crowd' : member ? member.role : null;
+        // A RobotStreamer press (server/robotstreamer; principal kind `rs`, made only there, never from a request) is an
+        // anon: never a member, and never in the way of someone's turn (a stop still gets through).
+        const rsPress = !!(principal && principal.kind === 'rs' && /^rs_[A-Za-z0-9_-]{8,40}$/.test(String(subject || '')));
+        if (rsPress && !halt && robot.access_policy === 'queue' && await currentTurn(robotId)) {
+            return { ok: false, code: 'bot.not_your_turn', reason: 'Someone has a turn driving this robot.', robot, role: 'anon' };
+        }
+        const member = crowdMix || rsPress || (principal && principal.kind === 'guest') ? null : await operatorStateOf(robotId, subject);
+        let role = crowdMix ? 'crowd' : rsPress ? 'anon' : member ? member.role : null;
         if (!role && robot.access_policy === 'queue' && subject) {
             const turn = await currentTurn(robotId);
             if (turn && turn.subject === subject) role = 'queue';

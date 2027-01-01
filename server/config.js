@@ -254,6 +254,12 @@ function loadConfig(env = process.env) {
         // robot id (one camera per robot), plus the timeout each request gets. Credentials are secret
         // references only (username_ref/password_ref), resolved when the request is built; the config never
         // holds a value.
+        // RobotStreamer buttons (server/robotstreamer): off without BOT_ROBOTSTREAMER_KEY, base64 of the 32 bytes that
+        // seal each owner's token at rest. The API origin is RobotStreamer's; a test names its fake (NODE_ENV=test only).
+        robotstreamer: {
+            key: env.BOT_ROBOTSTREAMER_KEY || '',
+            api: nodeEnv === 'test' && env.BOT_ROBOTSTREAMER_API ? env.BOT_ROBOTSTREAMER_API : 'https://api.robotstreamer.com',
+        },
         onvif: {
             cameras: parseOnvifCameras(env.BOT_ONVIF_CAMERAS),
             timeoutMs: Math.max(100, int(env.BOT_ONVIF_TIMEOUT_MS, 5000)),

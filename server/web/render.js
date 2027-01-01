@@ -535,6 +535,42 @@ ${a.hooks.length ? `<ul class="people-list">${a.hooks.map(row).join('\n')}</ul>`
 </form></section>`;
 }
 
+/**
+ * The owner's RobotStreamer card (server/robotstreamer): connect with a token once, pick one of the account's robots,
+ * then say what each of its buttons does here. The token is never drawn again.
+ */
+function robotstreamerCard(robot, profile, rs) {
+    const at = (p) => `/robots/${esc(robot.id)}/robotstreamer${p}`;
+    const link = rs.link;
+    const remove = `<form method="post" action="${at('/remove')}"><button type="submit" class="quiet">Remove RobotStreamer</button></form>`;
+    let body;
+    if (rs.choices) {
+        body = rs.choices.length ? `<form class="embed-form" method="post" action="${at('/robot')}">
+<label class="field"><span class="field-label">Your robot there</span><select name="rs_robot">${rs.choices.map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.id)})</option>`).join('')}</select></label>
+<button type="submit" class="primary">Use this robot</button></form>` : '<p class="setting-note">This RobotStreamer account has no robots yet.</p>';
+    } else if (!link) {
+        body = `<form class="embed-form" method="post" action="${at('')}" autocomplete="off">
+<label class="field"><span class="field-label">Your RobotStreamer user name</span><input name="user" required maxlength="60" autocomplete="off" spellcheck="false"></label>
+<label class="field"><span class="field-label">Your RobotStreamer token</span><input type="password" name="token" required maxlength="4000" autocomplete="off"></label>
+<p class="setting-note">Bot seals your token and never shows it again. Remove takes it away.</p>
+<button type="submit" class="primary">Connect RobotStreamer</button></form>`;
+    } else if (!link.robot_id) {
+        body = `<form method="post" action="${at('/choices')}"><button type="submit" class="primary">Choose your robot there</button></form>${remove}`;
+    } else {
+        const rows = [...Object.entries(link.buttons || {}), ['', '']];
+        const help = ['stop', 'key up', ...stepHelp(profile).slice(0, 4)];
+        body = `<p class="setting-note">Connected to <b>${esc(link.robot_name || link.robot_id)}</b> (${esc(link.robot_id)}) as ${esc(link.user)}. ${rs.connected ? 'Listening for presses now.' : 'Bot listens while this robot is online.'}</p>
+<form class="routine-form" method="post" action="${at('/buttons')}"><fieldset class="trigger"><legend>What each button does</legend>
+${rows.map(([c, l], i) => `<span class="share-form"><label class="field"><span class="field-label">Button command ${i + 1}</span><input name="command" maxlength="100" value="${esc(c)}" spellcheck="false" placeholder="honk"></label>
+<label class="field"><span class="field-label">Does</span><input name="line" maxlength="200" value="${esc(l)}" spellcheck="false" placeholder="${esc(help[i % help.length])}"></label></span>`).join('\n')}
+</fieldset><p class="setting-note">One step, as a routine takes it: ${help.map((w) => `<code>${esc(w)}</code>`).join(' ')}. <code>key &lt;word&gt;</code> plays a key of your stage's game. Leave a line empty to drop that button.</p>
+<button type="submit" class="primary">Save buttons</button></form>${remove}`;
+    }
+    return `<section class="setting-card" id="robotstreamer" aria-labelledby="robotstreamer-h"><h2 id="robotstreamer-h">RobotStreamer buttons</h2>
+<p class="setting-note">A press on a button of your robot's RobotStreamer page does here what you choose for it, as a visitor with this robot's own limits. Bot reads no chat there and keeps no name.</p>
+${rs.error ? `<p class="error" role="alert">${esc(rs.error)}</p>` : ''}${body}</section>`;
+}
+
 /** The owner's agent switch: their OpenVibe.Actor agent may drive the robot as them, through the same gate. */
 function agentForm(robot) {
     return `<section class="setting-card" id="agent" aria-labelledby="agent-h"><h2 id="agent-h">Your agent</h2>
@@ -1281,7 +1317,7 @@ function ownerOfflineNote(robot) {
     return `<p class="notice owner-offline" data-owner-offline role="status" hidden>${esc(robot.name)} is offline. To show another of your robots here, open it on openvibe.bot and choose <b>Put the buttons under my OpenVibe.Live stream</b>. <a href="/robots" target="_blank" rel="noopener">Your robots</a></p>\n`;
 }
 
-function renderPanel({ noVideo = false, robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null, crowd = null }) {
+function renderPanel({ noVideo = false, robot, profile, role, allowed_commands = [], holdResendMs = 150, mode = 'page', view = 'panel', signedIn = true, streaming = null, people = null, operators = null, viewer = null, signaling_url = null, profileForm = {}, tryIt = false, automation = null, parentOrigins = [], liveUrl = null, limitsInfo = null, arrange = null, crowd = null, robotstreamer = null }) {
     const embed = mode === 'embed';
     const botView = embed ? botViewOf(view) : 'panel';
     if (embed && botView !== 'panel') {
@@ -1378,7 +1414,7 @@ ${tryIt ? tryIntro() : ''}
 ${embed && !stage ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
 ${widgets.join('\n')}
 </div>
-${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', gallery: arrange.gallery || null, openShared: arrange.openShared || null, save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${limitsInfo ? lookRangeCard(robot, profile) : ''}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
+${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', gallery: arrange.gallery || null, openShared: arrange.openShared || null, save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${limitsInfo ? lookRangeCard(robot, profile) : ''}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${robotstreamer ? robotstreamerCard(robot, profile, robotstreamer) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
 </main>`;
     return page(tryIt ? 'Try the panel with a simulated rover' : robot.name, body, {
         scripts: panelScripts(profile, tryIt, embed), bodyClass: embed ? 'embed-page' : 'panel-page',
