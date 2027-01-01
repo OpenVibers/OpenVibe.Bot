@@ -1814,10 +1814,10 @@
 
     /**
      * The toast keeps clear of everything a viewer presses (12-31: the join hint lay over the page's Drive button): the
-     * bar's chips, your card, the keys and their line, and the page's own controls, measured as fitBar measures them.
+     * bar's chips, your card, the keys and their line, the sheet's head and controls, and the page's own controls.
      * It starts at the top and steps down under whatever it meets; with no free place it takes the one it covers least.
      */
-    const CLEAR = 'button, a[href], [role="button"], .stage-chip, .stage-pad-line:not([hidden]) > span';
+    const CLEAR = 'button, a[href], [role="button"], .stage-chip, .stage-pad-line:not([hidden]) > span, .stage-sheet-head, .stage-sheet-head > strong';
     function placeToast() {
         const t = chrome && chrome.querySelector('.stage-toast');
         const box = t && t.offsetParent;
@@ -1827,8 +1827,8 @@
         if (!L.height) return;
         const blocks = [];
         for (const x of doc.querySelectorAll('[data-bot-hit], .stage-error')) {
-            if (x === hit || x.hidden || x.classList.contains('stage-sheet') || x.getClientRects().length === 0) continue;
-            // The game's strips (the bar, the pad, a deck) count by what is in them, not their empty width.
+            if (x === hit || x.hidden || x.getClientRects().length === 0) continue;
+            // Strips and sheets count by their visible controls and head, not their empty width. A short picker's head is display:contents, so its title counts too.
             const parts = layer && layer.contains(x) && !x.matches('.stage-you, .stage-me, .stage-error') && x.querySelector(CLEAR) ? x.querySelectorAll(CLEAR) : [x];
             for (const n of parts) {
                 const r = n.getBoundingClientRect();
