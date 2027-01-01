@@ -32,19 +32,29 @@ function inputsEnd(row) {
 const dropping = (inner) => `WITH u AS (${inner}), d AS (DELETE FROM run_job_inputs WHERE job_id IN (SELECT id FROM u)) SELECT * FROM u`;
 
 /**
+ * `write(t)` in a transaction that holds the machine's row lock (devices FOR UPDATE): the lock under which a desk lease on
+ * an official exit-only machine counts its jobs (domain deskLeases.create), so a job written to the machine and a desk
+ * leased there never both take its last room.
+ */
+const onMachine = (db, nodeId, write) => db.tx(async (t) => {
+    await t.maybe('SELECT id FROM devices WHERE id = $1 FOR UPDATE', [nodeId]);
+    return write(t);
+});
+
+/**
  * Insert a new job; the same id again is a conflict unless it is the same job for the same device. `inline`: the inline
  * input copies `job` leaves out, kept in run_job_inputs (never in run_jobs) until the Link answers or the job's ttl
  * runs out; `inlineEnded`: their { sha256, bytes } (./input-refs.js). → { row, created }
  */
 async function put(db, { job, inline = null, inlineEnded = null, nodeId, project = null, subject = null, provider = null, publicWork = false, at }) {
-    const row = await db.maybe(
+    const row = await onMachine(db, nodeId, (t) => t.maybe(
         `WITH j AS (
             INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at, args_inline_ended, public_work)
             VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8, $10, $11) ON CONFLICT (id) DO NOTHING RETURNING *
          ), i AS (
             INSERT INTO run_job_inputs (job_id, subject, inline, expires_at) SELECT j.id, j.subject, $9::jsonb, ${EXPIRES('j')} FROM j WHERE $9::jsonb IS NOT NULL
          ) SELECT * FROM j`,
-        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, orNull(inline), orNull(inlineEnded), publicWork === true]);
+        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, orNull(inline), orNull(inlineEnded), publicWork === true]));
     if (row) return { row, created: true };
     return { row: await get(db, job.id), created: false };
 }
@@ -105,7 +115,7 @@ const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
  * offline one's first reconnect (dispatch.js refuses that retry `bot.input_gone` first). One conditional write, so of
  * two dispatches racing only one requeues it. → the row, or null when it was not requeued.
  */
-const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => db.maybe(`WITH u AS (
+const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => onMachine(db, nodeId, (t) => t.maybe(`WITH u AS (
     UPDATE run_jobs SET node_id = $2, job = $3, args_ended = NULL, args_inline_ended = $6, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL,
             finished_at = NULL, updated_at = $4
      WHERE id = $1 AND state = 'failed' AND NOT cancel_requested AND started_ms IS NULL AND exit_reason IS NULL AND usage_read = 0
@@ -119,7 +129,7 @@ const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => d
         ON CONFLICT (job_id) DO UPDATE SET subject = EXCLUDED.subject, inline = EXCLUDED.inline, expires_at = EXCLUDED.expires_at
     ), d AS (
         DELETE FROM run_job_inputs WHERE $5::jsonb IS NULL AND job_id IN (SELECT id FROM u)
-    ) SELECT * FROM u`, [job.id, nodeId, JSON.stringify(job), at, orNull(inline), orNull(ended)]);
+    ) SELECT * FROM u`, [job.id, nodeId, JSON.stringify(job), at, orNull(inline), orNull(ended)]));
 /** job_started: keep the first started_ms, but only job_exit may correct an already finished outcome. */
 const markStarted = (db, id, startedMs, at) => db.exec(dropping(
     `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL AND finished_at IS NULL THEN 'running' ELSE state END, updated_at = $3
