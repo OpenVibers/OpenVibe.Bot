@@ -1475,11 +1475,12 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
 .stage-settings label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .stage-settings input[type="number"] { width: 6.5em; min-height: 40px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.08); color: #fff; padding: 0 8px; font: inherit; }
 .stage-switch { justify-content: flex-start !important; }
-.stage-switch input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: 999px;
+.stage-switch input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; min-height: 0; padding: 0; border: 0; margin: 0; border-radius: 999px;
     background: rgba(255, 255, 255, 0.22); cursor: pointer; transition: background 0.2s ease; }
 .stage-switch input::before { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: transform 0.2s ease; }
 .stage-switch input:checked { background: var(--fill-accent, #2f7cf6); }
 .stage-switch input:checked::before { transform: translateX(18px); }
+.stage-switch { min-height: 44px; cursor: pointer; }
 .stage-switch input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 html[data-ov-motion="off"] .stage-switch input, html[data-ov-motion="off"] .stage-switch input::before { transition: none; }
 /* Centred across the whole width, so long words wrap inside the screen; stage-view.js placeToast moves it down under

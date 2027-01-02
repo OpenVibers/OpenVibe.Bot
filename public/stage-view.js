@@ -1605,7 +1605,7 @@
         };
         const guests = el('label', 'stage-switch');
         const box2 = el('input', '', { type: 'checkbox', name: 'guests', role: 'switch' }); box2.checked = s.guests !== false;
-        guests.append(box2, el('span', '', { text: 'Guests may play (signed-out viewers; their progress is not kept)' }));
+        guests.append(box2, el('span', '', { text: 'Anons may play (viewers without an account; their progress is not kept)' }));
         f.append(num('max_players', 'Most players at once', s.max_players || 40, 1, 200, 1), num('tap_ms', 'Fastest taps (ms between)', s.tap_ms || 250, 100, 10000, 50), guests);
         const save = el('button', 'stage-go', { type: 'submit', text: 'Save' });
         f.append(save);

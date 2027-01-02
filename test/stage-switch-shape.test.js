@@ -25,6 +25,13 @@ const rule = (selector) => {
         assert.match(rule('button, .button, input, select'), /min-height: var\(--tap\)/);
     });
 
+    await check('the switch in the settings keeps its own 26 px, whatever the page asks of an input, so its thumb is in the middle', () => {
+        const own = rule('.stage-switch input'), thumb = rule('.stage-switch input::before');
+        assert.match(own, /width: 44px; height: 26px; min-height: 0; padding: 0; border: 0;/);
+        assert.match(thumb, /top: 3px; left: 3px; width: 20px; height: 20px;/);   // 3 + 20 + 3, and 3 + 18 + 20 + 3
+        assert.match(rule('.stage-switch input:checked::before'), /translateX\(18px\)/);
+    });
+
     await check('the switch is the 44 px target and draws no track of its own', () => {
         const sw = rule('.se-switch');
         assert.match(sw, /height: var\(--tap, 44px\)/);
