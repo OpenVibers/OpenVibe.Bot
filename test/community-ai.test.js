@@ -85,5 +85,71 @@ const { boot, check, done } = require('./helpers/app');
         assert.ok(!(await t.app.locals.offers.buildAi()).some((o) => o.offer_id === `ai:${deviceId}`), 'and no offer is reported');
     });
 
+    await check('a shared text model is not a private read-aloud offer', async () => {
+        const before = seen.length;
+        const r = await cmd(mine.deviceId, { id: 'speech-denied', kind: 'ai',
+            value: { model: 'community/llama3.1:8b', input: 'An example.', voice: 'example' } });
+        assert.deepStrictEqual([r.status, r.json.code], [403, 'bot.forbidden'], r.text);
+        assert.strictEqual(seen.length, before, 'nothing is forwarded');
+    });
+
+    await check('private-speech-forward: a matching private model and voice reaches the owner\'s Link once; nothing else does', async () => {
+        // The machine offers a text model to the network and, separately, a private read-aloud voice.
+        const node = t.network.addNode({ owner: alex.subject, ref: `worker:${alex.subject}`, name: 'voice-box' });
+        const c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(node)}` } });
+        const deviceId = (await c.waitFor((m) => m.type === 'hello')).device_id;
+        await c.waitFor((m) => m.type === 'config');
+        c.send(frame('status', { capabilities: { ai: { ai: { models: ['llama3.1:8b', 'kokoro-82m'], ready: true, speech: true, voices: ['af_bella'], offer: OFFER } } }, drivers: [], faults: [] }));
+        const frames = [];
+        c.ws.on('message', (raw) => {
+            let m; try { m = JSON.parse(raw.toString()); } catch { return; }
+            if (m.type !== 'command') return;
+            frames.push(m);
+            c.send(frame('ack', { id: m.id, data: { model: m.value.model, voice: m.value.voice, mime_type: 'audio/mpeg', audio: 'SUQzAA==' } }));
+        });
+        await poll(() => { const a = t.hub.computerOf(deviceId); return a && a.ai && a.ai.speech === true; });
+        await poll(async () => { const d = await t.db.maybe('SELECT capabilities FROM devices WHERE id = $1', [deviceId]); return d && d.capabilities.ai && d.capabilities.ai.ai && d.capabilities.ai.ai.speech; });
+        const speech = { model: 'kokoro-82m', input: 'The answer.', voice: 'af_bella', speed: 1.5 };
+        const send = (body) => cmd(deviceId, body);
+
+        const off = await send({ id: 'speech-switch-off', kind: 'ai', value: speech });
+        assert.deepStrictEqual([off.status, off.json.code], [403, 'bot.agent_not_allowed'], 'the network offer never opens the private voice');
+        assert.strictEqual(frames.length, 0);
+
+        const bob = t.network.newUser('bob');
+        const stranger = await t.call('POST', `/api/v1/machines/${deviceId}/commands`, { user: bob, body: { id: 'speech-bob', kind: 'ai', value: speech } });
+        assert.deepStrictEqual([stranger.status, stranger.json.code], [404, 'bot.device_not_found'], 'another person never reaches it');
+        assert.strictEqual(frames.length, 0);
+
+        const on = await t.call('POST', `/api/v1/machines/${deviceId}/ai-models`, { user: alex, body: { on: true } });
+        assert.strictEqual(on.status, 200, on.text);
+        const r = await send({ id: 'speech-private-1', kind: 'ai', value: speech });
+        assert.strictEqual(r.status, 200, r.text);
+        assert.deepStrictEqual([r.json.result, r.json.data.audio], ['ack', 'SUQzAA=='], r.text);
+        assert.strictEqual(frames.length, 1, 'exactly one delivery');
+        assert.deepStrictEqual([frames[0].kind, frames[0].value, frames[0].operator], ['ai', speech, { subject: alex.subject, role: 'owner' }]);
+
+        const own = await t.call('POST', `/api/v1/machines/${deviceId}/commands`, { user: alex, body: { id: 'speech-private-2', kind: 'ai', value: speech } });
+        assert.deepStrictEqual([own.status, own.json.result], [200, 'ack'], own.text);
+        assert.strictEqual(frames.length, 2, 'the owner in person, once');
+
+        for (const [id, value] of [
+            ['speech-community', { ...speech, model: 'community/kokoro-82m' }],
+            ['speech-shared-model', { ...speech, model: 'llama3.1:8b', voice: 'unknown' }],
+            ['speech-unknown-voice', { ...speech, voice: 'unknown' }],
+            ['speech-unknown-model', { ...speech, model: 'other' }],
+        ]) {
+            const no = await send({ id, kind: 'ai', value });
+            assert.deepStrictEqual([no.status, no.json.code], [403, 'bot.forbidden'], `${id}: ${no.text}`);
+        }
+        const bad = await send({ id: 'speech-malformed', kind: 'ai', value: { ...speech, voice: 'af bella' } });
+        assert.deepStrictEqual([bad.status, bad.json.code], [422, 'bot.invalid_input'], 'a malformed value is still invalid input');
+        assert.strictEqual(frames.length, 2, 'no other frame reached the Link');
+        const refused = await t.db.many("SELECT value, reason FROM command_audit WHERE robot_id = $1 AND result = 'refused' AND reason = 'bot.forbidden'", [deviceId]);
+        assert.strictEqual(refused.length, 4, 'every refusal is audited');
+        assert.ok(!JSON.stringify(refused).includes('The answer') && !JSON.stringify(refused).includes('unknown'), 'without the words or the voice');
+        c.ws.close();
+    });
+
     await done(t);
 })().catch((err) => { console.error(err); process.exit(1); });

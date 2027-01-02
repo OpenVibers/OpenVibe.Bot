@@ -39,7 +39,7 @@ async function startAi() {
         const c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(principal)}` } });
         const deviceId = (await c.waitFor((m) => m.type === 'hello')).device_id;
         const config = await c.waitFor((m) => m.type === 'config');
-        c.send(frame('status', { capabilities: { ai: { ai: { models: ['kokoro-82m'], ready: true, speech: true, voices: ['af_bella'], max_tokens: 2048 } } }, drivers: [], faults: [] }));
+        c.send(frame('status', { capabilities: { ai: { ai: { models: ['kokoro-82m'], ready: true, speech: true, voices: ['af_bella', 'af.bella'], max_tokens: 2048 } } }, drivers: [], faults: [] }));
         c.send(frame('telemetry', { sensors: {} }));
         c.ws.on('message', (raw) => {
             let m; try { m = JSON.parse(raw.toString()); } catch { return; }

@@ -33,7 +33,7 @@ const crypto = require('crypto');
 const { userPrincipal, verifyService, verifyLink, isLinkToken, PRINCIPAL_SUB, decodePayload } = require('./api/auth');
 const { getProfile } = require('./profiles');
 const { createVoice } = require('./voice');
-const { computerCaps } = require('./machine-ai');
+const { computerCaps, offersSpeech } = require('./machine-ai');
 const { sanitize: sanitizeFleet } = require('./fleet');
 
 const OPEN = 1;
@@ -1704,6 +1704,12 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
                 }
             } else if (!offered || !(onDeskBrowser(kind, value, offered) || (onDeskOnly(kind, value) ? (offered.desk && offered.desk[kind] === true) : offered[COMPUTER_CAP[kind]]))) {
                 return refuse('bot.computer_off', kind === 'desk' ? NO_DESK : kind === 'ai' ? 'this machine offers no models: it needs OpenVibe Link v0.27.0 or newer with the ai plugin (install.sh --ai) and a model server (Ollama, LM Studio or llama.cpp)' : `this machine does not offer ${COMPUTER_CAP[kind]}: its computer plugin is off (openvibe-link, --computer)`, summary);
+            }
+            // A read-aloud (bot.command@1 $defs.ai_speech) is a private voice of the owner's machine: only a model and a voice
+            // its Link lists right now (ai.speech, ai.models, ai.voices), never a community/ model. After the shape check
+            // above, so a malformed value is still bot.invalid_input; the owner and own-use checks ran before this.
+            if (kind === 'ai' && typeof value.input === 'string' && !offersSpeech(offered.ai, value)) {
+                return refuse('bot.forbidden', 'this machine does not offer that private read-aloud model and voice', summary);
             }
             // A desk other than the person's own screen needs a machine that has desks; one other than private (a named desk,
             // one per agent task) needs a machine that runs several (Link v0.19.0: desk.named). Kind desk names its desk in
