@@ -10,7 +10,13 @@
  *                   online state (POST /internal/machines/status) is recorded (statuses). Identity
  *                   resolution for people (identity.subject.resolve): GET /internal/identity/resolve?username=
  *                   and POST /internal/identity/resolve-batch, over the users newUser registers; failIdentity
- *                   makes them answer a failure (Network down).
+ *                   makes them answer a failure (Network down). The AI activity choice
+ *                   (POST /internal/consent/ai-activity/check, network.ai_activity.read): setAiActivity(subject,
+ *                   { show_ai_activity, show_me_as_lender }) sets a person's switches (both off by default),
+ *                   failAiActivity(status | 'hang' | 'partial' | null) makes it fail ('partial' leaves the last asked
+ *                   person out), aiActivityChecks records each asked list. A desk's egress plan
+ *                   (GET /internal/egress/desk-plans/:session?machine=&desk=, network.link.manage): setDeskPlan(session,
+ *                   plan | status) answers it (404 when unset), deskPlanCalls records { session, machine, desk }.
  *   startEvents()   POST /api/v1/events recording what Bot's outbox relays; GET /api/health
  *   startOpenRe()   OpenRestream's stream and session routes Bot calls (server/api/v1.js there):
  *                   GET /api/v1/streams?external_ref=, GET /api/v1/streams/:id, POST /api/v1/streams,
@@ -117,6 +123,9 @@ async function startNetwork() {
 
     // The machine's online state (POST /internal/machines/status): every report Bot sends is kept.
     const statuses = [];
+    // Desk plans (Network server/link/egress.js) by session: a plan object, or a status to answer instead.
+    const deskPlans = new Map();
+    const deskPlanCalls = [];
 
     // Identity resolution for people (identity.subject.resolve). `users` is what newUser registered;
     // failIdentity(status) makes both routes answer that status instead (Network down).
@@ -135,6 +144,17 @@ async function startNetwork() {
         user.display_name = username[0].toUpperCase() + username.slice(1);
         rememberUser(user);
     }
+    // The AI activity choices (Network server/consent/ai-activity.js): off unless set; only the exact true is on.
+    const aiActivity = new Map();       // subject → { show_ai_activity, show_me_as_lender }
+    const aiActivityChecks = [];
+    let aiActivityFailure = null;
+    const hung = [];                    // sockets of checks left unanswered ('hang'), dropped on close
+    const aiActivityReader = (req) => {
+        const h = String(req.headers.authorization || '');
+        if (!h.startsWith('Bearer ')) return false;
+        const r = serviceAuth.verifyServiceToken(h.slice(7), { publicKey: publicPem, issuer, audience: 'openvibe.network' });
+        return r.ok && (r.claims.cap || []).includes('network.ai_activity.read');
+    };
     const identityResolver = (req) => {
         const h = String(req.headers.authorization || '');
         if (!h.startsWith('Bearer ')) return false;
@@ -171,6 +191,21 @@ async function startNetwork() {
             const u = subject && users.get(subject);
             return u ? send(res, 200, identityView(u)) : send(res, 404, { code: 'identity.subject_not_found' });
         }
+        if (idn.pathname === '/internal/consent/ai-activity/check' && req.method === 'POST') {
+            if (!aiActivityReader(req)) return send(res, 401, { code: 'token.invalid' });
+            const body = JSON.parse((await readBody(req)) || '{}');
+            const asked = Array.isArray(body.subjects) ? body.subjects.map(String) : [];
+            aiActivityChecks.push(asked);
+            if (aiActivityFailure === 'hang') { hung.push(req.socket); return undefined; }
+            if (typeof aiActivityFailure === 'number') return send(res, aiActivityFailure, { code: 'consent.error' });
+            const subjects = {};
+            for (const s of (aiActivityFailure === 'partial' ? asked.slice(0, -1) : asked)) {
+                const c = aiActivity.get(s) || {};
+                subjects[s] = { show_ai_activity: c.show_ai_activity === true, show_me_as_lender: c.show_me_as_lender === true };
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify({ subjects, checked_at: new Date().toISOString() }));
+        }
         if (idn.pathname === '/internal/identity/resolve-batch' && req.method === 'POST') {
             if (!identityResolver(req)) return send(res, 401, { code: 'token.invalid' });
             if (identityFailure) return send(res, identityFailure, { code: 'identity.failed' });
@@ -200,6 +235,15 @@ async function startNetwork() {
             const body = JSON.parse((await readBody(req)) || '{}');
             statuses.push({ service, body });
             return send(res, 200, { ok: true });
+        }
+        const dp = /^\/internal\/egress\/desk-plans\/([^/]+)$/.exec(idn.pathname);
+        if (dp && req.method === 'GET') {
+            if (!nodeManager(req)) return send(res, 401, { code: 'token.invalid' });
+            const session = decodeURIComponent(dp[1]);
+            deskPlanCalls.push({ session, machine: idn.searchParams.get('machine'), desk: idn.searchParams.get('desk') });
+            const plan = deskPlans.get(session);
+            if (plan === undefined) return send(res, 404, { code: 'egress.desk_unknown' });
+            return typeof plan === 'number' ? send(res, plan, { code: 'egress.unavailable' }) : send(res, 200, plan);
         }
         const np = /^\/internal\/link-principals\/([^/]+)(\/revoke)?$/.exec(req.url);
         if (np && (req.method === (np[2] ? 'POST' : 'GET'))) {
@@ -233,7 +277,10 @@ async function startNetwork() {
         codes.set(code, { access_token: access_token || signUser({ subject: 'usr_test', username: 'someone' }), refresh_token });
         return code;
     }
-    return { url, publicPem, signService, signUser, signDelegated, newUser, renameUser, addNode, signNode, signGrant, ledger, nodes, revokes, pairings, statuses, tokenCalls, issueCode, failPairings, users, failIdentity: (status) => { identityFailure = status; }, close: () => new Promise((r) => server.close(r)) };
+    return { url, publicPem, signService, signUser, signDelegated, newUser, renameUser, addNode, signNode, signGrant, ledger, nodes, revokes, pairings, statuses, tokenCalls, issueCode, failPairings, users, failIdentity: (status) => { identityFailure = status; },
+        setAiActivity: (subject, choices) => { aiActivity.set(subject, { ...choices }); }, failAiActivity: (how) => { aiActivityFailure = how; }, aiActivityChecks,
+        setDeskPlan: (session, plan) => { deskPlans.set(session, plan); }, deskPlanCalls,
+        close: () => { for (const r of hung.splice(0)) r.destroy(); return new Promise((r) => server.close(r)); } };
 }
 
 async function startEvents() {

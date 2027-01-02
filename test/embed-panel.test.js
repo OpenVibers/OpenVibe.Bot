@@ -109,6 +109,19 @@ const { renderPanel } = require('../server/web/render');
         assert.match((await get('/robots', alex)).headers.get('content-security-policy'), /frame-ancestors 'none';/, 'the directory (a Frame page) refuses every frame');
     });
 
+    await check('framed by this site\'s own page (/r/:id), the embed asks the edge for no second Cloudflare beacon', async () => {
+        const framed = (site) => fetch(`${t.base}/panel/${open.id}/embed`, { redirect: 'manual', headers: { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': site } });
+        const own = await framed('same-origin');
+        assert.strictEqual(own.status, 200);
+        assert.strictEqual(own.headers.get('cache-control'), 'no-store, no-transform', 'the page around it already carries the beacon');
+        assert.strictEqual((await framed('cross-site')).headers.get('cache-control'), 'no-store', 'a Live channel\'s frame keeps its own');
+        const opened = await fetch(`${t.base}/panel/${open.id}/embed`, { headers: { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'same-origin' } });
+        assert.strictEqual(opened.headers.get('cache-control'), 'no-store', 'opened on its own, it keeps its own');
+        const refused = await fetch(`${t.base}/panel/${closed.id}/embed`, { headers: { 'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Site': 'same-origin' } });
+        assert.strictEqual(refused.status, 403);
+        assert.strictEqual(refused.headers.get('cache-control'), 'no-store, no-transform');
+    });
+
     await check('a robot that is not public: 403 with a link out and no robot data; unknown: 404; members keep their role', async () => {
         const r = await get(`/panel/${closed.id}/embed`);
         assert.strictEqual(r.status, 403);

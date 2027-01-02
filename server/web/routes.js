@@ -48,7 +48,19 @@ function linkApkUrl() {
     const v = String(process.env.LINK_ANDROID_APK_URL || '').trim();
     return /^https:\/\/(github\.com\/OpenVibers\/OpenVibe\.Link\/releases\/|openvibe\.link\/)[^\s"'<>]+$/.test(v) ? v : null;
 }
-const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderStageFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider } = require('./render');
+// The same public line Link shows before a computer is paired. No account, code or machine id.
+async function pairingWords(base) {
+    try {
+        const response = await fetch(new URL('/api/v1/machines/pairing-words', base), {
+            headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(1200),
+        });
+        if (!response.ok) return null;
+        const { text } = await response.json();
+        return typeof text === 'string' && text.trim() ? text : null;
+    } catch { return null; } // An unavailable explanation must not prevent phone pairing.
+}
+
+const { renderPanel, renderEmbedRefused, renderDrivePage, renderPairingPage, renderPhonePage, renderPhoneLinkPage, renderSharePage, renderShareGone, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, renderMixerFromGallery, renderStageFromGallery, renderControllersPage, overlayStickMarkup, overlaySlider, isStage } = require('./render');
 const sharedServe = require('openvibe-shared/serve');
 const layoutStore = require('./layouts');
 const surface = require('./surface');
@@ -193,6 +205,8 @@ const PANEL_SCRIPT_SRC = 'https://esm.sh https://static.cloudflareinsights.com';
 const PANEL_CONNECT_SRC = 'wss://ingest.openre.stream https://cloudflareinsights.com';
 const PANEL_CSP = ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     "frame-ancestors 'self'", "object-src 'none'", "base-uri 'self'"].join('; ');
+/** True for a frame one of this site's own pages loads (the browser's Fetch Metadata; one without it reads as not). */
+const framedBySelf = (req) => req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-origin';
 /** The embed's own CSP: the panel's sources plus the frame-ancestors allow-list. */
 const embedCsp = (config) => ["default-src 'self'", `script-src 'self' ${PANEL_SCRIPT_SRC}`, `connect-src 'self' ${PANEL_CONNECT_SRC}`,
     `frame-ancestors ${frameAncestors(config)}`, "object-src 'none'", "base-uri 'self'"].join('; ');
@@ -234,9 +248,14 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // the SD-card setup and the legal pages have none and are marked HTML. The legal pages, the sitemap and the full text
     // are ## Optional.
     const llmsLink = (p) => ({ title: p.title, url: `${config.baseUrl}${p.path}`, note: p.note, ...(LLMS_NO_TWIN.has(p.path) ? { html: true } : {}) });
-    r.get('/llms.txt', (req, res) => {
+    // The map's Markdown twin: a crawler that names it (/llms.txt.md, or /llms.txt?format=markdown) gets the same map as
+    // Markdown. server/app.js keeps those two addresses out of the agent layer, which has no page for the map.
+    r.get(['/llms.txt', '/llms.txt.md'], (req, res) => {
         const txt = seo.llmsTxt({
             name: LLMS_NAME, summary: LLMS_SUMMARY, markdown: true, base: config.baseUrl,
+            // The shared tail names every other OpenVibe site. It knows Bot by id, so Bot is never one of the "others" at
+            // an address that is not https://openvibe.bot (staging, tests); the rest of the tail reads the same.
+            agents: { id: 'bot' },
             sections: [{ title: 'Pages', links: LLMS_PAGES.filter((p) => !LLMS_LEGAL.has(p.path)).map(llmsLink) }],
             optional: [
                 ...LLMS_PAGES.filter((p) => LLMS_LEGAL.has(p.path)).map(llmsLink),
@@ -246,7 +265,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         });
         const block = commandLineBlock(config.baseUrl);
         const optionalAt = txt.indexOf('\n## Optional\n');
-        res.type('text/plain').send(optionalAt >= 0 ? txt.slice(0, optionalAt + 1) + block + txt.slice(optionalAt + 1) : txt + '\n' + block);
+        const map = optionalAt >= 0 ? txt.slice(0, optionalAt + 1) + block + txt.slice(optionalAt + 1) : txt + '\n' + block;
+        const twin = String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown');
+        return twin ? res.type('text/markdown; charset=utf-8').send(map) : res.type('text/plain').send(map);
     });
     r.get('/llms-full.txt', (req, res) => {
         const body = seo.llmsFull({
@@ -285,6 +306,7 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     r.get('/panel/refused.js', asset('refused.js', 'application/javascript'));
     r.get('/panel/sim-world.js', asset('sim-world.js', 'application/javascript'));
     r.get('/panel/sim-view.js', asset('sim-view.js', 'application/javascript'));
+    r.get('/panel/sim-bumper-notice.js', asset('sim-bumper-notice.js', 'application/javascript'));
     // The stage (server/stage): the one renderer of a stream's elements and game, in the overlay and in the panel.
     r.get('/panel/stage-view.js', asset('stage-view.js', 'application/javascript'));
     r.get('/panel/stage-art.js', asset('stage-art.js', 'application/javascript'));   // the art kit: drawn bodies, parts, shapes
@@ -509,6 +531,12 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         if (!code) return next();
         res.set('Cache-Control', 'public, max-age=300').set('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8').send(code);
     });
+    // The reader of the Show keys stage's presses (docs/stage/keys.js; docs/stage.md "Keys for a show that runs
+    // elsewhere"): a creator's own program downloads it as plain text and runs it with Node.
+    r.get('/docs/stage/keys.js', (req, res) => {
+        res.set('Cache-Control', 'public, max-age=300').set('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8')
+            .send(require('./stage-guide').reader());
+    });
     r.post('/docs/profiles/validate', frameCsp, ...validateLimit, express.urlencoded({ extended: false, limit: '32kb' }), (req, res, next) => {
         try {
             if (!sameOrigin(req)) return res.status(403).type('text/plain').send('cross-site form posts are refused\n');
@@ -530,6 +558,10 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // The embed flag is web-only: domain.present.robot (and so /api/v1) does not carry it.
     const presentForPage = (row) => ({ ...domain.present.robot(row), embed_public: !!row.embed_public, listed: !!row.listed, agent_control: !!row.agent_control });
 
+    // The front page rail's order: a robot with a device first, then a stream's stage (no robot to be offline, and its
+    // stage is always there to open), then the robots that are offline. Sorting by online alone put a stage last.
+    const railRank = (r) => (r.online ? 0 : r.stage ? 1 : 2);
+
     // The front page of openvibe.bot (server/web/home.js): public, indexable, with the OpenVibe Frame. Its two
     // actions differ by sign-in, so it is never stored by a shared cache.
     // Its data sections: the catalogue, the robots people list (online first), the first kit, and robotics openings
@@ -541,8 +573,9 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             const names = await namesOf(rows.map((row) => row.owner_subject));
             const robots = (await Promise.all(rows.map(async (row) => ({
                 id: row.id, name: row.name, access_policy: row.access_policy, owner: names.get(row.owner_subject) || null, online: await onlineOf(row.id),
+                stage: await stageOf(row, byId),
                 model_name: (byId.get(row.profile_id) || { name: row.profile_id.startsWith('local.') ? 'Its own profile' : row.profile_id }).name,
-            })))).sort((a, b) => Number(b.online) - Number(a.online));
+            })))).sort((a, b) => railRank(a) - railRank(b));
             const kit = kits.list()[0] || null;
             res.setHeader('Content-Security-Policy', HOME_CSP);
             res.setHeader('Cache-Control', 'private, no-cache');
@@ -565,6 +598,15 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         try { return await identity.names([...new Set(subjects)]); } catch (e) { log.warn(`[Bot] directory names: ${e.message}`); return new Map(); }
     };
     const onlineOf = async (id) => { try { return !!(hub && (await hub.robotState(id)).online); } catch { return false; } };
+    // A stream's stage (profile stream.stage) has no robot and no device, ever, so nothing of its is online or offline.
+    // Its profile is the catalogue's when it is there (`byId`), its own row when it is a profile of its owner's.
+    const stageOf = async (row, byId) => {
+        const { isStage } = require('./render');
+        const model = byId.get(row.profile_id);
+        if (model) return isStage(model.profile);
+        const own = await getProfile(domain.db, row.profile_id, row.profile_version);
+        return isStage(own && own.profile);
+    };
 
     r.get('/robots', frameCsp, page(async (req, res) => {
         res.setHeader('Cache-Control', 'private, no-cache');
@@ -574,9 +616,16 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         const modelName = (row) => (byId.get(row.profile_id) || { name: row.profile_id.startsWith('local.') ? 'Its own profile' : row.profile_id }).name;
         const rows = await domain.robots.listListed({ limit: 60 });
         const names = await namesOf(rows.map((r) => r.owner_subject));
+        // A stream's stage (profile stream.stage) has no robot and no device, ever: its card says so instead of Offline.
+        const stageOf = async (row) => {
+            const model = byId.get(row.profile_id);
+            if (model) return isStage(model.profile);
+            const own = await getProfile(domain.db, row.profile_id, row.profile_version);   // its own profile, not in the catalogue
+            return isStage(own && own.profile);
+        };
         const listed = await Promise.all(rows.map(async (row) => ({
             id: row.id, name: row.name, access_policy: row.access_policy, model_name: modelName(row),
-            owner: names.get(row.owner_subject) || null, online: await onlineOf(row.id),
+            owner: names.get(row.owner_subject) || null, online: await onlineOf(row.id), stage: await stageOf(row),
         })));
         const mine = req.viewer ? (await domain.robots.list(req.viewer.subject)).map((row) => ({ id: row.id, name: row.name, listed: !!row.listed, model_name: modelName(row) })) : null;
         res.type('html').send(renderDirectory({ config, listed, mine, models, signedIn: !!req.viewer }));
@@ -879,8 +928,10 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
         // Until the Android app has a published download (LINK_ANDROID_APK_URL, the signed release), the page says it is
         // in testing and mints no code: a QR for an app nobody can install is a dead end (Opus, 11-07).
         const apkUrl = linkApkUrl();
-        const pairing = apkUrl ? await domain.phone.mint(me.subject) : null;
-        res.type('html').send(renderPhoneLinkPage({ pairing, apkUrl }));
+        const [pairing, words] = apkUrl
+            ? await Promise.all([domain.phone.mint(me.subject), pairingWords(config.network.internalUrl)])
+            : [null, null];
+        res.type('html').send(renderPhoneLinkPage({ pairing, apkUrl, words }));
     }));
     r.get('/pair/:id', ...manage, page(async (req, res) => {
         const me = requireUser(req);
@@ -1510,6 +1561,8 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             try { src = sharedServe.url('ov-arrange.js'); } catch { /* an older openvibe-shared pin: no editor */ }
             arrange = {
                 catalog, parts: surface.partsOf(profile), layout: stored || fallbackLayout, device,
+                gallery: new URL('/layouts?surface=bot.controls', config.network.url).href,
+                openShared: `/panel/${robot.id}/arrange/open-shared`,
                 signedIn: !!signedIn, layoutSource: stored ? 'account' : 'default', src, defaultLayout: fallbackLayout,
                 save: `/panel/${robot.id}/arrange`, suggest: `/panel/${robot.id}/arrange/suggest`, share: `/panel/${robot.id}/arrange/share`, reset: `/panel/${robot.id}/arrange/reset`,
                 author: req.viewer ? { name: req.viewer.name || req.viewer.username || 'Me' } : null,
@@ -1764,6 +1817,11 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
     // The embed's own CSP replaces the app's for this route only; it sets no cookie and needs none to watch.
     r.get('/panel/:id/embed', page(async (req, res) => {
         res.setHeader('Content-Security-Policy', embedCsp(config));
+        // Framed by one of this site's own pages (/r/:id): Cloudflare's edge already added its Web Analytics beacon to the
+        // page around it, and adds one to every HTML answer it may change, so the robot's page loaded beacon.min.js twice
+        // (Host's browser check, "scripts"). no-transform tells the edge to leave this answer as it is; framed by another
+        // site (a Live channel) or opened on its own, the embed keeps its beacon.
+        if (framedBySelf(req)) res.setHeader('Cache-Control', 'no-store, no-transform');
         const robot = await domain.robots.get(req.params.id);
         if (!robot) throw new BotError(404, 'bot.robot_not_found', 'no such robot');
         let role = req.viewer ? await memberRole(robot, req.viewer) : null;
@@ -1831,6 +1889,24 @@ function createWebRoutes(config, { domain = null, sim = null, onvif = null, limi
             if (!surfaceId || !device) return res.status(422).json({ ok: false, reasons: ['Missing surface or device.'] });
             res.json(await layoutStore.resetLayout({ config, token: arrangeToken(req), surface: surfaceId, device }));
         } catch (e) { arrangeError(res, e); }
+    });
+    // Reading a link previews placement only; this route cannot save, share, or talk to a machine.
+    r.post('/panel/:id/arrange/open-shared', arrangeBody, async (req, res) => {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!sameOrigin(req) || !req.viewer) return res.status(403).json({ detail: 'Sign in to open this layout.' });
+        try {
+            const robot = await domain.robots.get(req.params.id);
+            if (!robot || robot.owner_subject !== req.viewer.subject) return res.status(403).json({ detail: 'Only the owner can open a layout here.' });
+            const profile = await profileOf(robot);
+            const device = arrangeDevice(req.body && req.body.device);
+            if (!profile || !device) return res.status(422).json({ detail: 'This panel is not available.' });
+            const parts = await layoutStore.readSharedLayout({ config, catalog: surface.controlsCatalog(profile), device, link: req.body.link });
+            res.json({ parts });
+        } catch (e) {
+            const known = ['Paste a Network layout link.', 'This shared layout is no longer available.', 'This layout is not for this panel and device.'];
+            const detail = known.includes(e.message) ? e.message : 'Network could not read the layout. Try again.';
+            res.status(known.includes(e.message) ? 422 : 503).json({ detail });
+        }
     });
     r.post('/panel/:id/arrange/share', arrangeBody, async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');

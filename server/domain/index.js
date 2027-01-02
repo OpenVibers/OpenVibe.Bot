@@ -956,8 +956,9 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         // A rental is OpenVibe's own desk host for other people from its first minute: agents may use it, it lends browser
         // desks, it is official (first-party trust) and it hosts desks (Run places pool sessions there).
         if (inserted && rental) {
+            // It stands in a data centre: everyone's jobs may use its internet connection (server/machine-network.js).
             await db.maybe(`UPDATE devices SET agent_computer = true, shared_desks = true, official = true, official_at = $2, official_by = 'svc:run',
-                roles = '["desks.host"]'::jsonb, updated_at = $2 WHERE id = $1`, [inserted.id, at]);
+                roles = '["desks.host"]'::jsonb, network_for = 'everyone', updated_at = $2 WHERE id = $1`, [inserted.id, at]);
         }
         changed();
         return (rental && inserted ? await db.maybe('SELECT * FROM devices WHERE id = $1', [inserted.id]) : inserted)
@@ -1136,6 +1137,15 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
     async function setSharedJobs(deviceId, value) {
         return db.maybe('UPDATE devices SET shared_jobs = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, !!value, iso(now())]);
     }
+    /**
+     * Whose jobs may use this machine's internet connection: 'owner' or 'everyone' (the owner check is the caller's).
+     * Its offers say it (jobs/offers.js network_for), so a change reports them again at once.
+     */
+    async function setNetworkFor(deviceId, value) {
+        const row = await db.maybe('UPDATE devices SET network_for = $2, updated_at = $3 WHERE id = $1 AND revoked_at IS NULL RETURNING *', [deviceId, value, iso(now())]);
+        if (row) changed();
+        return row;
+    }
     /** Every live machine whose owner lends its browser desks or desktops to other people (Run's placement; the live checks are the caller's). */
     async function listSharedDesks() {
         return db.many('SELECT * FROM devices WHERE revoked_at IS NULL AND (shared_desks = true OR shared_desktops = true) ORDER BY created_at');
@@ -1213,6 +1223,12 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         machine_id: r.device_id, desk: r.desk, session: r.session_id, owner: r.owner_subject, kind: r.kind,
         width: Number(r.width), height: Number(r.height), shared: !!r.shared, created_at: new Date(r.created_at).toISOString(),
     } : null);
+    /** The jobs Bot holds on a machine now (queued there, placed or running; a lost one holds none, as jobs/offers.js), read through q. */
+    async function jobsOn(q, deviceId) {
+        const { LOST } = require('../jobs/store');
+        return Number((await q.one(`SELECT count(*)::int AS n FROM run_jobs r WHERE node_id = $1 AND state IN ('queued', 'placed', 'running') AND NOT COALESCE(${LOST('r', '$2')}, false)`,
+            [deviceId, now()])).n);
+    }
     const deskLeases = {
         async get(deviceId, desk) { return leaseOut(await db.maybe('SELECT * FROM desk_leases WHERE device_id = $1 AND desk = $2', [deviceId, desk])); },
         async forSession(sessionId) { return leaseOut(await db.maybe('SELECT * FROM desk_leases WHERE session_id = $1', [sessionId])); },
@@ -1226,15 +1242,43 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
             return Number((await db.one("SELECT COALESCE(sum(CASE WHEN kind = 'desktop' THEN 2 ELSE 1 END), 0)::int AS n FROM desk_leases WHERE device_id = $1", [deviceId])).n);
         },
         async list(deviceId) { return (await db.many('SELECT * FROM desk_leases WHERE device_id = $1 ORDER BY created_at', [deviceId])).map(leaseOut); },
-        /** The lease, or null when the desk is someone else's already (the caller answers 409). */
-        async create({ deviceId, desk, session, owner, width, height, shared, origins = null, kind = 'browser' }) {
-            const r = await db.maybe(
-                `INSERT INTO desk_leases (device_id, desk, session_id, owner_subject, kind, width, height, shared, task_origins, created_at)
-                 VALUES ($1, $2, $3, $4, $10, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING *`,
-                [deviceId, desk, session, owner, width, height, !!shared, origins === null ? null : JSON.stringify(origins), iso(now()), kind === 'desktop' ? 'desktop' : 'browser']);
-            return leaseOut(r);
+        /**
+         * The lease, or null when the desk is someone else's already (the caller answers 409). With room { max, running,
+         * ahead, jobCost } (half desks) the machine's row is locked, and its leases and the jobs Bot holds there (jobCost
+         * each) are counted under that lock, the one every job written to the machine takes (jobs/store.js put, requeue):
+         * two sessions never both take its last room, and a job written before the lock is never missed. ahead is the room
+         * held for the people ahead in line. → { noRoom: true } when the lease would not fit.
+         */
+        async create({ deviceId, desk, session, owner, width, height, shared, origins = null, kind = 'browser', room = null }) {
+            return db.tx(async (t) => {
+                if (room) {
+                    await t.maybe('SELECT id FROM devices WHERE id = $1 FOR UPDATE', [deviceId]);
+                    const leased = Number((await t.one("SELECT COALESCE(sum(CASE WHEN kind = 'desktop' THEN 2 ELSE 1 END), 0)::int AS n FROM desk_leases WHERE device_id = $1", [deviceId])).n);
+                    const jobs = room.jobCost ? room.jobCost * await jobsOn(t, deviceId) : 0;
+                    if (Math.max(room.running, leased) + jobs + room.ahead + (kind === 'desktop' ? 2 : 1) > room.max) return { noRoom: true };
+                }
+                const r = await t.maybe(
+                    `INSERT INTO desk_leases (device_id, desk, session_id, owner_subject, kind, width, height, shared, task_origins, created_at)
+                     VALUES ($1, $2, $3, $4, $10, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING *`,
+                    [deviceId, desk, session, owner, width, height, !!shared, origins === null ? null : JSON.stringify(origins), iso(now()), kind === 'desktop' ? 'desktop' : 'browser']);
+                return leaseOut(r);
+            });
         },
         async remove(deviceId, desk) { return leaseOut(await db.maybe('DELETE FROM desk_leases WHERE device_id = $1 AND desk = $2 RETURNING *', [deviceId, desk])); },
+        /** The jobs Bot holds on the machine now (queued there, placed or running; a lost one holds none, as jobs/offers.js). */
+        async jobsOn(deviceId) { return jobsOn(db, deviceId); },
+        /** The people waiting for a desk on the machine, first first: those who asked again within holdMs. */
+        async queue(deviceId, holdMs) {
+            return (await db.many('SELECT owner_subject FROM desk_queue WHERE device_id = $1 AND seen_at > $2 ORDER BY joined_at, owner_subject',
+                [deviceId, iso(now() - holdMs)])).map((r) => r.owner_subject);
+        },
+        /** The person takes (or keeps) their one place on the machine; a place not asked for within holdMs is given up. */
+        async wait(deviceId, owner, session, holdMs) {
+            await db.query('DELETE FROM desk_queue WHERE device_id = $1 AND seen_at <= $2', [deviceId, iso(now() - holdMs)]);
+            await db.query(`INSERT INTO desk_queue (device_id, owner_subject, session_id, joined_at, seen_at) VALUES ($1, $2, $3, $4, $4)
+                ON CONFLICT (device_id, owner_subject) DO UPDATE SET session_id = EXCLUDED.session_id, seen_at = EXCLUDED.seen_at`, [deviceId, owner, session, iso(now())]);
+        },
+        async leaveQueue(deviceId, owner) { await db.query('DELETE FROM desk_queue WHERE device_id = $1 AND owner_subject = $2', [deviceId, owner]); },
     };
     /** Let the owner's agent use this machine's computer plugin, or stop it (the owner check is the caller's). */
     async function setAgentComputer(deviceId, value) {
@@ -1731,15 +1775,18 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         return true;
     };
 
+    // A stream's stage (capability `stage`, driver `stage`) has no robot and no device, ever: it takes nothing, not even
+    // halt, so a panel offers no Stop (Space is a game's A there) and nothing is refused as "the robot is offline".
+    const noRobot = (profile) => !!(profile && Array.isArray(profile.capabilities) && profile.capabilities.includes('stage'));
     /**
-     * The command kinds the robot's profile takes (`halt` always). A profile may also declare a custom action in
+     * The command kinds the robot's profile takes (`halt` always, except on a stage). A profile may also declare a custom action in
      * its open `mapping.actions` (LOOI's `headlight`): the panel action is gated like a command, but the robot-profile
      * contract keeps `commands` closed, so the mapping is where a driver's side action is declared.
      */
-    const profileTakes = (profile, kind) => kind === 'halt' || !!(profile && (
+    const profileTakes = (profile, kind) => !noRobot(profile) && (kind === 'halt' || !!(profile && (
         (profile.commands && profile.commands[kind])
         || (profile.mapping && Array.isArray(profile.mapping.actions) && profile.mapping.actions.includes(kind))
-        || (kind === 'setting' && settingsOf(profile))));
+        || (kind === 'setting' && settingsOf(profile)))));
     /**
      * What `role` may send to this robot: the owner's allowlist for the role (or the default), cut to the
      * kinds the profile takes. Every role that may drive also gets `halt`, which no allowlist removes.
@@ -1759,7 +1806,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const kinds = (fromOwner || DEFAULT_ALLOW[role] || []).filter((k) => k !== 'halt' && profileTakes(profile, k)
             && (k !== 'headlight' || role === 'owner' || role === 'mod' || role === 'operator')
             && (k !== 'setting' || role === 'owner' || role === 'mod'));
-        return CONTROL_ROLES.has(role) ? [...kinds, 'halt'] : kinds;
+        return CONTROL_ROLES.has(role) && !noRobot(profile) ? [...kinds, 'halt'] : kinds;
     };
 
     /** An axis value: the schema's range, cut for drive by the owner's max_speed (or max_turn for a turn axis). */
@@ -1919,6 +1966,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         const profileRow = await getProfile(db, robot.profile_id, robot.profile_version);
         const profile = profileRow ? profileRow.profile : null;
         if (!KINDS.has(kind)) return { ok: false, code: 'bot.unknown_command', reason: `unknown command kind ${kind}`, robot };
+        if (noRobot(profile)) return { ok: false, code: 'bot.command_not_allowed', reason: 'This is a stage with no robot: it takes no commands. Its game takes your keys.', robot };
         if (!profileTakes(profile, kind)) return { ok: false, code: 'bot.command_not_allowed', reason: `this robot takes no ${kind} commands`, robot };
         const halt = kind === 'halt';
 
@@ -2064,7 +2112,7 @@ function createDomain({ db, config, outbox, link = null, nodes = null, openre = 
         pairing: { create: createPairingCode, redeem, prune: prunePairingCodes, installerCommand, driverForProfile, whipUrl, onPaired },
         devices: { byCredential, bindNode, issuePublishKey, revokeVideo, updateDeclared, setSpecs, setFleet, revokeNode, ensureServerDevice, get: getDevice, listForRobot: listDevicesForRobot, rotate: rotateDevice, revoke: revokeDevice, revokeByNode, touchSeen, setOnline, ownerOf, onChange,
             recordFirstRun, firstRunOf, firstRunFunnel },
-        machines: { setOfficial, listSharedNodes, mint: mintMachine, mintRental, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, listSharedDesks,
+        machines: { setOfficial, listSharedNodes, mint: mintMachine, mintRental, list: listMachines, workerRef, setAgentComputer, setAiModels, setWatchProbe, setVoice, setSharedDesks, setSharedDesktops, setSharedJobs, setNetworkFor, listSharedDesks,
             setRoles: setMachineRoles, rename: renameMachine, runningJobs, recentJobs, reportStatus: reportMachineStatus,
             screen: { key: screenKey, liveKey: liveScreenKey, live: screenLive, end: screenEnd, archive: screenArchive } },
         phone: { mint: mintPhone, ref: phoneRef },

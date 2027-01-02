@@ -133,8 +133,10 @@ const DRIVE_MAX_WIDE = 4;
 
 /** The simulated rover anyone can drive, then the robots people list (online first), as one rail. */
 function onlineNow({ robots }) {
+    // A stream's stage (profile stream.stage, `stage` from the route) has no robot and no device, ever: its card says
+    // nothing of online or offline, and it is not sorted last as though it were offline (12-31).
     const sim = kit.card({ href: '/try', title: 'Simulated rover', type: 'game', ratio: '16/9', image: '/models/sim.rover/art.svg', alt: 'The simulated rover, drawn', badge: 'Online', sub: 'Camera, range finder, line sensors, lights, horn', who: 'Anyone, no account', share: false });
-    const cards = robots.slice(0, 8).map((r) => kit.card({ href: `/r/${r.id}`, title: r.name, type: 'game', ratio: '16/9', ...((r.profile_id || r.model_id) ? { image: `/models/${encodeURIComponent(r.profile_id || r.model_id)}/art.svg`, alt: '' } : {}), badge: r.online ? 'Online' : 'Offline', sub: `${r.model_name}${r.owner && r.owner.username ? ` · @${r.owner.username}` : ''}`, who: POLICY_WORDS[r.access_policy] || '', share: false }));
+    const cards = robots.slice(0, 8).map((r) => kit.card({ href: `/r/${r.id}`, title: r.name, type: 'game', ratio: '16/9', ...((r.profile_id || r.model_id) ? { image: `/models/${encodeURIComponent(r.profile_id || r.model_id)}/art.svg`, alt: '' } : {}), ...(r.stage ? {} : { badge: r.online ? 'Online' : 'Offline' }), sub: `${r.model_name}${r.owner && r.owner.username ? ` · @${r.owner.username}` : ''}`, who: POLICY_WORDS[r.access_policy] || '', share: false }));
     const n = 1 + cards.length;
     // The grid's columns follow the real card count (public/home.css "#now[data-cards]"); attributes, not an inline
     // style, so no page's CSP has to allow one. One card lies wide, its picture beside its words.

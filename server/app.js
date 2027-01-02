@@ -24,10 +24,11 @@ const { http } = require('openvibe-contracts');
 const { isLoopbackDirect } = require('openvibe-shared/metrics');
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
-const { createKeyProvider, createUserAuth, createNodePrincipals, createIdentity, createOfferReporter, createNotifier, createLanes } = require('./network');
+const { createKeyProvider, createUserAuth, createNodePrincipals, createIdentity, createOfferReporter, createNotifier, createLanes, createAiActivityConsent } = require('./network');
 const { createOfferPublisher } = require('./jobs/offers');
 const { createOpenRe } = require('./openre/client');
 const { createBotOutbox } = require('./events/outbox');
+const { createActivityProducer } = require('./events/ai-activity');
 const { createUsageRelay } = require('./jobs/metering');
 const { createAiMeter } = require('./ai-meter');
 const { createDomain } = require('./domain');
@@ -128,7 +129,13 @@ function createApp(opts = {}) {
     domain.pairing.onPaired((robotId) => claims.afterPair(robotId));
     hub.bindDomain(domain);
     // One jobs service for the device socket and the jobs API, so both see the same stdout rings.
-    const jobs = createJobs({ db: () => domain.db, hub, usage, log, now });
+    // AI at work (item 172, server/events/ai-activity.js): off unless BOT_AI_ACTIVITY is on; it asks Network for the people's
+    // current choice at every counted exit, so without Network credentials (or the switch) nothing is ever counted.
+    const aiActivityOn = Boolean(config.aiActivity && config.aiActivity.enabled);
+    const aiActivityConsent = opts.aiActivityConsent !== undefined ? opts.aiActivityConsent
+        : (aiActivityOn && config.oauth.clientSecret ? createAiActivityConsent(config, { fetchImpl }) : null);
+    const activity = createActivityProducer({ outbox, consent: aiActivityConsent, enabled: aiActivityOn, log });
+    const jobs = createJobs({ db: () => domain.db, hub, usage, log, now, activity });
     hub.bindJobs(jobs);
     // The worker offers of the machines connected here, reported to Network for Run's placement (server/jobs/offers.js);
     // started by server/index.js with the other jobs. Without Network credentials nothing is reported.
@@ -138,7 +145,7 @@ function createApp(opts = {}) {
     const aiOfferReporter = opts.aiOfferReporter !== undefined ? opts.aiOfferReporter
         : (opts.offerReporter !== undefined ? null : (config.oauth.clientSecret ? require('./network').createAiOfferReporter(config, { fetchImpl }) : null));
     const offers = createOfferPublisher({ db, hub, reporter: offerReporter, aiReporter: aiOfferReporter, log, now,
-        firstPartyOwners: (config.deskHosts && config.deskHosts.firstPartyOwners) || [] });
+        firstPartyOwners: (config.deskHosts && config.deskHosts.firstPartyOwners) || [], desksThroughExit: !!(config.deskHosts && config.deskHosts.throughExit) });
     domain.devices.onChange(() => offers.poke());
     const sim = opts.sim || createSimulator({ config, domain, hub, now, log });
     // Server-side ONVIF cameras (server/onvif): the same in-process attach as the simulator, but with a real
@@ -350,8 +357,11 @@ function createApp(opts = {}) {
             // The manifest and MCP discovery card: the rest of /.well-known/ (security.txt) belongs to the app.
             if (req.path === '/.well-known/agent.json' || req.path === '/.well-known/mcp.json' || req.path === '/.well-known/mcp') return agentRouter(req, res, next);
             const p = String(req.path || '');
-            if (p.endsWith('.md') || (req.query && req.query.format === 'markdown')
-                || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
+            const named = p.endsWith('.md') || (req.query && req.query.format === 'markdown');
+            // The map's own Markdown twin: /llms.txt.md and /llms.txt?format=markdown are answered by the site's own route
+            // (web/routes.js). The layer renders pages and has none for the map, so it would answer "# Not found".
+            if (named && (p === '/llms.txt' || p === '/llms.txt.md')) return next();
+            if (named || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
             return next();
         });
     }

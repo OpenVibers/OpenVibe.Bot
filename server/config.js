@@ -207,6 +207,12 @@ function loadConfig(env = process.env) {
         // OpenVibe's own, so Run places on them as first-party; every other shared host is community.
         deskHosts: {
             firstPartyOwners: list(env.BOT_FIRST_PARTY_DESK_OWNERS).map((s) => s.replace(/^user:/, '')),
+            // BOT_DESKS_THROUGH_EXIT (off): a machine kept for its owner's jobs lends desks to other people only where
+            // Network's plan for the desk goes out through an OpenVibe exit (server/machine-network.js throughExit).
+            throughExit: bool(env.BOT_DESKS_THROUGH_EXIT, false),
+            // BOT_EXIT_DESK_SESSION_MS (0, off): how long one lease may last on an official machine that lends through an
+            // exit; past it the desk is stopped and the lease ends as DELETE ends it (server/api/desk-leases.js).
+            exitSessionMs: Math.max(0, int(env.BOT_EXIT_DESK_SESSION_MS, 0)),
         },
 
         // Per-actor limits on /api/v1 reads (server/api/actor-limits.js).
@@ -226,6 +232,12 @@ function loadConfig(env = process.env) {
         jobs: {
             enabled: env.BOT_JOBS !== 'off',
             intervalMs: int(env.BOT_JOBS_INTERVAL_MS, 5000),
+        },
+        // AI at work (item 172, server/events/ai-activity.js): the anonymous ai.activity producer for a job's first
+        // succeeded exit. Off unless BOT_AI_ACTIVITY is on; even then a job counts only with Run's public-work
+        // attestation and both people's current "Show my AI activity" choice, read fresh from Network at exit.
+        aiActivity: {
+            enabled: bool(env.BOT_AI_ACTIVITY, false),
         },
         // Video: a device publishes its camera to the WHIP ingest at <whipBase>/<its publish key>, returned
         // as `whip_url` by the pairing and rotation answers only. The O30 value is OpenRestream's WHIP

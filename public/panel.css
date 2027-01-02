@@ -472,6 +472,9 @@ html[data-ov-motion="off"] .crowd-dot { transition: none; }
 .camera-screen > .sim-map { position: absolute; right: 0.5rem; bottom: 0.5rem; width: clamp(6.5rem, 26%, 12rem); height: auto; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18); }
 .camera-screen > .sim-hud { position: absolute; left: 0.6rem; bottom: 0.6rem; padding: 0.15rem 0.5rem; border-radius: 6px; background: rgba(0, 0, 0, 0.55); color: #e6edf3; font: 600 0.8rem ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .camera-screen.sim-live > .camera-icon, .camera-screen.sim-live > .camera-title, .camera-screen.sim-live > .camera-sub { display: none; }
+/* Keep a live region present while empty, and show the simulated bumper receipt without covering controls. */
+.sim-bumper-notice { margin: 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.sim-bumper-notice:not(:empty) { margin-top: 0.5rem; padding: 0.5rem 0.75rem; background: var(--raised); border-radius: 8px; }
 
 /* /try: what this is before the panel, and the way to a real robot after it. */
 .try-intro { grid-column: 1 / -1; margin: 0 0 1rem; max-width: 52rem; }
@@ -1479,8 +1482,11 @@ html[data-ov-motion="off"] .pbp-row { animation: none; }
 .stage-switch input:checked::before { transform: translateX(18px); }
 .stage-switch input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 html[data-ov-motion="off"] .stage-switch input, html[data-ov-motion="off"] .stage-switch input::before { transition: none; }
-.stage-toast { pointer-events: none; position: absolute; left: 50%; top: 10px; transform: translateX(-50%); margin: 0; max-width: calc(100% - 20px); padding: 8px 14px; border-radius: 999px;
-    background: rgba(12, 16, 22, 0.8); color: #fff; font: 600 13px/1.3 system-ui, sans-serif; }
+/* Centred across the whole width, so long words wrap inside the screen; stage-view.js placeToast moves it down under
+   any button it would cover. The theme's own surface, as the keys' line. */
+.stage-toast { pointer-events: none; position: absolute; left: 10px; right: 10px; top: 10px; z-index: 3; box-sizing: border-box; width: fit-content; max-width: calc(100% - 20px); margin: 0 auto;
+    padding: 8px 14px; border-radius: var(--radius, 14px); border: 1px solid var(--line); background: var(--surface); color: var(--text); font: 600 14px/1.35 system-ui, sans-serif;
+    text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
 .stage-error { pointer-events: none; position: absolute; left: 10px; top: 10px; margin: 0; max-width: calc(100% - 20px); padding: 8px 12px; border-radius: 10px; background: rgba(120, 20, 20, 0.85); color: #fff; font: 600 13px/1.3 system-ui, sans-serif; }
 /* A robot with no camera (a stream stage) still gets a picture to play on in its panel: the tank. */
 .stage-box { position: relative; margin: 0; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius, 14px); overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #1d5f73 0%, #0d2e3d 60%, #071a24 100%); }
@@ -1527,9 +1533,13 @@ html[data-ov-motion="off"] .stage-meter-fill { transition: none; }
 .se-btn.is-quiet { background: transparent; color: var(--muted); }
 .se-btn:disabled { opacity: 0.6; cursor: default; }
 .se-btn:focus-visible, .se-chip:focus-visible, .se-switch:focus-visible, .se-add-chip:focus-visible, .se-pic-pick:focus-visible, .se-tab:focus-visible, .se-place-me:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.se-switch { position: relative; flex: none; width: 48px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: var(--line); cursor: pointer; transition: background 0.2s ease; }
-.se-switch .se-knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.2s ease; }
-.se-switch[aria-checked="true"] { background: var(--fill-accent, var(--accent)); }
+/* The page's one switch (stage-editor.js toggle()). The button is the 44 px target the page's `button` rule asks for
+   (min-height: var(--tap)); the 48 x 28 track is drawn inside it, centred. A track that was the button itself grew
+   to 48 x 44, a circle with its knob in the top corner (12-31, 900 px in Firefox). */
+.se-switch { position: relative; flex: none; width: 48px; height: var(--tap, 44px); min-width: 48px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
+.se-switch::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 28px; margin-top: -14px; border-radius: 999px; background: var(--line); transition: background 0.2s ease; }
+.se-switch .se-knob { position: absolute; top: 50%; left: 3px; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.2s ease; }
+.se-switch[aria-checked="true"]::before { background: var(--fill-accent, var(--accent)); }
 .se-switch[aria-checked="true"] .se-knob { transform: translateX(20px); }
 .se-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 8px; }
 .se-add-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: 64px; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--line); background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
@@ -1622,7 +1632,7 @@ html[data-ov-motion="off"] .stage-meter-fill { transition: none; }
 .se-error { margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--danger, #e05a4f) 16%, transparent); color: var(--danger-text, var(--text)); }
 .se-flash { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60; margin: 0; max-width: calc(100vw - 32px); padding: 12px 18px; border-radius: 999px; background: var(--text); color: var(--bg); font: 600 14px/1.3 system-ui, sans-serif; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3); }
 html[data-ov-motion="off"] .se-sheet-card { animation: none; }
-html[data-ov-motion="off"] .se-switch, html[data-ov-motion="off"] .se-switch .se-knob { transition: none; }
+html[data-ov-motion="off"] .se-switch::before, html[data-ov-motion="off"] .se-switch .se-knob { transition: none; }
 
 /* The stage, stage 4 (12-03): a viewer's own line (their numbers and the game's moves for them) and leaderboards. */
 .stage-you { pointer-events: auto; position: absolute; left: 10px; bottom: 16%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: calc(100% - 20px);
@@ -1824,30 +1834,66 @@ html[data-ov-motion="off"] .se-more > summary::after { transition: none; }
 @media (max-width: 560px) { .se-item { grid-template-columns: minmax(0, 1fr) auto; } }
 .se-actions .se-remove { margin-right: auto; }
 
-/* The stage kit's pad (12-03): a game that takes keys (meta.input.keys) gets them on a touch screen, the directions on the
-   left and A and B on the right, over the bottom of the play area. */
-.stage-pad { position: absolute; left: 8px; right: 8px; bottom: calc(14% + 6px); display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; pointer-events: none; }
-.stage-layer:not(.is-overlay) .stage-pad { bottom: 56px; }
+/* The stage kit's pad (12-03; 12-31 "nobody knows that Space is A"): the keys a game takes (meta.input.keys) and its own
+   buttons. A phone: a direction pad on the left and A and B with the game's names on the right, 48 px each, the buttons
+   in a row above; a computer: the same keys small, each with the key that presses it. Theme tokens only, over any picture. */
+.stage-pad { --k: 48px; position: absolute; left: 8px; right: 8px; bottom: calc(14% + 6px); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px 12px; pointer-events: none; }
+.stage-pad.is-desk { --k: 44px; }
+.stage-layer:not(.is-overlay) .stage-pad { bottom: 8px; }
 .stage-pad-group { display: flex; gap: 6px; pointer-events: none; }
-.stage-pad.has-dirs .stage-pad-group:first-child { margin-bottom: 48px; }   /* above the You chip */
-.stage-pad-key { pointer-events: auto; width: 44px; height: 44px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(10, 14, 24, 0.45);
-  color: #fff; display: grid; place-items: center; font: 700 14px/1 system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none;
-  -webkit-touch-callout: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: transform 0.08s ease, background 0.08s ease; }
-.stage-pad-key.is-down { background: rgba(255, 255, 255, 0.32); transform: scale(0.94); }
-.stage-pad-key.is-act { border-radius: 999px; min-width: 52px; width: auto; padding: 0 14px; }
-.stage-pad-key.is-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.stage-pad-dirs { display: grid; gap: 4px; grid-template: ". up ." var(--k) "left . right" var(--k) ". down ." var(--k) / var(--k) var(--k) var(--k); }
+.stage-pad.is-desk .stage-pad-dirs { grid-template: ". up ." var(--k) "left down right" var(--k) / var(--k) var(--k) var(--k); }
+.stage-pad-dirs.is-row, .stage-layer.is-short .stage-pad:not(.is-desk) .stage-pad-dirs { display: flex; }
+.stage-pad-dirs > [data-k="up"] { grid-area: up; order: 1; } .stage-pad-dirs > [data-k="down"] { grid-area: down; order: 2; }
+.stage-pad-dirs > [data-k="left"] { grid-area: left; order: 0; } .stage-pad-dirs > [data-k="right"] { grid-area: right; order: 3; }
+.stage-pad-acts { flex-direction: column-reverse; align-items: flex-end; }   /* A under the thumb, B above it */
+.stage-pad.is-desk .stage-pad-acts { flex-direction: row; margin-left: auto; }
+.stage-pad-btns { flex: 1 0 100%; order: -1; flex-wrap: wrap; justify-content: flex-end; }
+.stage-pad.is-desk .stage-pad-btns { flex: 0 1 auto; order: 0; }
+/* Keys too tall for the highest strip Live gives under the picture (320 px; stage-view.js keysNeed), as six buttons with long
+   labels on a 320 px phone: the buttons take at most two rows of three, a label wrapping inside its key, the directions a
+   thumb's least (44 px), and A and B never push the cross off its row (a long name is cut, its aria-label stays whole). */
+.stage-pad.is-tight { --k: 44px; }
+.stage-pad.is-tight .stage-pad-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc((100% - 13px) / 3), 1fr)); gap: 6px; }
+.stage-pad.is-tight .stage-pad-key.is-btn { width: auto; min-width: 0; padding: 2px 6px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; text-align: center; font-size: 13px; line-height: 1.1; overflow: hidden; }
+.stage-pad.is-tight.has-dirs .stage-pad-acts { max-width: calc(100% - 3 * var(--k) - 20px); }
+.stage-pad.is-tight .stage-pad-acts .stage-pad-key.is-act { max-width: 100%; min-width: 0; }
+.stage-pad.is-tight .stage-pad-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.stage-pad-line { flex: 1 0 100%; order: -2; margin: 0; text-align: center; pointer-events: none; }
+.stage-pad-line > span { display: inline-block; max-width: 100%; padding: 6px 12px; border-radius: var(--radius); background: var(--surface); color: var(--text); border: 1px solid var(--line);
+  font: 600 13px/1.3 system-ui, sans-serif; }
+.stage-pad-key { pointer-events: auto; width: var(--k); height: var(--k); min-width: var(--k); min-height: var(--k); padding: 0; border-radius: 12px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 78%, transparent); color: var(--text); display: grid; place-items: center; font: 700 14px/1 system-ui, sans-serif;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  transition: transform 0.08s ease, background 0.08s ease; }
+.stage-pad-key.is-down { background: var(--fill-accent); border-color: var(--fill-accent); color: var(--on-fill-accent); transform: scale(0.94); }
+.stage-pad-key.is-act { border-radius: 999px; width: auto; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+.stage-pad:not(.is-desk) .stage-pad-key.is-act[data-k] { min-height: 52px; min-width: 64px; }
+.stage-pad-letter { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--raised); color: var(--text); font-size: 13px; }
+.stage-pad-key.is-down .stage-pad-letter { background: transparent; color: inherit; }
+.stage-pad-name { font-weight: 600; }
+.stage-pad-glyph { width: 22px; height: 22px; }
+.stage-pad.is-desk .stage-pad-glyph { width: 18px; height: 18px; }
 .stage-pad-key.is-btn { position: relative; }
 .stage-pad-key.is-cool { opacity: 0.72; }
 .stage-pad-key.is-cool::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   background: conic-gradient(rgba(10, 14, 24, 0.55) calc(var(--cd, 0) * 360deg), transparent 0); }
-.stage-pad-key.is-toggle.is-on { background: var(--accent, #4aa3ff); border-color: var(--accent, #4aa3ff); color: var(--on-accent, #fff); box-shadow: 0 0 0 3px rgba(74, 163, 255, 0.28); }
-.stage-pad-hint { font: 600 11px/1 ui-monospace, monospace; opacity: 0.7; padding: 2px 4px; border-radius: 4px; border: 1px solid currentColor; }
-.stage-pad-key[data-k]:not(.is-act)::before { content: ""; width: 14px; height: 14px; background: currentColor; }
+.stage-pad-key.is-toggle.is-on { background: var(--fill-accent); border-color: var(--fill-accent); color: var(--on-fill-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
+.stage-pad-key kbd.stage-pad-hint { font: 600 11px/1 ui-monospace, monospace; padding: 2px 5px; }
+.stage-pad-key.is-down kbd.stage-pad-hint { background: transparent; color: inherit; border-color: currentColor; }
+/* A page without Shared's arrows (server/web/render.js stageGlyphs) keeps drawn triangles. */
+.stage-pad-key[data-k]:not(.is-act):not(:has(svg))::before { content: ""; width: 14px; height: 14px; background: currentColor; }
 .stage-pad-key[data-k="up"]::before { clip-path: polygon(50% 8%, 96% 86%, 4% 86%); }
 .stage-pad-key[data-k="down"]::before { clip-path: polygon(4% 14%, 96% 14%, 50% 92%); }
 .stage-pad-key[data-k="left"]::before { clip-path: polygon(8% 50%, 86% 4%, 86% 96%); }
 .stage-pad-key[data-k="right"]::before { clip-path: polygon(92% 50%, 14% 4%, 14% 96%); }
 html[data-ov-motion="off"] .stage-pad-key { transition: none; }
+html[data-ov-motion="off"] .stage-pad-key.is-down, html[data-ov-motion="calm"] .stage-pad-key.is-down { transform: none; }
+@media (prefers-reduced-motion: reduce) { .stage-pad-key { transition: none; } .stage-pad-key.is-down { transform: none; } }
+/* The bar and your chip keep above the pad (public/stage-view.js placePad says how high it reaches). */
+.stage-layer.has-pad.bar-bottom .stage-bar:not(.is-placed), .stage-layer.has-pad:not(.bar-bottom) .stage-me:not(.is-placed),
+.stage-layer.has-pad:not(.bar-bottom) .stage-you:not(.is-placed) { bottom: calc(var(--stage-pad-top, 0px) + 6px); }
+.stage-layer.has-pad.bar-bottom .stage-me:not(.is-placed), .stage-layer.has-pad.bar-bottom .stage-you:not(.is-placed) { bottom: calc(var(--stage-pad-top, 0px) + 58px); }
 /* A recorded game (/stage/replay, games.play): the stage's renderer over a plain backdrop; no chrome, no taps. */
 .stage-replay-body { margin: 0; min-height: 100vh; overflow: hidden; background: radial-gradient(120% 90% at 50% 18%, #1d3b52 0%, #10202e 55%, #0a141c 100%); }
 .stage-replay-body .stage-chrome, .stage-replay-body .stage-you, .stage-replay-body .stage-pad { display: none !important; }
@@ -1968,6 +2014,10 @@ html[data-ov-motion="off"] .stage-layer.is-overlay .stage-canvas, html[data-ov-m
 .stage-layer.is-overlay .stage-sheet { bottom: calc(var(--stage-safe-b, 0px) + 10px); max-height: calc(100% - var(--stage-safe-b, 0px) - 20px); }
 .stage-layer.is-overlay .stage-you { bottom: max(16%, calc(var(--stage-safe-b, 0px) + 8px)); }
 .stage-layer.is-overlay .stage-me, .stage-layer.is-overlay .stage-pad { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
+.stage-layer.is-overlay[data-backdrop] .stage-pad { bottom: calc(var(--stage-safe-b, 0px) + 8px); }   /* no stream under it: no player bar to keep clear */
+/* The page gave the keys a strip of their own under the picture (OpenVibe.Live #2216, a phone held upright): the frame runs
+   on below the picture by the pad's height at least (stage-view.js placePad), so the pad stands in it, off the picture. */
+.stage-layer.is-overlay.has-keys-room .stage-pad.stage-pad { bottom: 8px; }
 .stage-layer.is-overlay.bar-bottom .stage-bar { bottom: max(calc(14% + 6px), calc(var(--stage-safe-b, 0px) + 6px)); }
 .stage-layer.is-overlay.bar-bottom .stage-you, .stage-layer.is-overlay.bar-bottom .stage-me { bottom: max(calc(14% + 58px), calc(var(--stage-safe-b, 0px) + 58px)); }
 
@@ -2050,3 +2100,11 @@ html[data-ov-motion="off"] .stage-layer[data-backdrop="tank"]::before { animatio
   .se-modules-inline { display: none; }
   .se-modules-browse { display: inline-flex; }
 }
+
+/* Gallery and shared-link preview in the existing Arrange sheet. */
+.bot-layout-links summary, .bot-layout-links a { min-height: 44px; align-content: center; cursor: pointer; }
+.bot-layout-links a { display: inline-block; }
+.bot-layout-links label { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.ov-arrange-bar .bot-layout-links form :is(input, button) { min-height: 44px; }
+.ov-arrange-bar .bot-layout-links form { align-items: end; }
+.bot-layout-links [role=status] { display: block; overflow-wrap: anywhere; }

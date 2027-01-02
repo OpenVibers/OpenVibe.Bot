@@ -198,7 +198,11 @@ const guideExample = () => {
             assert.strictEqual((await ws.waitFor((m) => m.type === 'stage_result' && m.id === 'k2')).ok, true);
             const k3 = await ws.waitFor((m) => m.type === 'stage_result' && m.id === 'k3', 3000).catch(() => null);
             assert.ok(!k3 || k3.ok === false || k3.ok === true, 'a quick second press is paced (quietly) or taken');
+            // A later press is taken. Later on the game's clock, not by luck: k1's answer can come back within the pacing
+            // window (tap_ms / 5 = 50 ms), and a k4 sent then was refused too, so nothing held the key down (test-pg, 12-31).
+            t.clock.offset += 1000;
             ws.send({ type: 'stage_input', id: 'k4', input: { type: 'key', key: 'right', down: true } });
+            assert.strictEqual((await ws.waitFor((m) => m.type === 'stage_result' && m.id === 'k4')).ok, true, 'a press after the pacing window is taken');
             await ws.waitFor((m) => m.type === 'stage_view' && (m.view.sprites.find((s) => s.id === bob.subject) || {}).x > x0 + 0.04, 6000);
             ws.send({ type: 'stage_input', id: 'k5', input: { type: 'key', key: 'jump', down: true } });
             const bad = await ws.waitFor((m) => m.type === 'stage_result' && m.id === 'k5', 3000).catch(() => null);

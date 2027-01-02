@@ -88,7 +88,7 @@ At most 64 frames wait; any more are answered `error` `bot.not_ready`.
 | `reauth` | `token` | a Network-paired machine only: a fresh node token for the same principal, before the last one expires (300 s); a refused one is answered `error` `bot.reauth_refused` and moves nothing |
 | `ack` | `id, data?` | a command ran (or, keyed by a job id, a job was accepted: §1.2); `data` is a computer command's answer or a headlight's `{stage, admitted}` |
 | `nack` | `id, fault_code` | a command (or a job, §1.2) was refused on the device |
-| `estop_state` | `latched, by, at, robot_id?, local_stop?, reason?` | the old name of a machine's own Stop report; accepted and ignored. `robot_id` omitted = every robot the device serves; `local_stop: true` = held on the machine itself. See below |
+| `estop_state` | `latched, by, at, robot_id?, local_stop?, reason?` | the old name of a machine's own Stop report; accepted, never latched or gated (Bot keeps only the last `latched` for the machines view's `voice.listening`). `robot_id` omitted = every robot the device serves; `local_stop: true` = held on the machine itself. See below |
 
 `kind` is one of `drive`, `actuator`, `ptz`, `say`, `display`, `button`, `point`, `headlight` and `halt`, and a
 device only ever gets the kinds its robot's profile declares (§1.1) or a custom action it declares in
@@ -313,7 +313,8 @@ The two server drivers are not machines that connect: Bot attaches them in-proce
 the camera's `GetStatus` position in telemetry under `camera`.
 
 **A machine's own Stop report stays local.** The frame's old name is `estop_state`; a device may still send it,
-and Bot accepts it without latching, gating, clearing or auditing anything. The tray's own Stop is its author's
+and Bot accepts it without latching, gating, clearing or auditing anything. It only remembers the last `latched` on
+that connection, so the machines view reports a stopped machine as not listening (`voice.listening: false`). The tray's own Stop is its author's
 program, and only that machine releases it. A `robot_id` the device is not attached to is refused with `error`
 `bot.forbidden`; nothing changes on that robot.
 
@@ -407,7 +408,9 @@ not confirmed) or `{ "stage": "headlight_refused", "admitted": false }` (busy/ra
 
 Liveness: the server marks a device **offline** when no frame arrives within
 `heartbeat_ms × 2 + 3000 ms` (2 missed beats plus the grace) and never queues a command for it; a
-heartbeat or any frame brings it back. Commands are never replayed after a reconnect, and a repeated
+heartbeat or any frame brings it back. The frames that arrive while it comes back (its config is sent again and it
+is written online) wait behind that first frame and are handled in arrival order, so the last Stop report it sent is
+the one the machines view shows. Commands are never replayed after a reconnect, and a repeated
 `id` is answered with the first result without reaching the device again.
 
 ---
@@ -435,12 +438,20 @@ against `platform.job-frame@1` from the pinned openvibe-contracts; an invalid on
 | device → server | `job_usage` | `id, started_ms, second, cpu_ms?` | one reading for `second` (quantity 1); ignored once `job_exit` was taken |
 | device → server | `job_exit` | `id, reason, code, result, usage{started_ms?, wall_ms, …}` | authoritative: writes (or finds) every second it stands for, sets the final state, then `job_exit_ack`. A second `job_exit` writes nothing and is acked again |
 
-**Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument whose keys are exactly
-`{ ref, sha256, bytes, type }` (four keys, by name) names a big input held in the short-lived job-inputs store: Bot never
-opens it and hands it to the worker as it is (`ref` is opaque: up to 200 letters, digits, `_ . : -`, never a URL; `type`
-a media type, parameters allowed: the grammar Run checks). A malformed one is `422 bot.invalid_job`. For one release the
-old inline copy may stand beside it (`audio_b64` beside `audio`): it must be the very bytes the ref names (SHA-256 and
-size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
+**Inputs by reference** (`server/jobs/input-refs.js`, plan-captions-1223). An argument is a ref when it is the
+descriptor `openvibe-sdk/job-inputs` `put()` returns, as it is: the keys `ref`, `sha256`, `bytes` and `type`, optionally
+the `expires_at` that `put()` adds, and no other, with a `ref` the job-inputs store mints (`ji_` and 32 lowercase hex,
+the SDK's `isInput()`). It names a big input held in the short-lived job-inputs store: Bot never opens it and hands it
+to the worker as it is. Such an object that is not a valid ref (`isInput()`, a media `type` with parameters allowed, an
+ISO `expires_at`) is refused `422 bot.invalid_job`; any other object (`{ ref: 'main' }`, a `ref` no store minted, another
+key) is an ordinary argument. Run checks refs only on its own POST; the check jobs it makes itself (artifact
+`openvibe-codes`, `args.kind` `check`) pass one combination of a repository's `strategy.matrix` as `args.matrix`
+unchecked, so that argument of such a job is plain data whatever its axes: a matrix whose axes are `ref`, `sha256`,
+`bytes`, `type` and `expires_at` is kept and sent as it is, never refused. For a repeat of the same job, Bot compares
+an input by its SHA-256, byte count and media type, not its temporary ref or expiry. Non-store refs and the check
+matrix remain literal JSON. The same object as another argument, or as
+the `matrix` of any other job, is judged as a ref. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`):
+it must be the very bytes the ref names (SHA-256 and size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
 included, so a Link that reads only `audio_b64` still works. `run_jobs` never holds the copy, `args_inline_ended` keeps
 its SHA-256 and size (shown in `GET /jobs/:id` under `args_ended`). The copy waits in `run_job_inputs` only until the
 Link answers the job (ack, nack, `job_started`, `job_exit`), it is cancelled or refused, the account is deleted, or the

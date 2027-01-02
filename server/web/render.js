@@ -83,6 +83,15 @@ const glyphIcon = (name, cls = 'icon') => {
     const d = found ? glyphs.path(found) : '';
     return d ? `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>` : icon(name, cls);
 };
+/**
+ * The arrows a stage game's keys wear (public/stage-view.js glyphOf), from Shared's registry: one hidden sprite in the
+ * panel's page, so the stage draws them with <use> and never types an arrow character.
+ */
+const stageGlyphs = () => {
+    if (!glyphs) return '';
+    const symbols = ['up', 'down', 'left', 'right'].map((d) => `<symbol id="ovs-g-${d}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${glyphs.path(`arrow-${d}`) || ''}</symbol>`).join('');
+    return `<svg class="stage-glyphs" aria-hidden="true" focusable="false" hidden>${symbols}</svg>`;
+};
 /** Hold-button icons by axis: [negative, positive]. */
 // Each axis's [low end, high end] icon, by what the axis means (server/drive-axes.js): y + is left and rotation + is
 // counter-clockwise, so their high end is drawn first, on the left.
@@ -275,7 +284,7 @@ function panelScripts(profile, local = false, embed = false) {
     // ov-style.js first: the layout the server drew (data-ov-style) goes on before anything measures it.
     const frame = embed ? ['/panel/ov-style.js', '/panel/embed-frame.js'] : ['/panel/ov-style.js'];
     if (!isSim(profile)) return [...frame, ...feedScript(), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js'];
-    return [...frame, ...feedScript(), '/panel/sim-world.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
+    return [...frame, ...feedScript(), '/panel/sim-world.js', '/panel/sim-bumper-notice.js', ...(local ? ['/panel/try-device.js'] : []), '/panel/controllers.js', '/panel/stage-art.js', '/panel/stage-view.js', '/panel/panel.js', '/panel/sim-view.js'];
 }
 
 function camerasOf(profile = {}) {
@@ -289,6 +298,10 @@ function camerasOf(profile = {}) {
  * `signaling_url` is the robot's live OpenRestream WebRTC session, when one is; the tile carries it (escaped)
  * so public/panel.js can play it — the server itself emits no script.
  */
+function simulatedBumperNotice(profile) {
+    return isSim(profile) ? '<p class="sim-bumper-notice" data-sim-bumper-notice role="status" aria-atomic="true"></p>' : '';
+}
+
 function cameraTiles(w, profile, signaling_url = null, pointEnabled = false) {
     const all = camerasOf(profile).map((c, i) => ({ c, i }));
     // A simulated robot's camera is drawn in the page from its pose (public/sim-view.js), never streamed.
@@ -425,7 +438,7 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             // owner: "the video twice … confusing the user").
             if (embed === 'no-video') return '';
             inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url,
-                (profile.widgets || []).some((widget) => widget.type === 'video_click') && allowed_commands.includes('point'))}</div>`;
+                (profile.widgets || []).some((widget) => widget.type === 'video_click') && allowed_commands.includes('point'))}</div>${simulatedBumperNotice(profile)}`;
             break;
         case 'buttons': {
             const names = (commands.button && commands.button.names) || {};
@@ -448,7 +461,7 @@ function renderWidget(w, { profile = {}, allowed_commands = [], signaling_url = 
             break;
         case 'video_click':
             if (embed === 'no-video' || (profile.widgets || []).some((widget) => widget.type === 'camera')) return '';
-            inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url, enabled)}</div>`;
+            inner = `<div class="cameras">${cameraTiles(w, profile, signaling_url, enabled)}</div>${simulatedBumperNotice(profile)}`;
             break;
         case 'stage':
             // A stream stage's picture: the stage draws its game and elements here (public/stage-view.js); in a frame whose
@@ -1256,7 +1269,7 @@ function renderBotSurface({ robot, profile, role, allowed_commands = [], holdRes
             + `<div class="bot-actions">${stop}${lightMarkup}${botLights(rgbLightOf(profile))}${botMore(attrs('more'))}</div>${botNotice}</div>`
             + (presence ? '<p class="bot-away" data-bot-away data-bot-hit role="status" hidden>Robot offline</p>' : '');
     const dataScript = arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : '';
-    return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}</main>`;
+    return `<main id="panel" class="bot-surface" tabindex="0" data-robot-id="${esc(robot.id)}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}" data-bot-view="${esc(view)}"${presence ? '' : ' data-stage'}${parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${body}${dataScript}${stageGlyphs()}</main>`;
 }
 
 /**
@@ -1296,6 +1309,8 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
         byWidget.get(source.widgetIndex).push(p.id);
     }
     const widgetParts = (i) => byWidget.get(i) || [];
+    // A stream's stage has no robot: nothing is online or offline, so no such pill or note (public/panel.js keeps quiet too).
+    const stage = isStage(profile);
     const arrangeApply = !!(arrange && arrange.layoutSource === 'account');
     const attrsOf = (ids) => Object.fromEntries(ids.map((id) => [id, arrange ? require('./surface').attrsFor(arrange.catalog, arrange.layout, arrange.device, id, { apply: arrangeApply }) : '']));
     const widgets = widgetOrder.map(({ w, i }) => renderWidget(w, { profile, allowed_commands, signaling_url, embed: embed && noVideo ? 'no-video' : embed, part: widgetParts(i)[0] || null, partAttrs: attrsOf(widgetParts(i)), flatten: arrangeApply }));
@@ -1348,10 +1363,10 @@ function renderPanel({ noVideo = false, robot, profile, role, allowed_commands =
     const body = `<header class="panel-top">
 ${embed ? '' : tryIt ? topbar('<span class="crumb">Try the panel</span>', '/') : topbar(`<span class="crumb">${esc(robot.name)}</span>`)}
 </header>
-<main id="panel" tabindex="0" data-robot-id="${esc(robot.id)}" data-profile-id="${esc(profile.id || '')}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}"${tryIt ? ' data-transport="local"' : ''} data-bot-view="${esc(botView)}"${embed && parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>
+<main id="panel" tabindex="0" data-robot-id="${esc(robot.id)}" data-profile-id="${esc(profile.id || '')}" data-role="${esc(role)}" data-hold-ms="${esc(holdResendMs)}" data-allowed="${data(allowed_commands)}"${stage ? ' data-stage' : ''}${tryIt ? ' data-transport="local"' : ''} data-bot-view="${esc(botView)}"${embed && parentOrigins.length ? ` data-parent-origins="${esc(parentOrigins.join(' '))}"` : ''}>${stageGlyphs()}
 <div class="panel-head">
 ${kit.pageHead({ title: `${robot.name}`, back: embed ? null : { href: '/', label: 'Home' } })}
-<p class="meta"><span class="pill online" data-online-pill data-state="connecting"><span class="dot"></span><span data-online-label>Connecting…</span></span>${(profile.name || robot.profile_id) && String(profile.name || robot.profile_id).trim().toLowerCase() !== String(robot.name || '').trim().toLowerCase() ? ` <span class="pill">${esc(profile.name || robot.profile_id)}</span>` : ''} <span class="pill role" data-role-label>${esc(ROLE_LABEL[role] || role)}</span></p>
+<p class="meta">${stage ? '' : '<span class="pill online" data-online-pill data-state="connecting"><span class="dot"></span><span data-online-label>Connecting…</span></span>'}${(profile.name || robot.profile_id) && String(profile.name || robot.profile_id).trim().toLowerCase() !== String(robot.name || '').trim().toLowerCase() ? ` <span class="pill">${esc(profile.name || robot.profile_id)}</span>` : ''} <span class="pill role" data-role-label>${esc(ROLE_LABEL[role] || role)}</span></p>
 ${turnStrip(robot, role)}
 ${arrangeButton}${makeButton}
 ${embed && role === 'watcher' && !signedIn ? `<p class="embed-sign-in"><button type="button" class="button primary" data-drive data-drive-bar>${icon('gamepad')}<span>Drive</span></button> <a class="button embed-open" href="/panel/${esc(robot.id)}" target="_blank" rel="noopener" title="Open on openvibe.bot">${icon('external')}<span>Open on openvibe.bot</span></a></p>` : ''}
@@ -1360,10 +1375,10 @@ ${tryIt ? tryIntro() : ''}
 <section class="pbp" data-pbp hidden aria-labelledby="pbp-h"><div class="pbp-head"><h2 id="pbp-h">Live activity</h2><span class="pbp-sub">Who is doing what on the robot</span></div><ol class="pbp-list" data-pbp-list></ol></section>
 <p class="notice" data-device-fault role="status" hidden></p>
 <p class="notice" data-notice role="alert" hidden></p>
-${embed ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
+${embed && !stage ? ownerOfflineNote(robot) : ''}<div class="widgets"${arrange ? require('./surface').surfaceAttrs(arrange.catalog, arrange.layout, arrange.device, arrangeApply) : ''}>
 ${widgets.join('\n')}
 </div>
-${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${limitsInfo ? lookRangeCard(robot, profile) : ''}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
+${arrange ? `<script type="application/json" id="ov-arrange-data">${JSON.stringify({ catalog: arrange.catalog, layout: arrange.layout, device: arrange.device, surface: arrange.catalog.id, signedIn: arrange.signedIn, layoutSource: arrange.layoutSource || 'default', gallery: arrange.gallery || null, openShared: arrange.openShared || null, save: arrange.save || null, suggest: arrange.suggest || null, share: arrange.share || null, reset: arrange.reset || null, author: arrange.author || null, defaultLayout: arrange.defaultLayout || null }).replace(/</g, '\\u003c')}</script>` : ''}${tryIt ? tryOutro(profile) : ''}${role === 'owner' && !embed && !tryIt ? `<div class="owner-settings">${limitsCard(robot, limitsInfo, profile)}${limitsInfo ? lookRangeCard(robot, profile) : ''}${onStreamCard(robot, { liveUrl })}${crowd ? crowdCard(robot, crowd) : ''}${turnsCard(robot, limitsInfo, profile)}${devicesCard(robot, limitsInfo)}${localProfileForm(robot, profile, profileForm)}${commissionForm(robot, profile)}${automation ? routinesCard(robot, profile, automation) + webhooksCard(robot, automation) : ''}${agentForm(robot)}${listingForm(robot)}${embedForm(robot)}${streamingForm(robot, streaming)}${people ? peopleCard(robot, people) : ''}</div>` : ''}
 </main>`;
     return page(tryIt ? 'Try the panel with a simulated rover' : robot.name, body, {
         scripts: panelScripts(profile, tryIt, embed), bodyClass: embed ? 'embed-page' : 'panel-page',
@@ -1525,7 +1540,7 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
  * /link/phone (plan 2026-11-07 §13.2): link the Android app to this account. The code is Network's one-time pairing
  * code; the QR carries it in the app's own link, so scanning it opens OpenVibe Link with the code filled in.
  */
-function renderPhoneLinkPage({ pairing = null, apkUrl = null } = {}) {
+function renderPhoneLinkPage({ pairing = null, apkUrl = null, words = null } = {}) {
     if (!apkUrl || !pairing) {
         const body = `${topbar('<span class="crumb">Link on your phone</span>')}
 <main class="page pairing">
@@ -1553,7 +1568,9 @@ the code pairs the device, and the app asks you to sign in separately.</p></li>
 <p class="muted">It works once, for the next ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} (until <time datetime="${esc(pairing.expires_at)}">${esc(String(pairing.expires_at).slice(11, 16))} UTC</time>).</p></li>
 </ol>
 <p class="muted">The phone shows up on your account as a device of kind <b>phone</b>. It has no camera or screen access, and
-nothing on the phone is automated. <a href="https://openvibe.link/machines" rel="noopener">Your machines</a> · <a href="/robots">Your robots</a></p>
+nothing on the phone is automated.</p>
+${words ? `<p><b>Pairing a computer is different.</b> ${esc(words)}</p>` : ''}
+<p class="muted"><a href="https://openvibe.link/machines" rel="noopener">Your machines</a> · <a href="/robots">Your robots</a></p>
 </main>`;
     return page('Link on your phone', body, { description: 'Pair the OpenVibe Link Android app with a one-time code or its QR code.' });
 }
@@ -1742,4 +1759,4 @@ function renderControllersPage({ robot, parentOrigins = [] }) {
     return page(`Controllers: ${robot.name}`, body, { scripts: ['/panel/embed-frame.js', '/panel/controllers.js'], bodyClass: 'embed-page ctl-body-page', htmlClass: 'embed-page', robots: 'noindex, nofollow' });
 }
 
-module.exports = { isStage, renderControllersPage, renderMixerFromGallery, renderStageFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };
+module.exports = { isStage, stageGlyphs, renderControllersPage, renderMixerFromGallery, renderStageFromGallery, lookOf, page, renderPanel, renderPhonePage, renderSharePage, renderShareGone, panelScripts, isSim, TRY_DESCRIPTION, renderEmbedRefused, renderDrivePage, renderWidget, renderRobotsPage, renderPairingPage, renderPhoneLinkPage, renderLinkPage, renderSignInPage, renderClaimPage, renderClaimApproved, renderFirstRunPage, camerasOf, overlayStickMarkup, overlaySlider, esc };

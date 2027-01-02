@@ -4,7 +4,7 @@
  * over the video on Live (the overlay frame) and over the camera in Bot's panel. Plain ES, no build step, canvas and DOM
  * only (every word is textContent), so the page's CSP is untouched.
  *
- * panel.js hands it the socket (OVStage.connect(send)) and every frame (OVStage.onFrame(m)):
+ * panel.js hands it the socket (OVStage.connect(send)), every frame (OVStage.onFrame(m)) and the socket's close (OVStage.closed()):
  *   stage         { elements, game, you, tools, owner }   what is on the stage for this viewer
  *   stage_view    { element, n, view }                    the game's world, about ten times a second
  *   stage_result  { id, ok, error }                       the answer to a move or a tool
@@ -75,6 +75,9 @@
     const images = new Map();    // asset id → HTMLImageElement
     const effects = [];          // bubbles, rings and words that fade
     const pending = new Map();   // request id → what it was
+    let joinSent = null;         // the last join Play sent with nothing to pick: { id, at }
+    const JOIN_WAIT_MS = 5000;
+    let leaving = null;          // the Leave this page sent, until it settles (isLeaving): { id }
     let seq = 0;
 
     const motion = () => doc.documentElement.getAttribute('data-ov-motion') || 'full';
@@ -184,7 +187,7 @@
         frame = m;
         polls = m.polls || {};
         if (typeof m.now === 'number') skew = m.now - Date.now();
-        if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; return; }
+        if (!m.game && !(m.elements || []).length) { if (layer) layer.hidden = true; tellKeys(); return; }   // the game stopped: its keys went
         build();
         if (!layer) return;
         layer.hidden = false;
@@ -199,9 +202,12 @@
         if (m.game) {
             interval = 1000 / (m.game.tick_hz || 10);
             playing = !!m.game.playing;
+            // Bot takes a Leave out of its players the moment it reads it: a frame that says "not playing" is after it.
+            // So is the first frame on a new socket (the old one's answers are lost: closed()).
+            if (leaving && (!playing || leaving.lost)) settleLeave();
             if (m.game.view) applyView({ view: m.game.view, n: m.game.n, you: m.game.you || null });
             for (const st of Object.values(gameStyles())) if (st.asset) image(st.asset);
-        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); }
+        } else { sprites.clear(); dots = []; shapes = []; shapeRecs.clear(); if (leaving) settleLeave(); }
         renderElements();
         renderChrome();
         renderYou();
@@ -216,6 +222,9 @@
     // panel). Never while a sheet is open, a tool is armed or the keyboard is in the chips, nor for someone not playing
     // (the Play chip stays).
     const IDLE_MS = 3500;
+    // A phone or tablet (a finger, not a mouse): its keys stay up while playing, and are drawn large (renderPad).
+    const coarse = () => !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
+    const keysOnly = () => { const i = inputOf(); return i.tap === false && !i.aim; };
     let idleTimer = 0;
     let idleNow = false;
     function setIdle(on) {
@@ -230,7 +239,9 @@
     }
     function idleCheck() {
         idleTimer = 0;
-        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
+        // On a phone the keys stay up in a game played with nothing else: the first touch of a faded key would only bring it
+        // back (12-31). A game that also takes taps on its picture fades as it always did.
+        if (!playing || sheet || armed || (chrome && chrome.contains(doc.activeElement)) || (coarse() && keysOnly() && chrome && chrome.querySelector('.stage-pad'))) { idleTimer = win.setTimeout(idleCheck, IDLE_MS); return; }
         setIdle(true);
     }
     function wake() {
@@ -240,6 +251,24 @@
         idleTimer = win.setTimeout(idleCheck, IDLE_MS);
     }
     let told = false;
+    let frameKeys = false;
+    let frameKeysH = 0;
+    /**
+     * The page around the frame hears whether this viewer's keys are up (ov-bot-keys, OpenVibe.Live #2216): on a phone
+     * held upright it then gives them a strip of their own under the picture, as high as `height` says (what the keys need
+     * and 8 px on each side: a narrow phone wraps A and B onto a row of their own, taller than Live's 190 px). Said once
+     * when they come, again only when that height changes (the phone turned), and once when they go (the game changed or
+     * stopped, the viewer left it), only to the pages allowed to frame this panel.
+     */
+    function tellKeys(measured) {
+        const pad = chrome && chrome.querySelector('.stage-pad');
+        const on = !!(overlayMode && frame && frame.game && playing && pad && pad.querySelector('[data-k]'));
+        const need = on ? (typeof measured === 'number' ? measured : keysNeed(pad)) : 0;
+        const height = need > 0 ? need + 16 : 0;
+        if (win.parent === win || (on === frameKeys && (!on || height === frameKeysH))) return;
+        frameKeys = on; frameKeysH = height;
+        toParent(on ? { type: 'ov-bot-keys', keys: true, ...(height ? { height } : {}) } : { type: 'ov-bot-keys', keys: false });
+    }
     /** Once a page: a panel framed under a stream tells the page that its stage has a game (it plays over the video). */
     function tellParent() {
         if (told) return;
@@ -314,22 +343,66 @@
     function applyResult(m) {
         const was = pending.get(m.id);
         pending.delete(m.id);
+        // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
+        if (leaving && m.id === leaving.id) leaving = null;
+        if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); holders.clear(); pressAt.clear(); paintKeys(); }
         if (!m.ok) {
             // Not in the game after all: show the picker, as a tap does before you join.
             if (m.error === 'Join first.' && ['tap', 'aim', 'key', 'move', 'button'].includes(was)) { playing = false; leftHere = true; renderChrome(); openPicker(); return; }
+            if (was === 'key' || was === 'button') { refused(m.id, m.error); return; }
             if (m.error) toast(m.error); if (was === 'join') playing = false; renderChrome(); return;
         }
-        if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); if (frame.game && frame.game.tap) toast(frame.game.tap); }
+        if (was === 'join') { playing = true; leftHere = false; closeSheet(); renderChrome(); const words = hintOf(frame.game); if (words) toast(words); }
         if (was === 'leave') { playing = false; leftHere = true; renderChrome(); }
         if (was === 'move') toast('Done');
         if (was === 'vote') toast('Voted');
     }
-    function ask(type, body, what) {
+    /**
+     * Leave (the bar's chip, the You sheet's button): the keys and buttons still held are let go first, so the game hears
+     * their release while the player is in (a release after Leave came too late), and a join still waiting is forgotten:
+     * its late yes no longer says "playing" after this Leave (12-31). Until Leave is answered the page sends no new move
+     * (isLeaving): a key pressed then reached Bot after the Leave and joined them again, while the answer showed Play and
+     * the key's release was dropped (left:down held in the game, 12-31). No clock ends that wait (a press 5 s on, before a
+     * slow answer, joined them again: 12-31); it ends with the answer, a frame that says they are out (settleLeave), or
+     * the socket closing and the next frame saying where they are.
+     */
+    function leaveGame() {
+        if (isLeaving()) return;
+        for (const k of [...down]) key(k, false);
+        for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
+        aiming = null;
+        for (const [id, was] of [...pending]) if (was === 'join') pending.delete(id);
+        const id = ask('stage_input', { input: { type: 'leave' } }, 'leave', true);
+        leaving = id ? { id } : null;
+    }
+    /** This page's Leave is on its way and not settled yet. */
+    function isLeaving() { return !!leaving; }
+    /**
+     * Bot's frame says where they are, so the Leave is settled without its answer: its late answer is forgotten (retired
+     * from pending) and nothing is held any more.
+     */
+    function settleLeave() {
+        pending.delete(leaving.id);
+        leaving = null;
+        if (!playing) { leftHere = true; down.clear(); btnDown.clear(); holders.clear(); }
+    }
+    /** The socket closed: every answer still awaited is lost; the next stage frame (a new socket's) settles a Leave. */
+    function closed() {
+        pending.clear();
+        if (leaving) leaving.lost = true;
+    }
+    /**
+     * Send a stage message; its answer comes as stage_result. → what send returned, or its id when byId. While this
+     * page's Leave waits, a move (anything but a release) is not sent.
+     */
+    function ask(type, body, what, byId) {
         if (!send) return false;
+        if (type === 'stage_input' && isLeaving() && !(body.input && body.input.down === false)) return byId ? null : false;
         const id = `st${++seq}`;
         pending.set(id, what || type);
         if (pending.size > 50) pending.delete(pending.keys().next().value);
-        return send({ type, id, ...body });
+        const sent = send({ type, id, ...body });
+        return byId ? (sent === false ? null : id) : sent;
     }
 
     // ── Sounds: the owner's sound for a game event, played here (Web Audio, after this viewer taps; Sound mutes) ───
@@ -849,10 +922,22 @@
     // 1 to 6 on the keyboard). A toggle lights while it is on: as the game says in the player's own line (players[id].on)
     // when it says, else as this player last set it.
     const btnLocal = new Map(); const btnDown = new Set();
+    // Who holds a key or a button now: the keyboard (by its key's code) and each finger or the mouse. The game hears the
+    // first press and the last release, so letting go of a drawn key never stops the one still held on the keyboard.
+    const holders = new Map();
+    function held(id, who, isDown) {
+        const by = holders.get(id) || new Set();
+        if (isDown) by.add(who); else by.delete(who);
+        if (by.size) holders.set(id, by); else holders.delete(id);
+        return by.size > 0;
+    }
+    const keyBy = (name, who, isDown) => key(name, held(`k:${name}`, who, isDown));
+    const buttonBy = (bt, who, isDown) => pressButton(bt, bt.toggle ? isDown : held(`b:${bt.key}`, who, isDown));   // a toggle turns at every press
     const buttonsOf = () => { const b = inputOf().buttons; return Array.isArray(b) ? b : []; };
     function btnOn(key) { return you && Array.isArray(you.on) ? you.on.includes(key) : !!btnLocal.get(key); }
     function pressButton(bt, isDown) {
         if (!playing || !bt) return false;
+        if (isDown && isLeaving()) return true;   // Leave waits: no new press (leaveGame)
         if (bt.toggle) {
             if (!isDown) return true;
             const on = !btnOn(bt.key);
@@ -863,7 +948,9 @@
         }
         if (isDown === btnDown.has(bt.key)) return true;
         if (isDown) btnDown.add(bt.key); else btnDown.delete(bt.key);
-        ask('stage_input', { input: { type: 'button', key: bt.key, down: isDown } }, 'button');
+        const id = ask('stage_input', { input: { type: 'button', key: bt.key, down: isDown } }, 'button', true);
+        if (isDown && id) pressAt.set(`b:${bt.key}`, id); else pressAt.delete(`b:${bt.key}`);
+        paintKeys();
         return true;
     }
     // A button resting after use (players[id].cooldowns, seconds left): a sweep that empties as it comes back. The
@@ -892,41 +979,208 @@
             }
         }
     }
+    /**
+     * The keys a viewer can press (12-31, the owner: "nobody knows that Space is A"). A phone gets a direction pad and A
+     * and B with the game's names for them (input.a: "Harvest"), 48 px each; a computer gets the same keys small, each
+     * named with the key that presses it (A Harvest, Space). Only the keys the game takes, never its buttons twice. Each
+     * finger holds its own key (pointer events per finger); lifting it, pointercancel or leaving the page lets go. A key
+     * is lit while held (aria-pressed), by the keyboard too, and a press Bot refuses is unlit and said once in the pad's
+     * own line. The keys never take the focus from the game.
+     */
+    const DIR_NAMES = { up: 'Up', down: 'Down', left: 'Left', right: 'Right' };
+    const KEY_HINT = { a: 'Space', b: 'X' };
+    const padHeld = new Map();   // pointer id → { k } or { bt }: the key each finger or the mouse holds
+    const pressAt = new Map();   // 'k:up' or 'b:map' → the id of the press still held (a refusal names it)
+    function glyphOf(dir) {
+        // Shared's arrows, drawn once in the panel's page (server/web/render.js stageGlyphs); a page without them keeps
+        // the pad's drawn triangles.
+        if (!doc.getElementById(`ovs-g-${dir}`)) return null;
+        const NS = 'http://www.w3.org/2000/svg';
+        const s = doc.createElementNS(NS, 'svg');
+        s.setAttribute('class', 'stage-pad-glyph'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('focusable', 'false');
+        const u = doc.createElementNS(NS, 'use');
+        u.setAttribute('href', `#ovs-g-${dir}`);
+        s.append(u);
+        return s;
+    }
+    function padPress(e, what) {
+        e.preventDefault();   // no focus, no text selection, no long-press menu
+        if (padHeld.has(e.pointerId)) return;
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* fine */ }
+        padHeld.set(e.pointerId, what);
+        if (what.k) keyBy(what.k, e.pointerId, true); else buttonBy(what.bt, e.pointerId, true);
+    }
+    function padLet(e) {
+        const what = padHeld.get(e.pointerId);
+        if (!what) return;
+        padHeld.delete(e.pointerId);
+        if (what.k) keyBy(what.k, e.pointerId, false); else buttonBy(what.bt, e.pointerId, false);
+    }
+    // A finger lifted anywhere lets its key go, even when the pad was drawn again under it.
+    win.addEventListener('pointerup', padLet, true);
+    win.addEventListener('pointercancel', padLet, true);
+    /** Light the keys held now: by a finger, the mouse or the keyboard. */
+    function paintKeys() {
+        if (!chrome) return;
+        for (const b of chrome.querySelectorAll('.stage-pad-key[data-k], .stage-pad-key.is-btn:not(.is-toggle)')) {
+            const k = b.getAttribute('data-k');
+            const on = k ? down.has(k) : btnDown.has(b.getAttribute('data-btn'));
+            b.classList.toggle('is-down', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+    }
+    /** A refused press, said once in the pad's own line (the toast when there is no pad). */
+    let lineTimer = 0;
+    function padLine(text) {
+        const line = chrome && chrome.querySelector('.stage-pad-line');
+        if (!line) { toast(text); return; }
+        if (line.textContent !== text) line.firstChild.textContent = text;   // the same words again are not said again
+        line.hidden = false;
+        placePad();
+        clearTimeout(lineTimer);
+        lineTimer = setTimeout(() => { line.hidden = true; line.firstChild.textContent = ''; placePad(); }, 3200);
+    }
+    /** A key or button press was refused: if it is still held it is let go, so it is not lit as if it worked. */
+    function refused(id, error) {
+        for (const [k, at] of pressAt) {
+            if (at !== id) continue;
+            pressAt.delete(k);
+            (k[0] === 'k' ? down : btnDown).delete(k.slice(2));
+            holders.delete(k);
+            paintKeys();
+        }
+        padLine(error || 'That press did not count.');
+    }
+    function letAllGo() {
+        padHeld.clear(); holders.clear();
+        for (const k of [...down]) key(k, false);
+        for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false);
+    }
+    /** The keys the pad draws, for renderPad and the join hint alike. */
+    function padKeys(touch) {
+        const input = inputOf();
+        // A phone draws the directions only for a game played without taps on the picture; a computer every key it takes.
+        const keys = (input.keys || []).filter((k) => !touch || k === 'a' || k === 'b' || keysOnly());
+        return keys;
+    }
+    /**
+     * The hint on joining (12-31: "Arrow keys or WASD steer" on a phone): a touch screen gets the game's words for touch
+     * (meta.tap_touch), else "Use the keys below." when it draws keys there, else its one hint (meta.tap).
+     */
+    function hintOf(game) {
+        if (!game) return '';
+        if (coarse()) {
+            if (game.tap_touch) return game.tap_touch;
+            if (padKeys(true).length || buttonsOf().length) return 'Use the keys below.';
+        }
+        return game.tap || '';
+    }
     function renderPad() {
         if (!chrome) return;
         let pad = chrome.querySelector('.stage-pad');
         const input = inputOf();
-        const touch = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
-        const keys = touch ? (input.keys || []).filter((k) => k === 'a' || k === 'b' || (input.tap === false && !input.aim)) : [];
+        const touch = coarse();
+        const keys = padKeys(touch);
         const buttons = buttonsOf();
-        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); btnLocal.clear(); btnDown.clear(); return; }
-        if (pad) { syncButtons(); return; }
-        pad = el('div', 'stage-pad', { 'data-bot-hit': '' });
-        const dirs = el('div', 'stage-pad-group'); const acts = el('div', 'stage-pad-group');
-        const names = { up: 'Up', down: 'Down', left: 'Left', right: 'Right' };
+        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnDown.clear(); tellKeys(); return; }
+        if (pad) { syncButtons(); paintKeys(); placePad(); return; }   // placePad tells the page
+        pad = el('div', `stage-pad${touch ? '' : ' is-desk'}`, { 'data-bot-hit': '' });
+        const line = el('p', 'stage-pad-line', { role: 'status' });
+        line.append(el('span'));
+        line.hidden = true;
+        const dirs = el('div', 'stage-pad-group stage-pad-dirs'); const acts = el('div', 'stage-pad-group stage-pad-acts'); const btns = el('div', 'stage-pad-group stage-pad-btns');
+        const hold = (b, what) => {
+            b.addEventListener('pointerdown', (e) => padPress(e, what));
+            b.addEventListener('lostpointercapture', padLet);
+            b.addEventListener('contextmenu', (e) => e.preventDefault());
+        };
         for (const k of keys) {
             const act = k === 'a' || k === 'b';
-            const label = act ? (input[k] || k.toUpperCase()) : names[k];
-            const b = el('button', `stage-pad-key${act ? ' is-act' : ''}`, { type: 'button', 'data-k': k, 'aria-label': label, ...(act ? { text: label } : {}) });
-            const up = () => { b.classList.remove('is-down'); key(k, false); };
-            b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* fine */ } b.classList.add('is-down'); key(k, true); });
-            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-            b.addEventListener('contextmenu', (e) => e.preventDefault());
+            const name = act ? (input[k] || '') : DIR_NAMES[k];
+            const b = el('button', `stage-pad-key${act ? ' is-act' : ''}`, { type: 'button', tabindex: '-1', 'data-k': k, 'aria-pressed': 'false', 'aria-label': act ? (name ? `${k.toUpperCase()}: ${name}` : k.toUpperCase()) : name });
+            if (act) {
+                b.append(el('span', 'stage-pad-letter', { text: k.toUpperCase(), 'aria-hidden': 'true' }));
+                if (name) b.append(el('span', 'stage-pad-name', { text: name, 'aria-hidden': 'true' }));
+                if (!touch) b.append(el('kbd', 'stage-pad-hint', { text: KEY_HINT[k], 'aria-hidden': 'true' }));
+            } else { const gl = glyphOf(k); if (gl) b.append(gl); }
+            hold(b, { k });
             (act ? acts : dirs).append(b);
         }
         buttons.forEach((bt, i) => {
-            const b = el('button', `stage-pad-key is-act is-btn${bt.toggle ? ' is-toggle' : ''}`, { type: 'button', 'data-btn': bt.key, 'aria-label': bt.label, text: bt.label, ...(bt.toggle ? { 'aria-pressed': 'false' } : {}) });
-            if (!touch) b.append(el('kbd', 'stage-pad-hint', { text: String(i + 1), 'aria-hidden': 'true' }));
-            const up = () => { if (!b.classList.contains('is-down')) return; b.classList.remove('is-down'); pressButton(bt, false); };
-            b.addEventListener('pointerdown', (e) => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* fine */ } b.classList.add('is-down'); pressButton(bt, true); });
-            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
-            b.addEventListener('contextmenu', (e) => e.preventDefault());
-            acts.append(b);
+            const b = el('button', `stage-pad-key is-act is-btn${bt.toggle ? ' is-toggle' : ''}`, { type: 'button', tabindex: '-1', 'data-btn': bt.key, 'aria-label': bt.label, text: bt.label, 'aria-pressed': 'false' });
+            // Only 1–6 have a keyboard shortcut (onKey), even if a frame carries extra buttons.
+            if (!touch && i < 6) b.append(el('kbd', 'stage-pad-hint', { text: String(i + 1), 'aria-hidden': 'true' }));
+            hold(b, { bt });
+            btns.append(b);
         });
-        pad.append(dirs, acts);
+        // A screen reader's press (a click with no pointer behind it): down and up at once.
+        pad.addEventListener('click', (e) => {
+            const b = e.detail === 0 && e.target.closest && e.target.closest('.stage-pad-key');
+            if (!b) return;
+            const k = b.getAttribute('data-k'); const bt = buttons.find((x) => x.key === b.getAttribute('data-btn'));
+            if (k) { key(k, true); setTimeout(() => key(k, false), 120); } else if (bt) { pressButton(bt, true); if (!bt.toggle) setTimeout(() => pressButton(bt, false), 120); }
+        });
+        dirs.classList.toggle('is-row', !keys.includes('up') && !keys.includes('down'));
+        pad.append(line, ...[dirs, acts, btns].filter((g) => g.childNodes.length));
         pad.classList.toggle('has-dirs', dirs.childNodes.length > 0);
         chrome.append(pad);
+        if (layer) layer.classList.add('has-pad');
         syncButtons();
+        paintKeys();
+        placePad();   // and tells the page
+    }
+    /**
+     * The bar and your chip keep above the pad: the layer says how far up from its foot the pad reaches. When the frame runs
+     * on below the picture (ov-bot-video's rect) by the pad's height at least, the page gave the keys a strip of their own:
+     * the pad stands in it, 8 px from its foot (panel.css .has-keys-room), and never over the picture.
+     */
+    function placePad() {
+        const pad = chrome && chrome.querySelector('.stage-pad');
+        if (!pad) return;   // the chrome is being drawn again: renderPad says whether the keys stay
+        if (!layer) { tellKeys(); return; }
+        // The keys' own height, not the pad's: a refused press's line (padLine, a row above the keys) made the pad taller
+        // than the strip for 3.2 s, and the keys leapt up over the picture from under the thumb. Measured first: it may
+        // choose the pad's compact layout.
+        const need = keysNeed(pad);
+        let L = layer.getBoundingClientRect(); let P = pad.getBoundingClientRect();
+        const room = overlayMode && pageRect ? L.height - (pageRect.y + pageRect.h) : 0;
+        const inRoom = need > 0 && room >= need + 8;
+        if (inRoom !== layer.classList.contains('has-keys-room')) { layer.classList.toggle('has-keys-room', inRoom); L = layer.getBoundingClientRect(); P = pad.getBoundingClientRect(); }
+        if (L.height && P.height) layer.style.setProperty('--stage-pad-top', `${Math.round(L.bottom - P.top)}px`);
+        placeToast();
+        tellKeys(need);   // the phone turned: the keys may need another height
+    }
+    // The highest strip Live gives the keys (OpenVibe.Live bot-embed.js KEYS_MAX): a taller ask is cut to it.
+    const KEYS_STRIP_MAX = 320;
+    /**
+     * How high the keys stand, in px: the pad's groups without its line, the taller of its two layouts. A short frame
+     * (is-short) lays the directions in a row, and the strip Live gives makes the frame tall enough for the cross: the
+     * same keys then stand higher (the cross) or, on a narrow phone where the row no longer fits beside A and B, wrap
+     * lower than it. Keys that, with 8 px on each side, would not fit the highest strip Live gives (six buttons with long
+     * labels on a 320 px phone: three rows of them over the cross) take the pad's compact layout (is-tight, panel.css):
+     * the buttons in at most two rows, the directions a thumb's least. Keys that fit keep the pad as it is.
+     */
+    function keysNeed(pad) {
+        if (!layer) return 0;
+        const short = layer.classList.contains('is-short');
+        const measure = () => {
+            const P = pad.getBoundingClientRect();
+            let top = P.bottom;
+            for (const g of pad.children) if (!g.classList.contains('stage-pad-line')) top = Math.min(top, g.getBoundingClientRect().top);
+            return P.height > 0 ? Math.ceil(P.bottom - top) : 0;
+        };
+        const both = () => {
+            layer.classList.toggle('is-short', !short);
+            const other = measure();
+            layer.classList.toggle('is-short', short);
+            return Math.max(measure(), other);
+        };
+        if (!overlayMode || pad.classList.contains('is-desk')) return both();
+        pad.classList.remove('is-tight');
+        const need = both();
+        if (need + 16 <= KEYS_STRIP_MAX) return need;
+        pad.classList.add('is-tight');
+        return both();
     }
     // An event's look when its game declares none (games written before meta.effects keep theirs).
     const OLD_FX = {
@@ -996,7 +1250,10 @@
             if (motion() !== 'off') effect({ type: armed.name, x, y });
             return;
         }
-        if (!playing) { openPicker(); return; }
+        // Not playing: a tap opens the picker. A game with nothing to pick joins only on Play: a stray tap on the picture
+        // put the viewer in (one that says input.tap: false too, 12-31).
+        if (!playing) { if (frame.game.picker !== 'none' || !frame.game.can_play) openPicker(); return; }
+        if (isLeaving()) return;   // Leave waits: no new move (leaveGame)
         const input = inputOf();
         if (input.tap === false && !input.aim) return;
         ask('stage_input', { input: { type: 'tap', x, y } }, 'tap');
@@ -1008,7 +1265,7 @@
     const inputOf = () => (frame && frame.game && frame.game.input) || { tap: true, aim: false, keys: [] };
     let aiming = null;
     function onAim(e) {
-        if (!aiming || e.pointerId !== aiming.id || !playing) return;
+        if (!aiming || e.pointerId !== aiming.id || !playing || isLeaving()) return;
         const t = performance.now();
         if (t - aiming.last < Math.max(100, (frame.game.settings && frame.game.settings.tap_ms) || 250)) return;
         const r = canvas.getBoundingClientRect(); const A = playArea();
@@ -1022,9 +1279,12 @@
     const down = new Set();
     function key(name, isDown) {
         if (!playing || !(inputOf().keys || []).includes(name)) return false;
+        if (isDown && isLeaving()) return true;   // Leave waits: no new press, and so no release to lose (leaveGame)
         if (isDown === down.has(name)) return true;
         if (isDown) down.add(name); else down.delete(name);
-        ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key');
+        const id = ask('stage_input', { input: { type: 'key', key: name, down: isDown } }, 'key', true);
+        if (isDown && id) pressAt.set(`k:${name}`, id); else pressAt.delete(`k:${name}`);
+        paintKeys();
         return true;
     }
     function onKey(e) {
@@ -1035,10 +1295,7 @@
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
             e.preventDefault();
             if (e.repeat) return;
-            const isDown = e.type === 'keydown';
-            const b = chrome && chrome.querySelector(`.stage-pad-key[data-btn="${bt.key}"]`);
-            if (b && !bt.toggle) b.classList.toggle('is-down', isDown);
-            pressButton(bt, isDown);
+            buttonBy(bt, e.code, e.type === 'keydown');
             return;
         }
         const name = KEYMAP[e.code];
@@ -1046,11 +1303,14 @@
         const tag = e.target && e.target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
         if (e.repeat) { if (playing && (inputOf().keys || []).includes(name)) e.preventDefault(); return; }
-        if (key(name, e.type === 'keydown')) e.preventDefault();
+        if (keyBy(name, e.code, e.type === 'keydown')) e.preventDefault();
     }
     doc.addEventListener('keydown', onKey);
     doc.addEventListener('keyup', onKey);
-    win.addEventListener('blur', () => { for (const k of [...down]) key(k, false); for (const k of [...btnDown]) pressButton(buttonsOf().find((b) => b.key === k), false); });
+    // Leaving the page (another window, another tab, the phone locked) lets every key go.
+    win.addEventListener('blur', letAllGo);
+    win.addEventListener('pagehide', letAllGo);
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) letAllGo(); });
     function hitOn() {
         if (!hit) return;
         const want = !(overlayMode && look === 'off') && !!(frame && frame.game && (frame.game.can_play || frame.tools));
@@ -1079,6 +1339,8 @@
             if (c.you) placeAt(mine, c.you);
             else { mine.classList.remove('is-placed'); Object.assign(mine.style, { left: '', top: '', right: '', bottom: '', transform: '' }); }
         }
+        placePad();
+        placeToast();
     }
     /** A piece of the chrome centred on a point ({ x, y }, shares of the layer), kept whole inside it. */
     let safeB = 0;   // the page's controls at the picture's foot (ov-bot-safe), in px
@@ -1141,7 +1403,7 @@
         if (!playing) setIdle(false);
         chrome.textContent = '';
         const game = frame && frame.game;
-        if (!game) return;
+        if (!game) { if (layer) layer.classList.remove('has-pad', 'has-keys-room'); tellKeys(); return; }
         if (game.error && frame.tools) chrome.append(el('p', 'stage-error', { text: game.error, role: 'status' }));
         const bar = el('div', 'stage-bar', { 'data-bot-hit': '' });
         if (!playing && game.can_play && game.running) {
@@ -1154,7 +1416,7 @@
             // A phone: Leave, your numbers, the moves and sound wait in the You chip's sheet (renderYou).
         } else if (playing) {
             const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave' });
-            leave.addEventListener('click', () => ask('stage_input', { input: { type: 'leave' } }, 'leave'));
+            leave.addEventListener('click', leaveGame);
             bar.append(leave);
         }
         if (frame.tools) {
@@ -1238,6 +1500,15 @@
         const game = frame && frame.game;
         if (!game) return;
         closeSheet();
+        // Nothing to pick (meta.picker: 'none', a keypad): Play joins at once, and a second Play while that join waits
+        // sends nothing (two joins, the Leave between their answers and the late one's yes put the player back, 12-31).
+        // An answer lost with a dropped connection or a stopped game holds Play back no longer than JOIN_WAIT_MS.
+        if (game.picker === 'none' && game.can_play) {
+            if (joinSent && pending.has(joinSent.id) && Date.now() - joinSent.at < JOIN_WAIT_MS) return;
+            const id = ask('stage_input', { input: { type: 'join' } }, 'join', true);
+            joinSent = id ? { id, at: Date.now() } : null;
+            return;
+        }
         fitSheet();
         sheet = el('div', 'stage-sheet stage-picker', { role: 'dialog', 'aria-label': game.join || 'Join', 'data-bot-hit': '' });
         const head = el('div', 'stage-sheet-head');
@@ -1378,7 +1649,15 @@
         });
     }
     // ── This viewer's own line: their numbers, and the moves the game offers them (Shrimp Quest's upgrades) ──────────
+    /**
+     * Your card or chip, then the hint once more: a card that comes, grows or goes while the hint is up (a stage_view that
+     * offers your first move, 12-31) moves it, and the hint keeps clear of it as it does of the rest (placeToast).
+     */
     function renderYou() {
+        drawYou();
+        placeToast();
+    }
+    function drawYou() {
         if (!chrome) return;
         let card = chrome.querySelector('.stage-you');
         const game = frame && frame.game;
@@ -1463,7 +1742,7 @@
         if (Object.keys(soundsOf()).length) foot.append(soundChip());
         if (overlayMode && !backdropOn) foot.append(lookChip());
         const leave = el('button', 'stage-chip', { type: 'button', text: 'Leave the game' });
-        leave.addEventListener('click', () => { closeSheet(); ask('stage_input', { input: { type: 'leave' } }, 'leave'); });
+        leave.addEventListener('click', () => { closeSheet(); leaveGame(); });
         foot.append(leave);
         sheet.append(foot);
         chrome.append(sheet);
@@ -1529,8 +1808,48 @@
         let t = chrome.querySelector('.stage-toast');
         if (!t) { t = el('p', 'stage-toast', { role: 'status' }); chrome.append(t); }
         t.textContent = text;
+        placeToast();
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => { if (t) t.remove(); }, 3200);
+    }
+
+    /**
+     * The toast keeps clear of everything a viewer presses (12-31: the join hint lay over the page's Drive button): the
+     * bar's chips, your card, the keys and their line, the sheet's head and controls, and the page's own controls.
+     * It starts at the top and steps down under whatever it meets; with no free place it takes the one it covers least.
+     */
+    const CLEAR = 'button, a[href], [role="button"], .stage-chip, .stage-pad-line:not([hidden]) > span, .stage-sheet-head, .stage-sheet-head > strong';
+    function placeToast() {
+        const t = chrome && chrome.querySelector('.stage-toast');
+        const box = t && t.offsetParent;
+        if (!box) return;
+        t.style.top = '';
+        const L = box.getBoundingClientRect();
+        if (!L.height) return;
+        const blocks = [];
+        for (const x of doc.querySelectorAll('[data-bot-hit], .stage-error')) {
+            if (x === hit || x.hidden || x.getClientRects().length === 0) continue;
+            // Strips and sheets count by their visible controls and head, not their empty width. A short picker's head is display:contents, so its title counts too.
+            const parts = layer && layer.contains(x) && !x.matches('.stage-you, .stage-me, .stage-error') && x.querySelector(CLEAR) ? x.querySelectorAll(CLEAR) : [x];
+            for (const n of parts) {
+                const r = n.getBoundingClientRect();
+                if (r.width && r.height && !(r.width >= L.width * 0.9 && r.height >= L.height * 0.5)) blocks.push(r);
+            }
+        }
+        const meets = (r) => blocks.filter((b) => b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom);
+        const covered = (r) => meets(r).reduce((a, b) => a + (Math.min(b.right, r.right) - Math.max(b.left, r.left)) * (Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top)), 0);
+        let top = 10; let best = null;
+        for (let i = 0; i < 12; i++) {
+            t.style.top = `${top}px`;
+            const r = t.getBoundingClientRect();
+            if (r.bottom > L.bottom - 4 && i) break;
+            const hits = meets(r);
+            if (!hits.length) return;
+            const c = covered(r);
+            if (!best || c < best.c) best = { top, c };
+            top = Math.round(Math.max(...hits.map((b) => b.bottom)) - L.top + 8);
+        }
+        t.style.top = `${best ? best.top : 10}px`;
     }
 
     // ── The other elements: text, stats, meters, pictures, buttons ───────────────────────────────────────────────
@@ -1965,7 +2284,7 @@
 
     // preview(canvas, style name, style): a style as the game draws it (the Stage page's Look tab shows it before a sheet).
     win.OVStage = {
-        connect(fn) { send = fn; }, onFrame,
+        connect(fn) { send = fn; }, closed, onFrame,
         preview: (c, name, st, o) => { const keep = frame; frame = frame || { game: { element: null } }; try { previewWith(c, name, st, o); } finally { frame = keep; } },
         mergeStyle, LOOKS, PATTERNS, BODIES: ['shrimp', 'shape', 'glyph', 'parts'], SHAPES: ['circle', 'square', 'triangle', 'diamond', 'star', 'hex', 'blob', 'heart', 'ring'],
         _state: () => ({ frame, sprites, playing, box, shapes, effects, armed }),

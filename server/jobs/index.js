@@ -21,8 +21,8 @@ const store = require('./store');
 const { json } = require('../util');
 const inputRefs = require('./input-refs');
 
-function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now() }) {
-    const frames = createJobFrames({ db: getDb, usage, log, now });
+function createJobs({ db: getDb, hub, usage = null, log = console, now = () => Date.now(), activity = null }) {
+    const frames = createJobFrames({ db: getDb, usage, log, now, activity });
     const present = ({ job, sent }) => ({ job: presentJob(job), sent });
     return {
         frames,

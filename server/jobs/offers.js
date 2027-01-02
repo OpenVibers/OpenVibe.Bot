@@ -15,12 +15,18 @@
  * its own open/ready flags. Network validates the detail; OpenVibe.AI reads the internal list and places only requests
  * that opt in to community capacity on it.
  *
+ * Every node offer says whose jobs may use the machine's internet connection (`network_for`, contracts 1.2.0), as its
+ * owner chose it (../machine-network.js): 'owner' or 'everyone'. Turning that switch reports the set again a moment
+ * later (domain setNetworkFor → devices.onChange → poke), so a placer stops sending other people's work that needs the
+ * connection, or a desk, to a machine kept for its owner as soon as the owner keeps it.
+ *
  * An offer that does not match the contract is left out (Network would refuse the whole report for one bad offer).
  * Without a reporter (no Network credentials) nothing is reported.
  */
 const { validate } = require('openvibe-contracts');
 const { json } = require('../util');
 const { LOST } = require('./store');
+const { networkFor, othersMayUse, viaExitKinds } = require('../machine-network');
 
 const CONTRACT = 'platform.resource-offer@1';
 const CLASSES = new Set(['function', 'code', 'browser', 'linux', 'desktop', 'gpu']);
@@ -52,7 +58,7 @@ function aiOfferOf(capabilities) {
     return offer;
 }
 
-function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log = console, now = () => Date.now(), intervalMs = 60_000, settleMs = 2_000, firstPartyOwners = [] }) {
+function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log = console, now = () => Date.now(), intervalMs = 60_000, settleMs = 2_000, firstPartyOwners = [], desksThroughExit = false }) {
     void firstPartyOwners;   // 12-13: trust is the machine's own mark now (devices.official)
     let timer = null;
     let soon = null;
@@ -62,7 +68,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
     /** The offers of every live worker device, owner and connection included. */
     async function build() {
         const rows = await db.many(
-            `SELECT d.id, d.capabilities, d.owner_subject, r.owner_subject AS robot_owner
+            `SELECT d.id, d.capabilities, d.owner_subject, d.network_for, d.official_by, r.owner_subject AS robot_owner
              FROM devices d LEFT JOIN robots r ON r.id = d.robot_ids ->> 0
              WHERE d.revoked_at IS NULL AND d.capabilities -> 'worker' IS NOT NULL
              ORDER BY d.id`);
@@ -82,6 +88,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
                 offer_id: `node:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
                 trust: 'user-owned', owner,
                 capabilities: classes.map((c) => `worker:${c}`),
+                network_for: networkFor(row),
                 ...(capacity ? { capacity } : {}),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'free-allowance', marginal_usd_per_unit: 0 },
@@ -100,7 +107,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
         // BOT_FIRST_PARTY_DESK_OWNERS).
         // Whole desktops too where the owner lends them (shared_desktops, Link v0.65.0): worker:desktop.
         const shared = await db.many(
-            `SELECT d.id, d.capabilities, d.owner_subject, d.shared_desks, d.shared_desktops, d.official, r.owner_subject AS robot_owner
+            `SELECT d.id, d.capabilities, d.owner_subject, d.shared_desks, d.shared_desktops, d.official, d.network_for, d.official_by, r.owner_subject AS robot_owner
              FROM devices d LEFT JOIN robots r ON r.id = d.robot_ids ->> 0
              WHERE d.revoked_at IS NULL AND (d.shared_desks = true OR d.shared_desktops = true) ORDER BY d.id`);
         for (const row of shared) {
@@ -108,12 +115,18 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
             if (desk.isolation !== 'sandbox' || !Array.isArray(desk.kinds)) continue;
             const lent = [...(row.shared_desks && desk.kinds.includes('browser') ? ['worker:browser'] : []),
                 ...(row.shared_desktops && desk.kinds.includes('desktop') ? ['worker:desktop'] : [])];
-            if (!lent.length) continue;
+            // Kept for its owner's jobs, it lends only through an OpenVibe exit (BOT_DESKS_THROUGH_EXIT, api/desk-leases.js):
+            // the offer says `desk:exit-only`, and a whole desktop only where the Link confines it to the desk's plan.
+            // Switch off: reported as before, with network_for owner, which a placer skips for another person's desk.
+            const exitOnly = desksThroughExit && !othersMayUse(row);
+            const kinds = exitOnly ? [...lent.filter((c) => viaExitKinds(desk).includes(c.slice('worker:'.length))), 'desk:exit-only'] : lent;
+            if (!kinds.some((c) => c.startsWith('worker:'))) continue;
             const owner = row.owner_subject || row.robot_owner;
             const offer = {
                 offer_id: `desk:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
                 trust: row.official ? 'first-party' : 'community',
-                capabilities: lent,
+                capabilities: kinds,
+                network_for: networkFor(row),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'per-second', marginal_usd_per_unit: 0, unit: 'desk-second' },
                 updated_at: at,
@@ -126,7 +139,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
         // first-party) offer per machine, `jobs:<device>`, advertising its worker classes. The dispatcher sends such a
         // job marked for another person, and the Link runs it without the owner's sign-ins.
         const lending = await db.many(
-            `SELECT d.id, d.capabilities, d.owner_subject, d.official, r.owner_subject AS robot_owner
+            `SELECT d.id, d.capabilities, d.owner_subject, d.official, d.network_for, d.official_by, r.owner_subject AS robot_owner
              FROM devices d LEFT JOIN robots r ON r.id = d.robot_ids ->> 0
              WHERE d.revoked_at IS NULL AND d.shared_jobs = true ORDER BY d.id`);
         for (const row of lending) {
@@ -139,6 +152,7 @@ function createOfferPublisher({ db, hub, reporter = null, aiReporter = null, log
                 offer_id: `jobs:${row.id}`, kind: 'node', node_id: row.id, provider: 'self', region: 'home',
                 trust: row.official ? 'first-party' : 'community',
                 capabilities: classes.map((c) => `worker:${c}`),
+                network_for: networkFor(row),
                 ...(capacity ? { capacity } : {}),
                 health: { status: hub && hub.isOnline(row.id) ? 'up' : 'down', checked_at: at },
                 pricing: { model: 'free-allowance', marginal_usd_per_unit: 0 },

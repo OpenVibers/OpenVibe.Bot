@@ -125,6 +125,32 @@ function createOfferReporter(config, { fetchImpl = globalThis.fetch, path = '/in
 }
 
 /**
+ * Network's plan for one desk session (BOT_DESKS_THROUGH_EXIT, ../machine-network.js throughExit): GET
+ * /internal/egress/desk-plans/:session?machine=&desk= with Bot's svc:bot token (audience openvibe.network,
+ * network.link.manage). Network answers the plan as the desk host would read it (exit-only when the host keeps its line
+ * for its owner), without its credentials: { session_id, machine, desk, exit_only, mode, exit, routes }.
+ *   plan({ session, machine, desk }) → that answer, or null for any failure, a timeout or a shape not JSON (no exit then).
+ */
+function createDeskPlans(config, { fetchImpl = globalThis.fetch, timeoutMs = 2500 } = {}) {
+    const tokens = serviceAuth.createTokenClient({
+        tokenUrl: `${config.network.internalUrl}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        audience: 'openvibe.network', scope: 'network.link.manage', fetchImpl,
+    });
+    async function plan({ session, machine, desk }) {
+        const q = new URLSearchParams({ machine, desk });
+        try {
+            const res = await fetchImpl(`${config.network.internalUrl}/internal/egress/desk-plans/${encodeURIComponent(session)}?${q}`, {
+                headers: { ...(await tokens.authHeaders()), Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (res.status === 401) tokens.invalidate();
+            if (!res.ok) return null;
+            return await res.json().catch(() => null);
+        } catch { return null; }
+    }
+    return { plan };
+}
+
+/**
  * The fast lane's two reads (11-23): does a person follow the owner's channel (Network, network.follows.read: the
  * channel's followers, a page of 200 at a time, kept two minutes per owner), and do they subscribe to it (Billing,
  * billing.entitlement.check as the person, kept five minutes per pair). Either may be absent (no Billing URL): then that
@@ -279,9 +305,50 @@ function createIdentity(config, { fetchImpl = globalThis.fetch, now = () => Date
     return { byUsername, names };
 }
 
+/**
+ * A person's CURRENT AI-activity choice (plan-ai-activity-1217; Network docs/ai-activity-consent.md), with Bot's own
+ * svc:bot token (audience openvibe.network, network.ai_activity.read):
+ *   showsAiActivity(subjects) → POST /internal/consent/ai-activity/check { subjects } → Map(subject → true|false), true
+ *                     only for Network's exact boolean show_ai_activity: true. Never cached: every exit asks again, so a
+ *                     switch turned off counts nothing from then on. Any failure (no answer, a non-2xx, a body without
+ *                     the subject) throws, and the caller counts nothing.
+ */
+function createAiActivityConsent(config, { fetchImpl = globalThis.fetch, timeoutMs = 3000 } = {}) {
+    const tokens = serviceAuth.createTokenClient({
+        tokenUrl: `${config.network.internalUrl}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        audience: 'openvibe.network', scope: 'network.ai_activity.read', fetchImpl,
+    });
+    async function showsAiActivity(subjects) {
+        const asked = [...new Set((subjects || []).filter((s) => typeof s === 'string' && s))];
+        if (!asked.length) throw new BotError(422, 'bot.invalid_input', 'no person to ask about');
+        let res;
+        try {
+            res = await fetchImpl(`${config.network.internalUrl}/internal/consent/ai-activity/check`, {
+                method: 'POST', headers: { ...(await tokens.authHeaders()), Accept: 'application/json', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ subjects: asked }), signal: AbortSignal.timeout(timeoutMs),
+            });
+        } catch (e) {
+            throw new BotError(503, 'bot.network_unavailable', `Network did not answer the AI activity check: ${e.message}`);
+        }
+        if (res.status === 401) tokens.invalidate();
+        const out = await res.json().catch(() => null);
+        if (!res.ok || !out || !out.subjects || typeof out.subjects !== 'object') {
+            throw new BotError(503, 'bot.network_unavailable', `Network answered ${res.status} for the AI activity check`);
+        }
+        const found = new Map();
+        for (const subject of asked) {
+            const choice = Object.prototype.hasOwnProperty.call(out.subjects, subject) ? out.subjects[subject] : null;
+            if (!choice || typeof choice !== 'object') throw new BotError(503, 'bot.network_unavailable', 'Network left a person out of the AI activity check');
+            found.set(subject, choice.show_ai_activity === true);
+        }
+        return found;
+    }
+    return { showsAiActivity };
+}
+
 /** The community AI offers Bot reports (design: "Offer to the network"; Network /internal/ai/offers/report). */
 function createAiOfferReporter(config, { fetchImpl = globalThis.fetch } = {}) {
     return createOfferReporter(config, { fetchImpl, path: '/internal/ai/offers/report' });
 }
 
-module.exports = { createKeyProvider, createUserAuth, createNodePrincipals, createIdentity, createOfferReporter, createAiOfferReporter, createNotifier, createLanes };
+module.exports = { createKeyProvider, createUserAuth, createNodePrincipals, createIdentity, createOfferReporter, createDeskPlans, createAiOfferReporter, createNotifier, createLanes, createAiActivityConsent };

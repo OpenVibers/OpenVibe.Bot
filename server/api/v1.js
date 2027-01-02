@@ -39,6 +39,7 @@
  * | POST   /machines/:id/watch-links               | bot.machine.watch_link | the owner, or their agent for them |
  * | POST   /machines/:id/relay                     | bot.machine.relay      | Network: an agent.task for the machine|
  * | POST   /machines/:id/agent-computer, watch-probe| — (the owner or the network's hub) | as the person |
+ * | POST   /machines/:id/network-for               | — (the owner or the network's hub) | the owner only: owner or everyone |
  * | POST   /machines/:id/screen                    | — (the owner or the network's hub) | the owner only |
  * | GET    /machines/:id/desks, /shares            | — (the owner or the network's hub) | the owner only |
  * | POST   /machines/:id/desks/:desk/stop, /live   | — (the owner or the network's hub) | the owner only |
@@ -758,6 +759,8 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
             // 2026-11-14 (Link v0.65.0): whole desktops lent to other people's agents, and other people's jobs.
             shared_desktops: !!device.shared_desktops,
             shared_jobs: !!device.shared_jobs,
+            // Whose jobs may use its internet connection (../machine-network.js): 'owner' unless its owner chose 'everyone'.
+            network_for: require('../machine-network').networkFor(device),
             // The job worker as the Link last reported it: its classes, whether it serves other people and its egress.
             worker: workerOut(device.capabilities),
             // What the machine is (Link v0.66): its OS, CPU, memory, GPUs, disk and virtualization, and one line of it.
@@ -779,7 +782,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
             // (Codes C9c). null: the machine has reported none (no OpenVibe.Codes runner, or no reading yet).
             fleet: json(device.fleet, null),
             fleet_at: device.fleet_at ? new Date(device.fleet_at).toISOString() : null,
-            voice: { on: !!device.voice_on, call_word: device.call_word || DEFAULT_CALL_WORD },
+            // Voice: `on` is the owner's switch in the database; `listening` is the truth now — the switch on, the
+            // machine connected and not stopped. `openvibe-link stop` closes the mic but keeps the socket open and
+            // reports `estop_state latched:true` (st.stopped); a quit, crash or heartbeat timeout takes it offline (a
+            // timeout only until its next frame on the same socket). Either way it is not listening though the switch is
+            // still on: a dot must key on `listening`, never `on`.
+            voice: { on: !!device.voice_on, listening: !!device.voice_on && !!st.online && !st.stopped, call_word: device.call_word || DEFAULT_CALL_WORD },
             computer: offered ? {
                 level: typeof sensors.computer_level === 'string' ? sensors.computer_level : ((pick('files') || pick('terminal') || pick('screen') || {}).level || null),
                 terminal: pick('terminal'), files: pick('files'), screen: pick('screen'), probe: pick('probe'), input: pick('input'), browser: pick('browser'), desk: pick('desk'), ai: aiOut,
@@ -1038,6 +1046,15 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         const updated = await domain.machines.setSharedJobs(device.id, req.body.on);
         res.json({ machine: machineOut(updated) });
     }));
+    // Whose jobs may use the machine's internet connection (server/machine-network.js): its owner's choice, 'owner' (only
+    // their own jobs) or 'everyone'. The dispatcher and the desk leases read it again for every hand-out.
+    r.post('/machines/:id/network-for', manage, wrap(async (req, res) => {
+        const { device } = req.principal.kind === 'user' ? await computerMachine(req, { agentNeedsOptIn: false }) : await hubMachine(req);
+        const choice = req.body && req.body.network_for;
+        if (!require('../machine-network').CHOICES.includes(choice)) fail(422, 'bot.invalid_input', 'network_for is owner or everyone');
+        const updated = await domain.machines.setNetworkFor(device.id, choice);
+        res.json({ machine: machineOut(updated) });
+    }));
     // The owner turns their agent's use of the machine on or off (never the agent itself). The network's hub does
     // the same for the person from their own session (plan L34), never for an app acting for them.
     r.post('/machines/:id/agent-computer', manage, wrap(async (req, res) => {
@@ -1294,8 +1311,13 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
         requireJobDispatch(req);
         const project = req.body?.project_id;
         if (project == null || project === '') fail(422, 'bot.invalid_input', 'project_id is required (Run is the payer)');
+        // AI at work (item 172): public work is OpenVibe.Run's word alone, as a boolean. Another service claiming it is
+        // refused, never recorded; without it the job is unknown work and never counted (server/events/ai-activity.js).
+        const publicWork = req.body?.public_work;
+        if (publicWork != null && typeof publicWork !== 'boolean') fail(422, 'bot.invalid_input', 'public_work is true or false');
+        if (publicWork === true && req.principal.sub !== 'svc:run') fail(403, 'bot.forbidden', 'only OpenVibe.Run attests public work');
         res.status(201).json(await jobService.dispatch(req.body?.node_id, req.body?.job, {
-            project, subject: req.body?.subject ?? null, provider: req.body?.provider ?? null,
+            project, subject: req.body?.subject ?? null, provider: req.body?.provider ?? null, publicWork: publicWork === true,
         }));
     }));
     r.post('/jobs/:id/cancel', jobs, wrap(async (req, res) => {

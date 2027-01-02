@@ -25,7 +25,6 @@ const { identity } = require('./args-end');
 const inputRefs = require('./input-refs');
 const store = require('./store');
 const metering = require('./metering');
-const { emitActivityIn } = require('../events/outbox');
 const { fail, json } = require('../util');
 
 const JOB = 'platform.job@1';
@@ -63,9 +62,11 @@ const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object'
  */
 function sameRequest(row, job) {
     const ended = inputRefs.endedOf(row);
-    return canonical({ ...row.job, args: identity(row.job.args, ended) }) === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, ended)) });
+    return canonical({ ...row.job, args: identity(row.job.args, ended, row.job) }) === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, ended), job) });
 }
-const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
+const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs, network_for, official_by FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
+// Whose jobs may use the machine's internet connection, its owner's choice (../machine-network.js).
+const machineNetwork = require('../machine-network');
 /** Whether a machine runs other people's jobs now: its owner's shared_jobs and its Link's worker.serve_others (v0.65.0). */
 const servesOthers = (device) => !!(device && device.shared_jobs && (json(device.capabilities, {}).worker || {}).serve_others === true);
 /** The person a job is for (`user:usr_…` → usr_…), or null for a service's or nobody's. */
@@ -129,7 +130,7 @@ async function ownerOfDevice(db, device) {
  * (else it goes out when the device connects). The same job again is idempotent; another body under the same
  * id is refused. → { job: row, sent }
  */
-async function dispatch(db, nodeId, job, { link, project = null, subject = null, provider = null, now = () => Date.now() } = {}) {
+async function dispatch(db, nodeId, job, { link, project = null, subject = null, provider = null, publicWork = false, now = () => Date.now() } = {}) {
     const v = validate(JOB, job);
     if (!v.valid) fail(422, 'bot.invalid_job', `the job is not a valid ${JOB}: ${brief(v.errors)}`);
     // The attribution every reading of the job will carry, checked now so a reading is never refused later.
@@ -138,7 +139,7 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     // An input named by a ref (`args.audio` beside the old `args.audio_b64`): checked now. run_jobs keeps the ref only; the
     // inline copy waits in run_job_inputs until the Link answers or the job's ttl runs out, so a resend on a reconnect
     // still carries it.
-    inputRefs.check(job.args);
+    inputRefs.check(job);
     const kept = inputRefs.rowForm(job);
     const device = await liveDevice(db, nodeId);
     if (!device) fail(404, 'bot.device_not_found', 'no such device, or it is revoked');
@@ -150,13 +151,20 @@ async function dispatch(db, nodeId, job, { link, project = null, subject = null,
     const owner = await ownerOfDevice(db, device);
     const person = personOf(subject);
     if (!owner || !person || (person !== owner && !servesOthers(device))) fail(403, 'bot.not_owner', "a person's machine runs only that person's own jobs, unless its owner lends it");
+    // Another person's job that asks for a network goes out through the machine's connection only where its owner chose
+    // "for everybody's jobs" (network_for): checked here at every hand-out, and again on a reconnect (onConnect).
+    if (person !== owner && machineNetwork.needsNetwork(job) && !machineNetwork.othersMayUse(device)) fail(403, 'bot.network_owner_only', machineNetwork.REFUSED);
     // A skill job needs the Link's isolated job sandbox (v0.56.0 and later). An older Link, or one whose version
     // was never read, cannot have it: the job is refused here, with the words the person needs.
     if (String(job.artifact && job.artifact.name) === SKILL_RUNNER_ARTIFACT && !linkCarriesGuarantee(device.agent_version)) {
         fail(409, 'bot.link_too_old', UPDATE_LINK);
     }
-    let { row, created } = await store.put(db, { job: kept.job, inline: kept.inline, inlineEnded: kept.ended, nodeId, project, subject, provider, at: now() });
-    const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider;
+    // Run's public-work attestation (item 172), recorded verbatim: only an explicit true counts, and only the
+    // ai.activity producer reads it. The same job id sent again with another answer is another job, refused.
+    const attested = publicWork === true;
+    let { row, created } = await store.put(db, { job: kept.job, inline: kept.inline, inlineEnded: kept.ended, nodeId, project, subject, provider, publicWork: attested, at: now() });
+    const sameWork = !created && sameRequest(row, job) && row.project_id === project && row.subject === subject && row.provider === provider
+        && (row.public_work === true) === attested;
     const retry = sameWork && row.state === 'failed' && [...store.BUSY_FAULTS, ...store.BOT_FAULTS].includes(row.fault_code);
     // The same request again once the job's ttl ran out, with inline input copies (./input-refs): those copies end at the
     // ttl (store.EXPIRES), so a retry is refused before anything is written or sent. A requeue would write them back
@@ -218,7 +226,7 @@ async function cancel(db, jobId, { link, now = () => Date.now() } = {}) {
  * detail) } for the device's socket; a frame naming a job of another device is answered bot.unknown_job and
  * changes nothing.
  */
-function createJobFrames({ db: getDb, usage = null, log = console, now = () => Date.now() }) {
+function createJobFrames({ db: getDb, usage = null, log = console, now = () => Date.now(), activity = null }) {
     const rings = new Map();   // job id → { nodeId, chunks, bytes, lastSeq, dropped }
     const kick = () => { if (usage) usage.kick(); };
 
@@ -247,6 +255,11 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Another person's job goes out marked, and only while the machine still lends itself.
             const other = personOf(row.subject) !== owner;
             if (other && !servesOthers(device)) { await store.markRefused(db, row.id, 'bot.not_owner', now()); continue; }
+            // The owner may have kept the connection to their own jobs while this one waited: it is not sent, and says why.
+            if (other && machineNetwork.needsNetwork(row.job) && !machineNetwork.othersMayUse(device)) {
+                await store.markRefused(db, row.id, 'bot.network_owner_only', now(), null, machineNetwork.REFUSED);
+                continue;
+            }
             // A job whose inline input copy is gone (its ttl ran out, or it went with the account) is never sent without it:
             // a Link that reads only that copy would run it, metered, on no input.
             if (inputRefs.inlineGone(row)) { await store.markRefused(db, row.id, 'bot.input_gone', now()); continue; }
@@ -327,6 +340,7 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
      */
     async function onExit(link, msg) {
         const db = getDb();
+        let counted = null;   // the first succeeded exit of a public-attested job: the ai.activity candidate
         const known = await db.tx(async (t) => {
             const row = await store.ofNode(t, msg.id, link.deviceId, { lock: true });
             if (!row) return false;
@@ -341,22 +355,19 @@ function createJobFrames({ db: getDb, usage = null, log = console, now = () => D
             // Why a job the worker could not run failed (job_exit.detail, Contracts 0.457.0), kept for Run to pass on.
             const detail = msg.reason === 'failed' && typeof msg.detail === 'string' && msg.detail.trim() ? noNul(msg.detail).trim().slice(0, 500) : null;
             await store.finish(t, row.id, { reason: msg.reason, code: msg.code, result: noNul(msg.result), wallMs, startedMs, detail, at: now() });
-            // AI at work (plan-ai-activity-1217): a succeeded job on a machine serving other people's
-            // work is one anonymous agent_work count for Network's rollups, minutes lent included.
-            // The owner's own-work jobs and failed/limited exits emit nothing, and nobody is named:
-            // Bot cannot verify Network's consent switches, so actor stays null.
-            if (store.stateOfExit(msg.reason, msg.code) === 'succeeded' && servesOthers(await liveDevice(t, row.node_id))) {
-                await emitActivityIn(t, {
-                    kind: 'agent_work', site: 'bot',
-                    at: new Date(Math.floor(now() / 60000) * 60000).toISOString(),
-                    counts: { actions: 1, minutes: Math.ceil(wallMs / 60000) },
-                    actor: null,
-                });
+            // AI at work (item 172): only this first exit hands the job over; whether it counts is decided after the
+            // commit, with the requester's and the machine owner's current choice (server/events/ai-activity.js).
+            const state = store.stateOfExit(msg.reason, msg.code);
+            if (activity && state === 'succeeded' && row.public_work === true) {
+                const device = await liveDevice(t, link.deviceId);
+                counted = { state, wallMs, atMs: now(), publicWork: true, job, requester: personOf(row.subject),
+                    machineOwner: device ? await ownerOfDevice(t, device) : null };
             }
             return true;
         });
         if (!known) return unknown(link, msg.id);
         kick();
+        if (counted) await activity.afterExit(counted);
         link.send('job_exit_ack', { id: msg.id });
         return undefined;
     }

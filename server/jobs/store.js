@@ -32,19 +32,29 @@ function inputsEnd(row) {
 const dropping = (inner) => `WITH u AS (${inner}), d AS (DELETE FROM run_job_inputs WHERE job_id IN (SELECT id FROM u)) SELECT * FROM u`;
 
 /**
+ * `write(t)` in a transaction that holds the machine's row lock (devices FOR UPDATE): the lock under which a desk lease on
+ * an official exit-only machine counts its jobs (domain deskLeases.create), so a job written to the machine and a desk
+ * leased there never both take its last room.
+ */
+const onMachine = (db, nodeId, write) => db.tx(async (t) => {
+    await t.maybe('SELECT id FROM devices WHERE id = $1 FOR UPDATE', [nodeId]);
+    return write(t);
+});
+
+/**
  * Insert a new job; the same id again is a conflict unless it is the same job for the same device. `inline`: the inline
  * input copies `job` leaves out, kept in run_job_inputs (never in run_jobs) until the Link answers or the job's ttl
  * runs out; `inlineEnded`: their { sha256, bytes } (./input-refs.js). → { row, created }
  */
-async function put(db, { job, inline = null, inlineEnded = null, nodeId, project = null, subject = null, provider = null, at }) {
-    const row = await db.maybe(
+async function put(db, { job, inline = null, inlineEnded = null, nodeId, project = null, subject = null, provider = null, publicWork = false, at }) {
+    const row = await onMachine(db, nodeId, (t) => t.maybe(
         `WITH j AS (
-            INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at, args_inline_ended)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8, $10) ON CONFLICT (id) DO NOTHING RETURNING *
+            INSERT INTO run_jobs (id, node_id, project_id, subject, provider, class, job, state, created_at, updated_at, args_inline_ended, public_work)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $8, $10, $11) ON CONFLICT (id) DO NOTHING RETURNING *
          ), i AS (
             INSERT INTO run_job_inputs (job_id, subject, inline, expires_at) SELECT j.id, j.subject, $9::jsonb, ${EXPIRES('j')} FROM j WHERE $9::jsonb IS NOT NULL
          ) SELECT * FROM j`,
-        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, orNull(inline), orNull(inlineEnded)]);
+        [job.id, nodeId, project, subject, provider, job.class, JSON.stringify(job), at, orNull(inline), orNull(inlineEnded), publicWork === true]));
     if (row) return { row, created: true };
     return { row: await get(db, job.id), created: false };
 }
@@ -74,10 +84,11 @@ const markPlaced = (db, id, at) => db.exec(dropping(`UPDATE run_jobs SET state =
  * The Link refused it (nack), or Bot stopped sending it: failed, ended, nothing to meter. `nackedBy` is the device whose
  * Link refused it: that Link remembers the answer and gives it again to the same id, so it is never asked again.
  */
-const markRefused = (db, id, faultCode, at, nackedBy = null) => db.exec(dropping(
+const markRefused = (db, id, faultCode, at, nackedBy = null, detail = null) => db.exec(dropping(
     `UPDATE run_jobs SET state = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END, fault_code = $2, finished_at = $3, updated_at = $3,
+            fault_detail = COALESCE($5::text, fault_detail),
             nacked_by = CASE WHEN $4::text IS NULL OR $4::text = ANY(nacked_by) THEN nacked_by ELSE array_append(nacked_by, $4::text) END
-     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL RETURNING id`), [id, faultCode, at, nackedBy]);
+     WHERE id = $1 AND state IN ('queued', 'placed', 'cancelled') AND exit_reason IS NULL AND finished_at IS NULL RETURNING id`), [id, faultCode, at, nackedBy, detail]);
 /**
  * The Link faults that refuse a job before it is admitted and say "not now": `not_ready` (its worker.caps.max_jobs
  * are running, "worker busy", or its config has not arrived) and `shutting_down`. Nothing of such a job ever ran.
@@ -85,9 +96,10 @@ const markRefused = (db, id, faultCode, at, nackedBy = null) => db.exec(dropping
 const BUSY_FAULTS = ['not_ready', 'shutting_down'];
 /**
  * Bot's own refusals of a queued job on a reconnect (dispatch.js onConnect): the device no longer advertises the class,
- * or no longer lends itself. Bot never had an answer from the Link: it may hold the job if it was sent.
+ * no longer lends itself, or its owner keeps its internet connection to their own jobs. Bot never had an answer from
+ * the Link: it may hold the job if it was sent.
  */
-const BOT_FAULTS = ['bot.class_unadvertised', 'bot.not_owner'];
+const BOT_FAULTS = ['bot.class_unadvertised', 'bot.not_owner', 'bot.network_owner_only'];
 const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
 /**
  * A job refused before it started, taken back to `queued` for `nodeId` with the request's own body (an ended row may
@@ -103,7 +115,7 @@ const list = (faults) => faults.map((f) => `'${f}'`).join(', ');
  * offline one's first reconnect (dispatch.js refuses that retry `bot.input_gone` first). One conditional write, so of
  * two dispatches racing only one requeues it. → the row, or null when it was not requeued.
  */
-const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => db.maybe(`WITH u AS (
+const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => onMachine(db, nodeId, (t) => t.maybe(`WITH u AS (
     UPDATE run_jobs SET node_id = $2, job = $3, args_ended = NULL, args_inline_ended = $6, state = 'queued', fault_code = NULL, fault_detail = NULL, sent_at = NULL,
             finished_at = NULL, updated_at = $4
      WHERE id = $1 AND state = 'failed' AND NOT cancel_requested AND started_ms IS NULL AND exit_reason IS NULL AND usage_read = 0
@@ -117,10 +129,10 @@ const requeue = (db, job, nodeId, at, { inline = null, ended = null } = {}) => d
         ON CONFLICT (job_id) DO UPDATE SET subject = EXCLUDED.subject, inline = EXCLUDED.inline, expires_at = EXCLUDED.expires_at
     ), d AS (
         DELETE FROM run_job_inputs WHERE $5::jsonb IS NULL AND job_id IN (SELECT id FROM u)
-    ) SELECT * FROM u`, [job.id, nodeId, JSON.stringify(job), at, orNull(inline), orNull(ended)]);
-/** job_started: the first started_ms is kept (it anchors every second); running unless job_exit already came. */
+    ) SELECT * FROM u`, [job.id, nodeId, JSON.stringify(job), at, orNull(inline), orNull(ended)]));
+/** job_started: keep the first started_ms, but only job_exit may correct an already finished outcome. */
 const markStarted = (db, id, startedMs, at) => db.exec(dropping(
-    `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL THEN 'running' ELSE state END, updated_at = $3
+    `UPDATE run_jobs SET started_ms = COALESCE(started_ms, $2), state = CASE WHEN exit_reason IS NULL AND finished_at IS NULL THEN 'running' ELSE state END, updated_at = $3
      WHERE id = $1 RETURNING id`), [id, startedMs, at]);
 /** A cancel: a job that has not started is cancelled now; a running one ends with its job_exit. → the row */
 const requestCancel = (db, id, at) => db.maybe(dropping(

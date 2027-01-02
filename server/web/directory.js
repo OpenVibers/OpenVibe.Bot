@@ -17,7 +17,7 @@ const uiKit = require('openvibe-shared/kit');
  * what a profile does not say (how it connects in words, the setup steps, the guide). An unknown profile still gets
  * a page from its own fields.
  */
-const { esc } = require('./render');
+const { esc, isStage } = require('./render');
 const { framePage } = require('./home');
 
 const NODE_BLOB = 'https://github.com/OpenVibers/OpenVibe.Link/blob/main';
@@ -177,9 +177,17 @@ function modelCard(m) {
         + `<span class="dir-card-text">${esc(short(m.description))}</span></a>${chips(m.capabilities.slice(0, 6))}</li>`;
 }
 
+/**
+ * A robot's state, on its card and on its public page. A stream's stage (profile stream.stage) has no robot and no
+ * device, ever, so nothing of its can be online or offline: the words say there is no robot (12-31).
+ */
+const stateOf = ({ online, stage }) => (stage
+    ? '<span class="dir-state" data-state="stage">No robot</span>'
+    : `<span class="dir-state" data-state="${online ? 'online' : 'offline'}"><span class="dir-dot"></span>${online ? 'Online' : 'Offline'}</span>`);
+
 function robotCard(r) {
     return `<li class="dir-card"><a class="dir-card-link" href="/r/${esc(r.id)}"><span class="dir-card-head"><b>${esc(r.name)}</b>`
-        + `<span class="dir-state" data-state="${r.online ? 'online' : 'offline'}"><span class="dir-dot"></span>${r.online ? 'Online' : 'Offline'}</span></span>`
+        + `${stateOf(r)}</span>`
         + `<span class="dir-card-text">${esc(r.model_name)} · ${esc(ownerName(r.owner))}</span></a>`
         + `<p class="dir-card-foot">${esc(POLICY_WORDS[r.access_policy] || '')}</p></li>`;
 }
@@ -291,10 +299,12 @@ ${note ? `<p class="bot-owner-note" role="status">${esc(note)}</p>` : ''}<p clas
 
 function renderRobotPage({ config, robot, model, owner = null, state = null, role = null, switches = null, note = null }) {
     const online = !!(state && state.online);
+    // A stream's stage (profile stream.stage): no robot, so no online or offline word on its page either.
+    const stage = isStage(model.profile);
     const turn = robot.access_policy === 'queue' ? link(`/panel/${robot.id}`, 'Take a turn at the controls', 'dir-btn dir-primary') : '';
     const member = role ? link(`/panel/${robot.id}`, role === 'owner' ? 'Open your panel' : 'Open the panel', 'dir-btn dir-primary') : '';
     const body = `<div class="dir-hero">${uiKit.pageHead({ title: `${robot.name}`, icon: 'gear', back: { href: '/robots', label: 'Robots' } })}
-<p><span class="dir-state" data-state="${online ? 'online' : 'offline'}"><span class="dir-dot"></span>${online ? 'Online' : 'Offline'}</span> ${link(`/models/${model.id}`, model.name, 'dir-pill')} <span class="muted">by ${esc(ownerName(owner))}</span></p>
+<p>${stateOf({ online, stage })} ${link(`/models/${model.id}`, model.name, 'dir-pill')} <span class="muted">by ${esc(ownerName(owner))}</span></p>
 <p class="muted">${esc(POLICY_WORDS[robot.access_policy] || '')}</p>
 ${member || turn ? `<p class="dir-actions">${member || turn}</p>` : ''}</div>
 ${ownerSwitchesCard(robot, switches, note)}

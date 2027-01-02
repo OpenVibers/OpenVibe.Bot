@@ -27,7 +27,7 @@ const jwt = require('jsonwebtoken');
 const { createControlTickets, ticketFromProtocols, PROTOCOL: TICKET_PROTOCOL } = require('./control-tickets');
 const { createCrowd } = require('./crowd/session');
 const { createCustomMixers } = require('./crowd/custom');
-const { capabilities, ids, validate } = require('openvibe-contracts');
+const { capabilities, ids, validate, schema } = require('openvibe-contracts');
 const { json, iso, prefixedId } = require('./util');
 const crypto = require('crypto');
 const { userPrincipal, verifyService, verifyLink, isLinkToken, PRINCIPAL_SUB, decodePayload } = require('./api/auth');
@@ -98,6 +98,8 @@ function computerSummary(kind, value) {
     if (kind === 'exec') return { program: String(value.argv[0]).slice(0, 120), args: value.argv.length - 1, ...where, ...(value.detach === true ? { detach: true } : {}) };
     // A model's prompt is the person's own words: the audit keeps the model, how many messages and how long, never the text.
     // With tools (contracts 0.277.0): how many were offered, never their names' arguments or the results sent back.
+    // Read-aloud has one string and no messages. Keep neither the words nor the selected voice.
+    if (kind === 'ai' && typeof value.input === 'string') return { model: String(value.model).slice(0, 120), speech: true, chars: Array.from(value.input).length };
     // An embedding (contracts 0.448.0: { model, input }; 11-18, it crashed here reading messages): how many texts and how
     // long, never the texts.
     if (kind === 'ai' && Array.isArray(value.input)) return { model: String(value.model).slice(0, 120), embed: true, inputs: value.input.length, chars: value.input.reduce((n, x) => n + String(x || '').length, 0) };
@@ -127,9 +129,46 @@ function aiMeterMeta(value) {
     return {
         model: (community ? wanted.slice('community/'.length) : wanted) || 'unknown',
         community,
-        operation: Array.isArray(value.input) ? 'embedding' : 'chat',
+        operation: typeof value.input === 'string' ? 'speech' : Array.isArray(value.input) ? 'embedding' : 'chat',
         ...(typeof value.task === 'string' && value.task ? { task: value.task.slice(0, 200) } : {}),
     };
+}
+
+// The pinned bot.command@1 carries read-aloud as $defs.ai_speech, but its `ai` value takes only chat and
+// embeddings, so validate() refuses a string input for missing messages. The projections above are ready
+// for speech, so a string-input value is checked against that declared shape (model, input, voice, and an
+// optional speed) until a pin moves it into the ai value, where validate() accepts it on its own.
+/** Why a speech value breaks $defs.ai_speech, or null when it follows it. Every limit comes from the contract. */
+function speechShapeError(value) {
+    const commandSchema = schema('bot.command@1');
+    const def = commandSchema.$defs && commandSchema.$defs.ai_speech;
+    if (!def || !value || typeof value !== 'object' || Array.isArray(value)) return 'speech is not in the pinned contract';
+    for (const key of def.required || []) if (!Object.hasOwn(value, key)) return `must have required property '${key}'`;
+    if (def.additionalProperties === false) {
+        for (const key of Object.keys(value)) if (!Object.hasOwn(def.properties, key)) return `must NOT have additional property '${key}'`;
+    }
+    for (const [key, spec] of Object.entries(def.properties)) {
+        if (!Object.hasOwn(value, key)) continue;
+        const v = value[key];
+        if (spec.type === 'string') {
+            if (typeof v !== 'string') return `${key} must be a string`;
+            const chars = Array.from(v).length;
+            if (spec.minLength != null && chars < spec.minLength) return `${key} is too short`;
+            if (spec.maxLength != null && chars > spec.maxLength) return `${key} is too long`;
+            if (spec.pattern && !new RegExp(spec.pattern).test(v)) return `${key} must match ${spec.pattern}`;
+        } else if (spec.type === 'number') {
+            if (typeof v !== 'number' || !Number.isFinite(v)) return `${key} must be a number`;
+            if (spec.minimum != null && v < spec.minimum) return `${key} is too small`;
+            if (spec.maximum != null && v > spec.maximum) return `${key} is too big`;
+        } else return `${key} has a shape Bot cannot check`;
+    }
+    return null;
+}
+
+/** Whether a bot.command@1 validate() error is about the command's value: at /value, or the kind's if/then wrapper at the root. */
+function onValue(error) {
+    const path = String((error && error.path) || '/');
+    return path === '/value' || path.startsWith('/value/') || (path === '/' && /"then"/.test(String(error.message || '')));
 }
 
 function parseCookies(header) {
@@ -626,11 +665,18 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         sendError(conn, e.code || 'bot.internal', e.detail || e.message);
     }
     function onDeviceFrame(conn, raw) {
+        // A machine the heartbeat check marked offline on a still-open socket: its next frame brings it back
+        // (comeBack), which waits on its config and online write. The frames after it wait behind it in the same
+        // backlog, in arrival order, so a Stop sent while an earlier Resume is still coming back is not overtaken.
+        if (!conn.backlog && conn.device && !conn.pending && !conn.online) {
+            conn.backlog = [raw];
+            return drainBacklog(conn);
+        }
         if (!conn.backlog) return handleDeviceMessage(conn, raw).catch((e) => deviceFailed(conn, e));
         if (conn.backlog.length < MAX_BACKLOG) return conn.backlog.push(raw);
-        return sendError(conn, 'bot.not_ready', 'too many frames before authentication completed');
+        return sendError(conn, 'bot.not_ready', 'too many frames before the connection was ready');
     }
-    /** Handles the frames that arrived during authentication, in arrival order (later ones join the queue). */
+    /** Handles the frames that arrived during authentication or a return, in arrival order (later ones join the queue). */
     async function drainBacklog(conn) {
         while (conn.backlog && conn.backlog.length) {
             const raw = conn.backlog.shift();
@@ -1017,6 +1063,23 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         domain.devices.setFleet(conn.device.id, fleet).catch((e) => log.warn(`[Bot] machine ${conn.device.id} fleet: ${e.message}`));
     }
 
+    /**
+     * A machine the heartbeat check marked offline whose socket stayed open is back on its next frame (docs/protocol.md
+     * "Liveness"), before that frame is handled, so the frame's answer (a heartbeat's ack) comes after it is online.
+     * Only the current connection, and never one whose node token lapsed: that one is closed at the next check.
+     * It is told its config again, since a change while it was offline (voice, limits) was not sent to it.
+     */
+    async function comeBack(conn) {
+        if (conn.online || !conn.device || deviceConns.get(conn.device.id) !== conn) return;
+        if (conn.node && now() > conn.node.reauthBy) return;
+        conn.online = true;
+        noteReadyAll(conn, true);
+        await sendConfig(conn).catch((e) => log.warn(`[Bot] device ${conn.device.id} config on return: ${e.message}`));
+        // Dropped or replaced while its config was read: that drop already wrote it offline; never write it back.
+        if (!conn.online || deviceConns.get(conn.device.id) !== conn) return;
+        await bringOnline(conn);
+    }
+
     async function handleDeviceMessage(conn, raw) {
         let msg; try { msg = JSON.parse(String(raw)); } catch { return sendError(conn, 'bot.bad_json', 'frames must be JSON'); }
         if (!msg || typeof msg !== 'object') return sendError(conn, 'bot.bad_frame', 'a frame must be an object');
@@ -1025,6 +1088,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             return sendError(conn, 'bot.not_paired', 'send pair first');
         }
         conn.lastHeartbeat = now();
+        if (!conn.online) await comeBack(conn);
         switch (msg.type) {
             case 'heartbeat': {
                 if (Number.isFinite(msg.rtt_ms)) {
@@ -1045,6 +1109,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'telemetry': return onTelemetry(conn, msg);
             case 'status':
                 conn.status = msg;
+                // The Link's status carries its latch too (`estop_latched`), beside the estop_state report.
+                if (typeof msg.estop_latched === 'boolean') conn.stopped = msg.estop_latched;
                 noteReadyAll(conn, true);
                 // A robot's machine that turns its computer plugin on is told it takes the computer kinds, and one
                 // that reports a speaker is told it takes speech.
@@ -1228,11 +1294,14 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     // A device may report a Stop held on the machine itself (the tray's own button or a driver's local stop).
     // That stays local: Bot does not latch it, gate on it, clear it or audit it. The field keeps its old name
     // because devices already send it; the tray itself decides when the robot moves again.
+    // Bot only remembers the last report on this connection (`conn.stopped`, display only, gone with the socket):
+    // `openvibe-link stop` keeps the Link connected with its mic closed, so the machines view must not say it listens.
     async function onStopReport(conn, msg) {
         const attached = deviceRobotIds(conn.device);
         if (msg.robot_id != null && !attached.includes(msg.robot_id)) {
             return sendError(conn, 'bot.forbidden', 'this device is not attached to that robot');
         }
+        if (typeof msg.latched === 'boolean') conn.stopped = msg.latched;
         return undefined;
     }
 
@@ -1405,7 +1474,9 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         queueOperatorsState(robotId);
         // A headlight is not motion: its short deadline must not renew a drive/head movement lease.
         if (decision.deadlineMs != null && decision.kind !== 'headlight') movementLeaseUntil.set(robotId, Math.max(movementLeaseUntil.get(robotId) || 0, decision.deadlineMs));
-        const p = { id: deviceCmdId, opId: id, key, deviceId: device.device.id, conn, robotId, subject: conn.subject, operatorKind: conn.principal.kind, role: decision.role, kind: decision.kind, value: decision.value, at: now(), timer: null };
+        // The command left Bot at the frame's ts, not after the bookkeeping above: its ack's latency counts from there,
+        // so the audit's ack time less its latency is when it went out (server/mic-motor-check.js reads it so).
+        const p = { id: deviceCmdId, opId: id, key, deviceId: device.device.id, conn, robotId, subject: conn.subject, operatorKind: conn.principal.kind, role: decision.role, kind: decision.kind, value: decision.value, at: issuedAt, timer: null };
         pendingCmds.set(deviceCmdId, p);
         inflight.set(key, deviceCmdId);
         const waitMs = (decision.deadlineMs ? Math.max(0, decision.deadlineMs - now()) : 1000) + 1500;
@@ -1606,7 +1677,19 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
                     checkedValue = rest; // the released contract predates the additive task boundary
                 }
                 const check = validate('bot.command@1', { v: 1, seq: 0, ts: 0, type: 'command', id, kind, value: checkedValue });
-                if (!check.valid) return refuse('bot.invalid_input', `invalid ${kind}: ${(check.errors && check.errors[0] && (check.errors[0].message || JSON.stringify(check.errors[0]))) || 'bad value'}`.slice(0, 300));
+                if (!check.valid) {
+                    // Read-aloud (above): the pinned contract refuses its value, so its own $defs.ai_speech decides the
+                    // value, and only the value: an error anywhere else (an id of "") still refuses it, as for any command.
+                    const errors = check.errors || [];
+                    const isSpeech = kind === 'ai' && typeof checkedValue.input === 'string';
+                    const envelopeError = isSpeech ? errors.find((e) => !onValue(e)) : null;
+                    const speechError = isSpeech && !envelopeError ? speechShapeError(checkedValue) : null;
+                    if (!isSpeech || envelopeError || speechError) {
+                        const why = speechError || (envelopeError && `${envelopeError.path} ${envelopeError.message}`)
+                            || (errors[0] && (errors[0].message || JSON.stringify(errors[0]))) || 'bad value';
+                        return refuse('bot.invalid_input', `invalid ${kind}: ${why}`.slice(0, 300));
+                    }
+                }
             }
             const summary = screen
                 ? { action: String(value.action), ...(Number.isInteger(value.seconds) ? { seconds: value.seconds } : {}), ...(Number.isInteger(value.fps) ? { fps: value.fps } : {}), ...(deskOf(value) !== 'main' ? { desk: deskOf(value) } : {}) }
@@ -1947,7 +2030,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return any;
     }
     function closeDevice(deviceId, reason = 'revoked') { const c = deviceConns.get(deviceId); if (c) { try { c.ws.close(4003, reason); } catch { /* gone */ } dropDevice(c); } }
-    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
+    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, stopped: c.stopped === true, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, stopped: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
 
     // A device may report battery the legacy way (a 0..1 fraction) or the Node's top-level percent (0..100), or as
     // OpenVibe Link does ({volts, percent}). The LOOI tray's p7_battery.pct is a last resort; its `at` and
@@ -2537,4 +2620,4 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     };
 }
 
-module.exports = { createRealtime, ACCESS_COOKIE, describeAction, readoutKeys, SENSOR_KEYS };
+module.exports = { createRealtime, ACCESS_COOKIE, describeAction, readoutKeys, SENSOR_KEYS, computerSummary, aiMeterMeta };
