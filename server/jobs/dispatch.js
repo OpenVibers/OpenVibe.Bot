@@ -62,7 +62,7 @@ const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object'
  */
 function sameRequest(row, job) {
     const ended = inputRefs.endedOf(row);
-    return canonical({ ...row.job, args: identity(row.job.args, ended) }) === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, ended)) });
+    return canonical({ ...row.job, args: identity(row.job.args, ended, row.job) }) === canonical({ ...job, args: identity(job.args, inputRefs.endedLike(job.args, ended), job) });
 }
 const liveDevice = (db, id) => db.maybe('SELECT id, capabilities, robot_ids, owner_subject, agent_version, shared_jobs, network_for, official_by FROM devices WHERE id = $1 AND revoked_at IS NULL', [id]);
 // Whose jobs may use the machine's internet connection, its owner's choice (../machine-network.js).

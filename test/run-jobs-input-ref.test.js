@@ -185,6 +185,19 @@ const REF = { ref: `ji_${crypto.randomBytes(16).toString('hex')}`, sha256: crypt
         assert.strictEqual(wrong.status, 422, 'and its copy must be the bytes it names');
     });
 
+    await check('a fresh put of the same input repeats one job; a different media type does not', async () => {
+        const inputs = require('openvibe-sdk/job-inputs').createJobInputs();
+        const put = () => inputs.put(SOUND, { scope: 'svc:run', type: 'audio/wav' });
+        const first = await put(), second = await put();
+        assert.notStrictEqual(first.ref, second.ref);
+        const j = job({ audio: first, threads: 4 });
+        const retry = (audio) => post(a, { ...j, args: { ...j.args, audio } });
+        assert.strictEqual((await post(a, j)).status, 201);
+        assert.strictEqual((await retry(second)).status, 201);
+        assert.strictEqual((await retry({ ...second, type: 'audio/webm' })).status, 409);
+        assert.deepStrictEqual((await row(j.id)).job.args, j.args, 'a repeat does not replace the original descriptor');
+    });
+
     await check('a ref and its type in the grammar Run accepts are taken: a media type with parameters', async () => {
         for (const audio of [
             { ...REF, type: 'audio/webm; codecs=opus' },
