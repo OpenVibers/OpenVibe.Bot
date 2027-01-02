@@ -264,6 +264,12 @@ function createApp(opts = {}) {
 
     // The OpenVibe Frame's scripts and the showcase stylesheet the front page links (content-hashed URLs).
     app.use('/shared', require('openvibe-shared/serve').handler());
+    // The one feed (server/web/feed-source.js): the newest listed robots, public, before the /api/v1 router (which
+    // asks for a token and answers no-store).
+    {
+        const { createBotFeed, FEED_PATH } = require('./web/feed-source');
+        app.get(FEED_PATH, createBotFeed({ domain, config, log }));
+    }
 
     app.get('/api/health', (req, res, next) => outbox.status().then((events) => res.json({
         ok: true, service: 'bot', version: VERSION, devices_online: hub.onlineCount(), events,

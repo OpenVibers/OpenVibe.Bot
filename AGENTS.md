@@ -29,6 +29,8 @@ budget — over a panel built from the robot's profile rather than per-robot cod
 - The front page, `/robots`, `/models`, `/r/:id`, `/pair/:id`, `/panel/:id`, `/try`, `/docs`,
   `/robots/submit`, legal pages, sitemap/llms/manifest, and the read-only embeddable panel.
 - The command audit (`command_audit`, 30 days) and the `bot.*` outbox events.
+- `GET /api/v1/feed/public` ([server/web/feed-source.js](server/web/feed-source.js), `openvibe-shared/feed-source`):
+  the newest listed robots for Network's one feed. Only listed robots, nothing from behind the panel.
 
 Not owned: the robot hardware or its driver (Link plugins / the device), video ingest (OpenRestream),
 live streaming and VODs (Live/Media), identity, the money ledger, AI model execution.
