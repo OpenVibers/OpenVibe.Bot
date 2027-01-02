@@ -628,11 +628,18 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         sendError(conn, e.code || 'bot.internal', e.detail || e.message);
     }
     function onDeviceFrame(conn, raw) {
+        // A machine the heartbeat check marked offline on a still-open socket: its next frame brings it back
+        // (comeBack), which waits on its config and online write. The frames after it wait behind it in the same
+        // backlog, in arrival order, so a Stop sent while an earlier Resume is still coming back is not overtaken.
+        if (!conn.backlog && conn.device && !conn.pending && !conn.online) {
+            conn.backlog = [raw];
+            return drainBacklog(conn);
+        }
         if (!conn.backlog) return handleDeviceMessage(conn, raw).catch((e) => deviceFailed(conn, e));
         if (conn.backlog.length < MAX_BACKLOG) return conn.backlog.push(raw);
-        return sendError(conn, 'bot.not_ready', 'too many frames before authentication completed');
+        return sendError(conn, 'bot.not_ready', 'too many frames before the connection was ready');
     }
-    /** Handles the frames that arrived during authentication, in arrival order (later ones join the queue). */
+    /** Handles the frames that arrived during authentication or a return, in arrival order (later ones join the queue). */
     async function drainBacklog(conn) {
         while (conn.backlog && conn.backlog.length) {
             const raw = conn.backlog.shift();

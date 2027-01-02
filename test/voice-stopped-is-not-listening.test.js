@@ -21,7 +21,8 @@ const { boot, check, done } = require('./helpers/app');
     const c = await t.ws('/device', { headers: { Authorization: `Bearer ${t.network.signNode(principal)}` } });
     const deviceId = (await c.waitFor((m) => m.type === 'hello')).device_id;
     await c.waitFor((m) => m.type === 'config');
-    // Bot handles a frame's stop report without waiting on anything, so the ack to a later heartbeat means it is in.
+    // Bot handles a socket's frames in arrival order (a returning machine's too: the frames after its first wait behind
+    // it), so the ack to a later heartbeat means the report is in.
     let mark = 0;
     const sent = async (type, fields) => {
         c.send(frame(type, fields));
@@ -112,6 +113,57 @@ const { boot, check, done } = require('./helpers/app');
             assert.strictEqual(m.online, true);
             assert.deepStrictEqual(voiceOf(m), [true, true]);
             assert.ok(!c.messages.some((x) => x.type === 'error'), JSON.stringify(c.messages.filter((x) => x.type === 'error')));
+        });
+
+        // Silent past the limit with `before` as its last report, then `first` returns it and is held at its online
+        // write while `second` and a heartbeat arrive behind it; the reads come after both settle.
+        const stopReport = () => ({ latched: true, by: 'device', at: new Date().toISOString(), local_stop: true, reason: 'openvibe-link stop' });
+        const resumeReport = () => ({ latched: false, by: 'device', at: new Date().toISOString(), local_stop: false });
+        const duringReturn = async (before, first, second) => {
+            await sent('estop_state', before());
+            await silence();
+            assert.strictEqual((await machine()).online, false);
+
+            const setOnline = t.domain.devices.setOnline;
+            const reportStatus = t.domain.machines.reportStatus;
+            let release; const gate = new Promise((r) => { release = r; });
+            let held; const reached = new Promise((r) => { held = r; });
+            let settled; const returned = new Promise((r) => { settled = r; });
+            t.domain.devices.setOnline = async (device, online) => {
+                if (device.id === deviceId && online === true) { held(); await gate; }
+                return setOnline(device, online);
+            };
+            t.domain.machines.reportStatus = async (device, online) => {
+                const r = await reportStatus(device, online);
+                if (device.id === deviceId && online === true) settled();
+                return r;
+            };
+            try {
+                c.send(frame('estop_state', first()));
+                await reached;
+                c.send(frame('estop_state', second()));
+                const t0 = -(++mark);
+                c.send(frame('heartbeat', { t: t0 }));
+                release();
+                // Both settle: the first report's return (its online write and event) and the heartbeat after the second.
+                await returned;
+                await c.waitFor((m) => m.type === 'heartbeat_ack' && m.echo === t0);
+            } finally {
+                t.domain.devices.setOnline = setOnline;
+                t.domain.machines.reportStatus = reportStatus;
+            }
+            const m = await machine();
+            assert.strictEqual(m.online, true);
+            assert.ok(!c.messages.some((x) => x.type === 'error'), JSON.stringify(c.messages.filter((x) => x.type === 'error')));
+            return voiceOf(m);
+        };
+
+        await check('voice-stopped::stop-during-return: a Stop sent while the returning Resume is still coming back wins', async () => {
+            assert.deepStrictEqual(await duringReturn(stopReport, resumeReport, stopReport), [true, false], 'the last report was Stop');
+        });
+
+        await check('voice-stopped::resume-during-return: a Resume sent while the returning Stop is still coming back wins', async () => {
+            assert.deepStrictEqual(await duringReturn(resumeReport, stopReport, resumeReport), [true, true], 'the last report was Resume');
         });
 
         await check('the Link quits or drops (offline): the switch stays on, not listening', async () => {

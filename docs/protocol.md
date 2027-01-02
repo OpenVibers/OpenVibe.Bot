@@ -408,7 +408,9 @@ not confirmed) or `{ "stage": "headlight_refused", "admitted": false }` (busy/ra
 
 Liveness: the server marks a device **offline** when no frame arrives within
 `heartbeat_ms × 2 + 3000 ms` (2 missed beats plus the grace) and never queues a command for it; a
-heartbeat or any frame brings it back. Commands are never replayed after a reconnect, and a repeated
+heartbeat or any frame brings it back. The frames that arrive while it comes back (its config is sent again and it
+is written online) wait behind that first frame and are handled in arrival order, so the last Stop report it sent is
+the one the machines view shows. Commands are never replayed after a reconnect, and a repeated
 `id` is answered with the first result without reaching the device again.
 
 ---
