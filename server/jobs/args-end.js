@@ -15,27 +15,24 @@
  * Jobs created before SINCE are left alone, whatever touches their row later. GET /jobs/:id shows the hashes in
  * args_ended once the texts are gone (server/jobs/index.js presentJob).
  */
-const { createHash } = require('crypto');
+const { identity: inputIdentity, LONG_BYTES } = require('openvibe-sdk/job-inputs');
+const { refNames } = require('./input-refs');
 
-const LONG_BYTES = 4096;
 const KEEP_MS = 6 * 3600_000;
 const SINCE = Date.UTC(2026, 11, 22, 13);
 const BATCH = 50;          // ~20 MB of sound read at a time
 const EVERY_MS = 10 * 60_000;
 
-const isObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-const digest = (v) => ({ sha256: createHash('sha256').update(v, 'utf8').digest('hex'), bytes: Buffer.byteLength(v, 'utf8') });
-
-/**
- * What two requests' args are compared on: a long text by its hash and size, whether the row still holds it or only
- * `ended` (the row's args_ended) does; anything else as itself. Each value is typed, so an argument a caller sent as an
- * object shaped like a digest is never taken for the text it describes.
- */
-function identity(args, ended = null) {
-    if (!isObject(args)) return args ?? {};
-    const out = {};
-    for (const [k, v] of Object.entries(args)) out[k] = typeof v === 'string' && Buffer.byteLength(v, 'utf8') > LONG_BYTES ? { text: digest(v) } : { json: v };
-    if (isObject(ended)) for (const [k, d] of Object.entries(ended)) out[k] = { text: { sha256: d.sha256, bytes: Number(d.bytes) } };
+// Compare retries by the SDK's content identity, including texts the sweep removed. The SDK also
+// recognises looser descriptor shapes. Only a ref Bot actually handles is an input here: a check
+// matrix, a non-store ref and objects with extra fields are literal JSON.
+function identity(args, ended = null, job = { args }) {
+    const out = inputIdentity(args, ended);
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return out;
+    const refs = new Set(refNames(job));
+    for (const [name, value] of Object.entries(out)) {
+        if (value.input && !refs.has(name)) out[name] = { json: args[name] };
+    }
     return out;
 }
 

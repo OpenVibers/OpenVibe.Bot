@@ -148,4 +148,4 @@ function endedLike(args, rowEnded) {
     return out;
 }
 
-module.exports = { isRef, check, rowForm, sendable, inlineGone, endedOf, endedLike };
+module.exports = { isRef, refNames, check, rowForm, sendable, inlineGone, endedOf, endedLike };

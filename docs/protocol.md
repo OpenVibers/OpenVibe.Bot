@@ -445,7 +445,9 @@ ISO `expires_at`) is refused `422 bot.invalid_job`; any other object (`{ ref: 'm
 key) is an ordinary argument. Run checks refs only on its own POST; the check jobs it makes itself (artifact
 `openvibe-codes`, `args.kind` `check`) pass one combination of a repository's `strategy.matrix` as `args.matrix`
 unchecked, so that argument of such a job is plain data whatever its axes: a matrix whose axes are `ref`, `sha256`,
-`bytes`, `type` and `expires_at` is kept and sent as it is, never refused. The same object as another argument, or as
+`bytes`, `type` and `expires_at` is kept and sent as it is, never refused. For a repeat of the same job, Bot compares
+an input by its SHA-256, byte count and media type, not its temporary ref or expiry. Non-store refs and the check
+matrix remain literal JSON. The same object as another argument, or as
 the `matrix` of any other job, is judged as a ref. For one release the old inline copy may stand beside it (`audio_b64` beside `audio`):
 it must be the very bytes the ref names (SHA-256 and size) or the job is refused, and it goes to the device whole every time the job is sent, a resend on a reconnect
 included, so a Link that reads only `audio_b64` still works. `run_jobs` never holds the copy, `args_inline_ended` keeps
