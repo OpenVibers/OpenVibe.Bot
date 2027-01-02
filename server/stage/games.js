@@ -210,7 +210,7 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             const meta = r.meta && typeof r.meta === 'object' ? r.meta : {};
             g.meta = metaOf(meta, g.element.name);
             g.options = resolveOptions(g.meta.options, g.element.props && g.element.props.options);
-            g.loaded = true; g.error = null;
+            g.loaded = true; g.error = null; g.stopped = false;
         })().finally(() => { g.loading = null; });
         return g.loading;
     }
@@ -310,9 +310,16 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         g.lastError = String(why || 'failed').slice(0, 300);
         if (g.failures >= FAIL_LIMIT) {
             g.error = `It stopped after ${FAIL_LIMIT} failed turns in a row: ${g.lastError}`;
+            g.stopped = true;
             if (g.timer) clearInterval(g.timer);
             g.timer = null;
             log.warn(`[stage] game ${g.element.id} on ${g.robotId} stopped: ${g.lastError}`);
+            // No tick runs now to play or time out what is queued or still joining (stop lets its joins go the
+            // same way): answer the queued calls here, and let the joins go — holdOf sees g.stopped and answers
+            // them and what they hold rather than queue them where nothing plays them.
+            const no = { ok: false, error: 'The game stopped: press Play again.' };
+            for (const c of g.calls.splice(0)) if (c.reply) c.reply(c.call.fn === 'leave' ? { ok: true } : no);
+            if (g.joining) for (const waits of g.joining.values()) for (const w of waits) if (w.giveUp) { w.giveUp(); w.giveUp = null; }
             broadcastFrames(g.robotId).catch(() => {});
         }
     }
@@ -493,8 +500,9 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             // Taken out while it waited (a Mod's Remove, the owner's Reset): the join and what waits behind it are not
             // played; their senders hear so.
             if (wait.dropped) { for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply({ ok: false, error: 'You were taken out of the game.' }); return; }
-            // The game it waited for is gone (stop): nothing would play what it holds, so their senders hear so.
-            if (games.get(g.robotId) !== g) {
+            // The game it waited for is gone (stop, or stopped after failed turns): nothing would play what it
+            // holds, so their senders hear so.
+            if (games.get(g.robotId) !== g || g.stopped) {
                 const no = { ok: false, error: 'The game stopped while you were joining: press Play again.' };
                 for (const c of [...calls(null), ...wait.held]) if (c.reply) c.reply(c.call.fn === 'leave' ? { ok: true } : no);
                 return;
@@ -518,12 +526,14 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
         const t = now();
         for (const waits of g.joining.values()) for (const w of waits) if (w.giveUp && t - w.at >= SAVE_WAIT_MS) { w.giveUp(); w.giveUp = null; }
     }
-    /** A player taken out (or everyone, no id): their joins still waiting are dropped (holdOf). */
+    /** A player taken out (or everyone, no id): their joins still waiting are dropped (holdOf) and let go at once: once
+     *  out of g.joining neither a tick (lateWaits) nor a stop or a last failed turn can give them up, so a lookup that
+     *  never answered left the join and the moves behind it unanswered for good. */
     function dropWaits(g, playerId) {
         if (!g.joining) return;
         for (const [id, waits] of [...g.joining]) {
             if (playerId !== undefined && id !== playerId) continue;
-            for (const w of waits) w.dropped = true;
+            for (const w of waits) { w.dropped = true; if (w.giveUp) { w.giveUp(); w.giveUp = null; } }
             g.joining.delete(id);
         }
     }
@@ -557,6 +567,10 @@ function createStageGames({ store, hub, log = console, now = () => Date.now(), l
             return { ok: true, pending: true };
         }
         if (viewer.role !== 'owner' && !modMay(g, action, args)) return { ok: false, error: 'That is not one of this game\'s tools.' };
+        // Stopped (after failed turns in a row): no tick plays the queue and start() is not called for a game with an
+        // error, so a queued tool was never answered, and a Reset or Remove took players out of a game that never
+        // heard. Refused here, before it touches players, as input() refuses a move.
+        if (!g.timer && g.error) return { ok: false, error: 'There is no game running here.' };
         if (action === 'remove' && typeof args.player === 'string') { g.players.delete(args.player); g.came.delete(args.player); dropWaits(g, args.player); }
         if (action === 'reset') { g.players.clear(); g.came.clear(); dropWaits(g); }
         g.calls.push({ call: { ref: `${++seq}`, fn: 'owner', action, args }, reply });
