@@ -1070,9 +1070,11 @@
      */
     function hintOf(game) {
         if (!game) return '';
-        if (coarse()) {
+        const touch = coarse();
+        // The words can describe touch on a hybrid laptop, without changing the pad's primary-pointer mode.
+        if (touch || (win.matchMedia && win.matchMedia('(any-pointer: coarse)').matches)) {
             if (game.tap_touch) return game.tap_touch;
-            if (padKeys(true).length || buttonsOf().length) return 'Use the keys below.';
+            if (padKeys(touch).length || buttonsOf().length) return 'Use the keys below.';
         }
         return game.tap || '';
     }
