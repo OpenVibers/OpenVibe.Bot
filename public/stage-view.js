@@ -184,6 +184,7 @@
         if (m.type === 'stage_poll' && m.element) { polls[m.element] = m; paintPoll(m.element); return paintBindings(); }
     }
     function applyStage(m) {
+        if (frame?.game?.element !== m.game?.element) { btnLocal.clear(); btnPending.clear(); }
         frame = m;
         polls = m.polls || {};
         if (typeof m.now === 'number') skew = m.now - Date.now();
@@ -343,6 +344,7 @@
     function applyResult(m) {
         const was = pending.get(m.id);
         pending.delete(m.id);
+        if (was === 'button') settleToggle(m.id, m.ok);
         // Leave answered: a yes says "out" below, a no (busy, timed out) keeps them playing and their moves go again.
         if (leaving && m.id === leaving.id) leaving = null;
         if (was === 'leave' && m.ok) { down.clear(); btnDown.clear(); holders.clear(); pressAt.clear(); paintKeys(); }
@@ -389,6 +391,8 @@
     /** The socket closed: every answer still awaited is lost; the next stage frame (a new socket's) settles a Leave. */
     function closed() {
         pending.clear();
+        btnPending.clear();
+        syncButtons();
         if (leaving) leaving.lost = true;
     }
     /**
@@ -400,7 +404,11 @@
         if (type === 'stage_input' && isLeaving() && !(body.input && body.input.down === false)) return byId ? null : false;
         const id = `st${++seq}`;
         pending.set(id, what || type);
-        if (pending.size > 50) pending.delete(pending.keys().next().value);
+        if (pending.size > 50) {
+            const oldest = pending.keys().next().value;
+            pending.delete(oldest);
+            if (btnPending.delete(oldest)) syncButtons();
+        }
         const sent = send({ type, id, ...body });
         return byId ? (sent === false ? null : id) : sent;
     }
@@ -922,6 +930,7 @@
     // 1 to 6 on the keyboard). A toggle lights while it is on: as the game says in the player's own line (players[id].on)
     // when it says, else as this player last set it.
     const btnLocal = new Map(); const btnDown = new Set();
+    const btnPending = new Map(); // request id → the local toggle display until its reply
     // Who holds a key or a button now: the keyboard (by its key's code) and each finger or the mouse. The game hears the
     // first press and the last release, so letting go of a drawn key never stops the one still held on the keyboard.
     const holders = new Map();
@@ -934,15 +943,34 @@
     const keyBy = (name, who, isDown) => key(name, held(`k:${name}`, who, isDown));
     const buttonBy = (bt, who, isDown) => pressButton(bt, bt.toggle ? isDown : held(`b:${bt.key}`, who, isDown));   // a toggle turns at every press
     const buttonsOf = () => { const b = inputOf().buttons; return Array.isArray(b) ? b : []; };
-    function btnOn(key) { return you && Array.isArray(you.on) ? you.on.includes(key) : !!btnLocal.get(key); }
+    function btnOn(key) {
+        if (you && Array.isArray(you.on)) return you.on.includes(key);
+        let on = !!btnLocal.get(key);
+        for (const [id, choice] of btnPending) if (choice.key === key && pending.has(id)) on = choice.on;
+        return on;
+    }
+    /** Only the fallback light is optimistic. Keep an earlier pending choice if a later one is refused. */
+    function settleToggle(id, ok) {
+        const choice = btnPending.get(id);
+        if (!choice) return;
+        if (ok) {
+            btnLocal.set(choice.key, choice.on);
+            // A newer accepted choice supersedes older outstanding choices for the same light.
+            for (const [at, earlier] of btnPending) {
+                if (earlier.key === choice.key) btnPending.delete(at);
+                if (at === id) break;
+            }
+        } else btnPending.delete(id);
+        syncButtons();
+    }
     function pressButton(bt, isDown) {
         if (!playing || !bt) return false;
         if (isDown && isLeaving()) return true;   // Leave waits: no new press (leaveGame)
         if (bt.toggle) {
             if (!isDown) return true;
             const on = !btnOn(bt.key);
-            btnLocal.set(bt.key, on);
-            ask('stage_input', { input: { type: 'button', key: bt.key, down: true, on } }, 'button');
+            const id = ask('stage_input', { input: { type: 'button', key: bt.key, down: true, on } }, 'button', true);
+            if (id) btnPending.set(id, { key: bt.key, on });
             syncButtons();
             return true;
         }
@@ -1082,7 +1110,7 @@
         const touch = coarse();
         const keys = padKeys(touch);
         const buttons = buttonsOf();
-        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnDown.clear(); tellKeys(); return; }
+        if (!(frame && frame.game && playing && (keys.length || buttons.length))) { if (pad) pad.remove(); if (layer) layer.classList.remove('has-pad', 'has-keys-room'); btnLocal.clear(); btnPending.clear(); btnDown.clear(); tellKeys(); return; }
         if (pad) { syncButtons(); paintKeys(); placePad(); return; }   // placePad tells the page
         pad = el('div', `stage-pad${touch ? '' : ' is-desk'}`, { 'data-bot-hit': '' });
         const line = el('p', 'stage-pad-line', { role: 'status' });
