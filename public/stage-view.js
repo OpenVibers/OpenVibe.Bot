@@ -389,6 +389,7 @@
     /** The socket closed: every answer still awaited is lost; the next stage frame (a new socket's) settles a Leave. */
     function closed() {
         pending.clear();
+        pressAt.clear();
         if (leaving) leaving.lost = true;
     }
     /**
