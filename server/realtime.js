@@ -665,11 +665,18 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         sendError(conn, e.code || 'bot.internal', e.detail || e.message);
     }
     function onDeviceFrame(conn, raw) {
+        // A machine the heartbeat check marked offline on a still-open socket: its next frame brings it back
+        // (comeBack), which waits on its config and online write. The frames after it wait behind it in the same
+        // backlog, in arrival order, so a Stop sent while an earlier Resume is still coming back is not overtaken.
+        if (!conn.backlog && conn.device && !conn.pending && !conn.online) {
+            conn.backlog = [raw];
+            return drainBacklog(conn);
+        }
         if (!conn.backlog) return handleDeviceMessage(conn, raw).catch((e) => deviceFailed(conn, e));
         if (conn.backlog.length < MAX_BACKLOG) return conn.backlog.push(raw);
-        return sendError(conn, 'bot.not_ready', 'too many frames before authentication completed');
+        return sendError(conn, 'bot.not_ready', 'too many frames before the connection was ready');
     }
-    /** Handles the frames that arrived during authentication, in arrival order (later ones join the queue). */
+    /** Handles the frames that arrived during authentication or a return, in arrival order (later ones join the queue). */
     async function drainBacklog(conn) {
         while (conn.backlog && conn.backlog.length) {
             const raw = conn.backlog.shift();
@@ -1056,6 +1063,23 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         domain.devices.setFleet(conn.device.id, fleet).catch((e) => log.warn(`[Bot] machine ${conn.device.id} fleet: ${e.message}`));
     }
 
+    /**
+     * A machine the heartbeat check marked offline whose socket stayed open is back on its next frame (docs/protocol.md
+     * "Liveness"), before that frame is handled, so the frame's answer (a heartbeat's ack) comes after it is online.
+     * Only the current connection, and never one whose node token lapsed: that one is closed at the next check.
+     * It is told its config again, since a change while it was offline (voice, limits) was not sent to it.
+     */
+    async function comeBack(conn) {
+        if (conn.online || !conn.device || deviceConns.get(conn.device.id) !== conn) return;
+        if (conn.node && now() > conn.node.reauthBy) return;
+        conn.online = true;
+        noteReadyAll(conn, true);
+        await sendConfig(conn).catch((e) => log.warn(`[Bot] device ${conn.device.id} config on return: ${e.message}`));
+        // Dropped or replaced while its config was read: that drop already wrote it offline; never write it back.
+        if (!conn.online || deviceConns.get(conn.device.id) !== conn) return;
+        await bringOnline(conn);
+    }
+
     async function handleDeviceMessage(conn, raw) {
         let msg; try { msg = JSON.parse(String(raw)); } catch { return sendError(conn, 'bot.bad_json', 'frames must be JSON'); }
         if (!msg || typeof msg !== 'object') return sendError(conn, 'bot.bad_frame', 'a frame must be an object');
@@ -1064,6 +1088,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             return sendError(conn, 'bot.not_paired', 'send pair first');
         }
         conn.lastHeartbeat = now();
+        if (!conn.online) await comeBack(conn);
         switch (msg.type) {
             case 'heartbeat': {
                 if (Number.isFinite(msg.rtt_ms)) {
@@ -1084,6 +1109,8 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
             case 'telemetry': return onTelemetry(conn, msg);
             case 'status':
                 conn.status = msg;
+                // The Link's status carries its latch too (`estop_latched`), beside the estop_state report.
+                if (typeof msg.estop_latched === 'boolean') conn.stopped = msg.estop_latched;
                 noteReadyAll(conn, true);
                 // A robot's machine that turns its computer plugin on is told it takes the computer kinds, and one
                 // that reports a speaker is told it takes speech.
@@ -1267,11 +1294,14 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
     // A device may report a Stop held on the machine itself (the tray's own button or a driver's local stop).
     // That stays local: Bot does not latch it, gate on it, clear it or audit it. The field keeps its old name
     // because devices already send it; the tray itself decides when the robot moves again.
+    // Bot only remembers the last report on this connection (`conn.stopped`, display only, gone with the socket):
+    // `openvibe-link stop` keeps the Link connected with its mic closed, so the machines view must not say it listens.
     async function onStopReport(conn, msg) {
         const attached = deviceRobotIds(conn.device);
         if (msg.robot_id != null && !attached.includes(msg.robot_id)) {
             return sendError(conn, 'bot.forbidden', 'this device is not attached to that robot');
         }
+        if (typeof msg.latched === 'boolean') conn.stopped = msg.latched;
         return undefined;
     }
 
@@ -2000,7 +2030,7 @@ function createRealtime({ config, keys, userAuth, log = console, now = () => Dat
         return any;
     }
     function closeDevice(deviceId, reason = 'revoked') { const c = deviceConns.get(deviceId); if (c) { try { c.ws.close(4003, reason); } catch { /* gone */ } dropDevice(c); } }
-    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
+    function deviceState(deviceId) { const c = deviceConns.get(deviceId); return c ? { online: c.online, stopped: c.stopped === true, rtt_ms: c.rttMs, telemetry: c.telemetry, telemetry_at: c.telemetryAt ?? null, status: c.status } : { online: false, stopped: false, rtt_ms: null, telemetry: null, telemetry_at: null, status: null }; }
 
     // A device may report battery the legacy way (a 0..1 fraction) or the Node's top-level percent (0..100), or as
     // OpenVibe Link does ({volts, percent}). The LOOI tray's p7_battery.pct is a last resort; its `at` and

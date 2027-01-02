@@ -88,6 +88,10 @@ Sitemap entries use the release commit time for these code-backed pages.
   turns voice on and chooses a call word ("hey vibe" by default) with `POST /api/v1/machines/:id/voice`.
   - **Config** then carries `voice: true` and `call_word`, and the machine listens for the word on its own. Only what
     the person says after it comes as `voice_ask`.
+  - **The machines view** reports `voice.on` (the owner's switch) and `voice.listening` (the switch on, the machine
+    connected and not stopped). `openvibe-link stop` keeps the Link connected but closes its mic and reports
+    `estop_state latched:true`, so a stopped Link is not listening though its switch is still on; `openvibe-link resume`
+    reports `latched:false` and it listens again. A status dot keys on `listening`.
   - **Answers:** Bot answers `working` at once, then asks Vibe as the owner through Chat (`POST <BOT_CHAT_INTERNAL_URL>
     /internal/chat/vibe/ask`, its own token for `openvibe.chat` with `chat.vibe.ask`, one source per machine, the
     device id and question id as the idempotency key). Vibe's answer, or why not, comes back as `voice_answer`.

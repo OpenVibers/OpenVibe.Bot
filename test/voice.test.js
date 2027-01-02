@@ -51,7 +51,7 @@ const { boot, check, done } = require('./helpers/app');
 
         await check('the owner turns it on with a call word; the machine\'s config says so; the machines page shows it', async () => {
             const r = await t.call('POST', `/api/v1/machines/${deviceId}/voice`, { user: alex, body: { on: true, call_word: 'Hey Desk' } });
-            assert.deepStrictEqual([r.status, r.json.machine.voice], [200, { on: true, call_word: 'hey desk' }]);
+            assert.deepStrictEqual([r.status, r.json.machine.voice], [200, { on: true, listening: true, call_word: 'hey desk' }]);
             const cfg = await c.waitFor((m) => m.type === 'config' && m.voice === true);
             assert.strictEqual(cfg.call_word, 'hey desk');
             const bad = await t.call('POST', `/api/v1/machines/${deviceId}/voice`, { user: alex, body: { on: true, call_word: 'a' } });

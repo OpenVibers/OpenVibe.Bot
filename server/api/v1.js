@@ -777,7 +777,12 @@ function v1Router({ domain, apiAuth, limits, hub, jobs: jobService, config, subm
             // (Codes C9c). null: the machine has reported none (no OpenVibe.Codes runner, or no reading yet).
             fleet: json(device.fleet, null),
             fleet_at: device.fleet_at ? new Date(device.fleet_at).toISOString() : null,
-            voice: { on: !!device.voice_on, call_word: device.call_word || DEFAULT_CALL_WORD },
+            // Voice: `on` is the owner's switch in the database; `listening` is the truth now — the switch on, the
+            // machine connected and not stopped. `openvibe-link stop` closes the mic but keeps the socket open and
+            // reports `estop_state latched:true` (st.stopped); a quit, crash or heartbeat timeout takes it offline (a
+            // timeout only until its next frame on the same socket). Either way it is not listening though the switch is
+            // still on: a dot must key on `listening`, never `on`.
+            voice: { on: !!device.voice_on, listening: !!device.voice_on && !!st.online && !st.stopped, call_word: device.call_word || DEFAULT_CALL_WORD },
             computer: offered ? {
                 level: typeof sensors.computer_level === 'string' ? sensors.computer_level : ((pick('files') || pick('terminal') || pick('screen') || {}).level || null),
                 terminal: pick('terminal'), files: pick('files'), screen: pick('screen'), probe: pick('probe'), input: pick('input'), browser: pick('browser'), desk: pick('desk'), ai: aiOut,
